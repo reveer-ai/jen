@@ -149,6 +149,16 @@ test("an empty note writes nothing", async () => {
   expect(log).toEqual(["out done\n"]);
 });
 
+test("an empty answer after a note ends it, saying so, with nothing on stdout", async () => {
+  const { log, run } = await setup("run it", (id) => {
+    runtime.save(id, [note("KEY: 42")]);
+    runtime.save(id, [from("job-1", "`true` exited with code 0.")]);
+    runtime.save(id, [assistant("")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual(["err · KEY: 42", "err ← job-1: `true` exited with code 0.", "err @home answered with no text."]);
+});
+
 test("a stream cut mid-turn resumes after the last item, repeating no line", async () => {
   const { log, run } = await setup("work", (id) => {
     runtime.save(id, [call("c1", "run_command", { command: "make" })]);

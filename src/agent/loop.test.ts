@@ -976,6 +976,23 @@ describe("a turn that ends with work outstanding is a note", () => {
     expect(model.calls).toHaveLength(2);
   });
 
+  test("the last report after a note wakes the agent for its answer, even when it's empty", async () => {
+    const { sent, post } = poster();
+    store.owe("a1");
+    const model = new ScriptedModel([[assistant("Asked a1.")], [assistant("Done.")]]);
+    const a = agent(model, [], { parent: P, post });
+    a.start();
+    a.accept(fromParent("go"));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(note("Asked a1."));
+    a.accept(plain("", "a1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(2);
+    expect(model.calls[1]!.items.at(-1)).toEqual(user("", "a1"));
+    expect(store.inbox()).toEqual([]);
+    expect(sent).toEqual(["Done."]);
+  });
+
   test("an empty reply after a note waits, then reaches the model before the next reply", async () => {
     store.owe("a1");
     store.owe("a2");

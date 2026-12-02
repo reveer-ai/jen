@@ -28,7 +28,7 @@
 - **THEN** it exits non-zero, suggesting `jen new work`, and sends nothing
 
 ### Requirement: A reply is only the text of a whole response with no tool call
-The reply SHALL be the text of the first model response after the query's message with no tool call that isn't a note, read only once every item saved with it has arrived.
+The reply SHALL be the text of the first model response after the query's message with no tool call that isn't a note, read only once every item saved with it has arrived. When that response has no text, it SHALL write nothing to stdout, say on stderr that the root answered with no text, and exit 0.
 
 #### Scenario: Text before a tool call
 - **WHEN** the root's first response after the query has text and then a tool call, and a later response has only text
@@ -37,3 +37,7 @@ The reply SHALL be the text of the first model response after the query's messag
 #### Scenario: Notes before the answer
 - **WHEN** the root ends two turns in notes and then a third in an answer
 - **THEN** the reply written is the third turn's text
+
+#### Scenario: An empty answer
+- **WHEN** the root ends a turn in a note, and then in an answer with no text
+- **THEN** stdout is empty, stderr says the root answered with no text, and it exits 0

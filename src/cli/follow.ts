@@ -4,7 +4,8 @@
 // for each tool call, each message from a sub-agent or job, each note and each
 // error, and the reply to stdout: the text of the first answer after the
 // query's own message, a model response with no tool call that isn't a note,
-// read once a synced says every item saved with it has arrived. A root that
+// read once a synced says every item saved with it has arrived. An answer
+// with no text ends it too, saying so on stderr. A root that
 // gives up on its model ends the wait, with its notice.
 
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
@@ -52,7 +53,7 @@ export async function follow(o: FollowOptions): Promise<number> {
   let gaveUp: string | undefined;
 
   const end = () => {
-    if (found && response.open && !response.called && response.text.trim() !== "") reply = response.text.trim();
+    if (found && response.open && !response.called) reply = response.text.trim();
     response = { open: false, text: "", called: false };
   };
   const line = (text: string) => o.say(cut(text, o.columns));
@@ -104,7 +105,8 @@ export async function follow(o: FollowOptions): Promise<number> {
         await api.post(root.id, query);
       }
       if (reply !== undefined) {
-        o.write(`${reply}\n`);
+        if (reply === "") o.say(`@${root.name} answered with no text.`);
+        else o.write(`${reply}\n`);
         return 0;
       }
       // Whole, unlike a progress line: it says how to go on.

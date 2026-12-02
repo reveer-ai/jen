@@ -8,9 +8,9 @@
 // A command runs as a job: run_command records it as outstanding, posts it,
 // and returns at once, and the agent's process holds the request open. When
 // it settles, the result reaches the agent as a message from the job, which
-// clears it once it's delivered. stop_command aborts the request, which the runtime takes as a
-// hang-up and kills the command. A job whose request dies with the agent's
-// process is reported when the agent next starts (loop.ts).
+// clears it once it's delivered. stop_command aborts the request, which the
+// runtime takes as a hang-up and kills the command. A job whose request dies
+// with the agent's process is reported when the agent next starts (loop.ts).
 //
 // The file tools stay synchronous, since they're quick and bounded, and
 // follow the shape established file tools share: numbered lines, a whole-file

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A run settles as the behavior check's did
-A run SHALL get a root of its own, with its task's grant (`spawn` unless set), and SHALL settle after 30 seconds with no new event on any of its tree's streams, once no agent in its tree last ended a turn in a note. A run that doesn't settle within its task's time limit, 6 minutes unless the task sets one, SHALL fail with a `settle` fault.
+A run SHALL get a root of its own, with its task's grant (`spawn` unless set), and SHALL settle after 30 seconds with no new event on any of its tree's streams, once no running agent in its tree last ended a turn in a note, since a stopped or deleted one can't go on from it. A run that doesn't settle within its task's time limit, 6 minutes unless the task sets one, SHALL fail with a `settle` fault.
 
 #### Scenario: A run that never goes quiet
 - **WHEN** a run's agents keep producing events past its task's time limit

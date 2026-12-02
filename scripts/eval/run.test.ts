@@ -271,6 +271,41 @@ describe("running a task against a runtime", () => {
     expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
   }, 20_000);
 
+  test("a sub-agent deleted after a note doesn't hold the run open", async () => {
+    let listed = 0;
+    const api = await stub((req, res) => {
+      if (req.method === "POST" && req.url === "/agents") return res.writeHead(201).end('{"id":"r1"}');
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      // c1 is running at the first look, and gone after.
+      if (req.method === "GET" && req.url === "/agents") {
+        const child = listed++ < 1 ? ',{"id":"c1","parent":"r1","state":"running"}' : "";
+        return res.writeHead(200).end(`[{"id":"r1","parent":null,"state":"running"}${child}]`);
+      }
+      const send = (res: http.ServerResponse, seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+      if (req.url === "/agents/c1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        send(res, 1, { type: "message", role: "assistant", text: "Still looking.", note: true });
+        return;
+      }
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        send(res, 1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        // The root's note holds the run open until c1's stream opens at the
+        // first look; it answers after c1's note.
+        send(res, 2, { type: "message", role: "assistant", text: "Asked c1.", note: true });
+        setTimeout(() => {
+          send(res, 3, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(res, 4, { type: "message", role: "assistant", text: "Canberra." });
+        }, 2_500);
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 7_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+  }, 20_000);
+
   test("a run against a runtime with no usage route has no tokens, and isn't errored for it", async () => {
     let messaged = false;
     const api = await stub((req, res) => {

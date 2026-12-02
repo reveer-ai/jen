@@ -161,7 +161,10 @@ export class Agent extends EventEmitter {
         // message accepted after the check starts the loop again.
         const wait = await this.#settle();
         if (wait !== undefined && !this.#answer(wait)) return;
-        if (store.deliver(this.#o.parent, outstanding) > 0) this.#saved();
+        // Once nothing is outstanding after a note, the answer is due, so
+        // even an empty report is delivered and wakes the model.
+        const due = noted(store.load()) && store.owed().length === 0;
+        if (store.deliver(this.#o.parent, outstanding, due) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
           // After a note, an empty message waits to go with the next one.
@@ -334,15 +337,21 @@ export function outstandingCalls(items: readonly Item[]): ToolCall[] {
 
 const fromModel = (item: Item) => item.type === "tool_call" || (item.type === "message" && item.role === "assistant");
 
-// Whether the conversation awaits the model: it has something the model
-// hasn't answered yet.
 function isAssistant(item: Item): boolean {
   return item.type === "message" && item.role === "assistant";
 }
 
+// Whether the conversation awaits the model: it has something the model
+// hasn't answered yet.
 function needsModel(items: readonly Item[]): boolean {
   const last = items.at(-1);
   return last !== undefined && !(last.type === "message" && last.role === "assistant");
+}
+
+// Whether the agent's last turn ended in a note.
+function noted(items: readonly Item[]): boolean {
+  const last = items.at(-1);
+  return last !== undefined && last.type === "message" && last.role === "assistant" && last.note === true;
 }
 
 // Whether the agent's last turn ended in an answer, and it has started no

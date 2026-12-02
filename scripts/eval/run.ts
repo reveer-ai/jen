@@ -350,7 +350,8 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.meanwhile }, signal);
         }
-        if (Date.now() - last > quietMs && !ids.some((id) => endedInNote(itemsOf(events, id)))) break;
+        // An agent stopped or deleted can't go on from its note, so it holds nothing open.
+        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && endedInNote(itemsOf(events, id)))) break;
         if (Date.now() - start > limitMs) {
           unsettledAt = i + 1;
           break;

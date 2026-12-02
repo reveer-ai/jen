@@ -54,7 +54,7 @@ A reply SHALL be owed to the parent once a non-empty message from the parent has
 - **THEN** its parent receives nothing for the note, and then a message with empty text
 
 ### Requirement: An empty message never wakes the agent
-An accepted message with empty text SHALL clear its sender's row like any message. It SHALL NOT cause a model call by itself. It SHALL be shown in a `wait` result, or delivered with the next delivery of a non-empty message, as a message from its sender with empty text. An empty message still in the inbox when a turn ends in an answer, or accepted while the agent's last turn ended in an answer and it has no outstanding call, SHALL be dropped.
+An accepted message with empty text SHALL clear its sender's row like any message. It SHALL NOT cause a model call by itself. It SHALL be shown in a `wait` result, or delivered with the next delivery of a non-empty message, as a message from its sender with empty text. An empty message still in the inbox when a turn ends in an answer, or accepted while the agent's last turn ended in an answer and it has no outstanding call, SHALL be dropped. When the agent's last turn ended in a note and nothing is outstanding any more, its answer is due: the inbox SHALL be delivered and the model called, even if every message in it is empty.
 
 #### Scenario: An empty reply after a thank-you
 - **WHEN** a root has ended its turn in an answer and its sub-agent sends it an empty message
@@ -67,6 +67,10 @@ An accepted message with empty text SHALL clear its sender's row like any messag
 #### Scenario: An empty reply while others still work
 - **WHEN** the agent waits on `a1` and `a2`, and `a1` sends an empty message
 - **THEN** the `wait` stays open, and is answered with both messages once `a2` replies
+
+#### Scenario: The last report after a note is empty
+- **WHEN** the agent ended its turn in a note while only `a1` worked, and `a1` sends an empty message
+- **THEN** the model is called with `a1`'s empty message, and its answer reaches the parent
 
 #### Scenario: An empty reply after a note
 - **WHEN** the agent ended its turn in a note while `a1` and `a2` work, `a1` sends an empty message, and then `a2` replies "done"
