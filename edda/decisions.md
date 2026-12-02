@@ -2,6 +2,12 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-02
+
+Made fixing [JEN-36](https://linear.app/reveer/issue/JEN-36):
+
+- **The machine's relays listen with a backlog of 4096, the most the machine's kernel allows, not one matching the launcher's own queue of 64 on the Mac.** *Why:* socat's default of 5 lost about half of a burst of 32 connections to a published port, since the machine resets a vsock connection arriving while the queue is full. The launcher accepts as fast as it can and opens a vsock connection for each, so its own queue doesn't bound how many arrive in the machine at once. *Rejected:* the launcher retrying a reset vsock connection, a second mechanism for what the queue's size fixes.
+
 ## 2026-11-25
 
 Set by the maintainer, after [JEN-31](https://linear.app/reveer/issue/JEN-31)'s release:
