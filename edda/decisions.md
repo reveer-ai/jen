@@ -2,6 +2,15 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-01
+
+- **[JEN-13](https://linear.app/reveer/issue/JEN-13), agents viewing their sub-agents' work, is folded into [JEN-32](https://linear.app/reveer/issue/JEN-32), which goes from 3 points to 5.** *Why:* set by the maintainer. In JEN-32's direction, a sub-agent's progress notes stay in its own conversation and notify no one, so the parent needs to look at that conversation, and a separate task would pay its fixed cost for one piece of the same design. Cycle 6 still holds 9 points.
+
+## 2026-11-30
+
+- **The project's target date moves to 2026-12-06, the end of cycle 6, keeping the Foundation milestone's four remaining tasks.** Cycle 5 delivered 9 of its 18 points (JEN-24, JEN-30, JEN-31 and JEN-35), as JEN-27's sizing predicted. [JEN-32](https://linear.app/reveer/issue/JEN-32), [JEN-34](https://linear.app/reveer/issue/JEN-34), [JEN-13](https://linear.app/reveer/issue/JEN-13) and [JEN-33](https://linear.app/reveer/issue/JEN-33), 9 points, moved to cycle 6. *Why:* set by the maintainer. The estimates held and the week was overbooked, so nothing needs cutting. If cycle 6 runs short, the tasks are cut from the end of that order rather than the date moved again.
+- **No `tend` pass runs for cycles 4 and 5, or until edda takes over the upkeep `tend` does.** *Why:* set by the maintainer. edda will take that work over soon.
+
 ## 2026-11-25
 
 Set by the maintainer, after [JEN-31](https://linear.app/reveer/issue/JEN-31)'s release:
@@ -69,7 +78,7 @@ Set by the maintainer in [JEN-27](https://linear.app/reveer/issue/JEN-27), scopi
 - **Agents' instructions and tool descriptions get a task of their own ([JEN-34](https://linear.app/reveer/issue/JEN-34)), not part of JEN-32.** *Why:* set by the maintainer, who will fold it into JEN-32 if not enough comes from it.
 - **Display and commands ([JEN-33](https://linear.app/reveer/issue/JEN-33)) come last, once every other task has landed, and the checking tools ([JEN-24](https://linear.app/reveer/issue/JEN-24)) come first.** *Why:* set by the maintainer. JEN-33 polishes what jen ends up as. JEN-32 and JEN-34 check their changes with JEN-24's tools.
 - **The flaky tests are one task ([JEN-30](https://linear.app/reveer/issue/JEN-30)), with [JEN-14](https://linear.app/reveer/issue/JEN-14) merged in.** *Why:* both fail on a connection to a local server under load, and a task pays a fixed cost.
-- **The target date stays 2026-11-29, with all seven tasks, though they come to 15 points and the maintainer's 30 hours that week cover about 9.** Cycles 2 to 4 delivered 10, 11 and 10 points. *Why:* set by the maintainer, who expects to deliver it. If the week runs short, JEN-34, JEN-13 and JEN-33, in that order, are the ones left at its end.
+- *Superseded on 2026-11-30 by the target date moving to 2026-12-06.* **The target date stays 2026-11-29, with all seven tasks, though they come to 15 points and the maintainer's 30 hours that week cover about 9.** Cycles 2 to 4 delivered 10, 11 and 10 points. *Why:* set by the maintainer, who expects to deliver it. If the week runs short, JEN-34, JEN-13 and JEN-33, in that order, are the ones left at its end.
 
 Set by the maintainer in [JEN-29](https://linear.app/reveer/issue/JEN-29):
 
