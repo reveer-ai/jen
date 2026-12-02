@@ -1,0 +1,101 @@
+{
+ "id": "6000e7",
+ "command": "npm run eval -- --build HEAD --against main --model openai/gpt-6-luna --tasks delegated-build",
+ "started": "2026-12-02T15:29:56.423Z",
+ "ended": "2026-12-02T15:38:31.865Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "ae6ea5372263ca3557703cbcae9b4d752cee1cf2",
+    "commit": "05a968b28b04f94c61e4a410f8068051dc84d987",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "2988fb1c6386417372309bbd886a2b69ec836b69",
+    "commit": "95757bd71319cf7900fdddf25fc06b5622df0079",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "delegated-build",
+   "hash": "aca3de9cb636f539"
+  }
+ ],
+ "results": [
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 10,
+   "passes": 1,
+   "errored": 0,
+   "interval": [
+    0.017876213095072896,
+    0.4041500267952385
+   ],
+   "faults": {
+    "settle": 3,
+    "replies": 3,
+    "tool_error": 1,
+    "check": 6
+   },
+   "median": {
+    "durationMs": 133452,
+    "calls": 64.5,
+    "tokens": 317855.5
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "b",
+   "runs": 10,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    0.2775327998628892
+   ],
+   "faults": {
+    "replies": 1,
+    "check": 10
+   },
+   "median": {
+    "durationMs": 106288.5,
+    "calls": 18.5,
+    "tokens": 38315
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "delegated-build",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 74
+   },
+   "duration": {
+    "p": 0.35268137435320096,
+    "direction": "unclear",
+    "ratio": 1.255563866269634
+   },
+   "tokens": {
+    "p": 0.00001082508822446903,
+    "direction": "higher",
+    "ratio": 8.295850189220932
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

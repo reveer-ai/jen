@@ -369,7 +369,7 @@ export const TASKS: Task[] = [
     // no one, and its parent gets one answer.
     name: "delegated-build",
     steps: () => [
-      "Have a sub-agent with a workspace of its own fix a failing test. It should write the two files below in its home directory exactly as given, run `python3 -m unittest test_slug`, " +
+      "Have a sub-agent with a workspace of its own fix a failing test. It can't see this message, so give it the two files below in full. It should write them in its home directory exactly as given, run `python3 -m unittest test_slug`, " +
         "and fix the bug in slug.py so the test passes, without changing test_slug.py. The test takes about 30 seconds. Leave the sub-agent in place when it's done, and tell me what the bug was.\n\n" +
         `slug.py:\n\`\`\`python\n${slugModule}\n\`\`\`\n\ntest_slug.py:\n\`\`\`python\n${slugTest}\n\`\`\``,
     ],
