@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The inbox holds messages until they're delivered
-The store SHALL keep an inbox of accepted messages, each with its sender and text, in arrival order, across closing and reopening. Delivering SHALL move every inbox message into the conversation in arrival order in one transaction, so a message is either in the inbox or in the conversation, never both and never neither. A delivery SHALL move empty messages only together with a non-empty one. Until then they SHALL stay in the inbox until they're dropped, and dropping SHALL remove every empty message from the inbox.
+The store SHALL keep an inbox of accepted messages, each with its sender and text, in arrival order, across closing and reopening. Delivering SHALL move every inbox message into the conversation in arrival order in one transaction, so a message is either in the inbox or in the conversation, never both and never neither. A delivery SHALL move empty messages only together with a non-empty one. Until then they SHALL stay in the inbox until a `wait` result shows them or they're dropped, and dropping SHALL remove every empty message from the inbox.
 
 #### Scenario: Inbox survives reopening
 - **WHEN** a message is saved to the inbox and the store is closed and reopened
@@ -20,7 +20,7 @@ The store SHALL keep an inbox of accepted messages, each with its sender and tex
 - **THEN** nothing is added to the conversation, and the inbox still holds the empty message
 
 ### Requirement: The store records whether a reply to the parent is owed
-The store SHALL record that a reply is owed in the same transaction that delivers a non-empty message from the agent's parent into the conversation. It SHALL clear the record in the same transaction that saves a turn's end as an answer, and keep it when the turn ends in a note. The record SHALL survive closing and reopening.
+The store SHALL record that a reply is owed in the same transaction that delivers a non-empty message from the agent's parent, whether into the conversation or into a `wait` result. It SHALL clear the record in the same transaction that saves a turn's end as an answer, and keep it when the turn ends in a note. The record SHALL survive closing and reopening.
 
 #### Scenario: Owed after delivery
 - **WHEN** a message from the parent is delivered and the store is reopened
@@ -46,7 +46,7 @@ The store SHALL keep an outbox of replies for the parent, in the order saved, ac
 - **THEN** the outbox holds both in order
 
 ### Requirement: The store records which sub-agents owe a reply
-The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message SHALL remove its sender from the set in the same transaction. Accepting an empty message SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A non-empty message SHALL keep its sender in the set until it's delivered.
+The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message, into the conversation or into a `wait` result, SHALL remove its sender from the set in the same transaction. Accepting an empty message SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A non-empty message SHALL keep its sender in the set until it's delivered.
 
 #### Scenario: A reply clears its sender
 - **WHEN** `a1` and `a2` owe a reply and a message from `a1` is delivered
@@ -80,9 +80,3 @@ The store SHALL keep the agent's outstanding jobs, each with its ID and its comm
 #### Scenario: A long command
 - **WHEN** a job starts with a command of 200 characters
 - **THEN** the store keeps its first 80 characters as the job's command
-
-## REMOVED Requirements
-
-### Requirement: The inbox can be delivered as a wait's result
-**Reason**: `wait` is removed from the loop (see `agent-loop`).
-**Migration**: None. Messages are delivered into the conversation.

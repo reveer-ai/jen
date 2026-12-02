@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
-import { Agent, INTERRUPTED, NOT_RUN_STOPPED, jobEnded, LOST, type AgentOptions, type Tool } from "./loop.ts";
+import { Agent, ALL_REPLIED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, type AgentOptions, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
@@ -563,6 +563,16 @@ describe("a turn's final text is the agent's reply to its parent", () => {
     expect(sent).toEqual([""]);
   });
 
+  test("a message from the parent in a wait result owes a reply", async () => {
+    const { sent, post } = poster();
+    store.save([user("go", P), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("")]]), [], { parent: P, post, wait: true });
+    a.start();
+    a.accept(fromParent("Never mind."));
+    await a.idle();
+    expect(sent).toEqual([""]);
+  });
+
   test("a root posts nothing: its reply is the assistant message on its stream", async () => {
     const a = agent(new ScriptedModel([[assistant("Canberra")]]), [], { parent: "owner" });
     a.start();
@@ -710,11 +720,170 @@ describe("an empty message never wakes the agent", () => {
     expect(store.inbox()).toEqual([]);
   });
 
+  test("while others still work, it stays until the next reply ends the wait", async () => {
+    store.owe("a1");
+    store.owe("a2");
+    store.save([user("go"), waitCall("w1")]);
+    const model = new ScriptedModel([[assistant("both")]]);
+    const a = agent(model, [], { wait: true });
+    a.start();
+    a.accept(plain("", "a1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(0);
+    a.accept(plain("second", "a2"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\n---\n\nFrom: a2\n\nsecond\n\n---\n\n${ALL_REPLIED}`));
+    expect(model.calls).toHaveLength(1);
+  });
+});
+
+describe("a wait is answered from the inbox", () => {
+  test("it offers the wait tool only when asked to", async () => {
+    const model = new ScriptedModel([[assistant("ok")], [assistant("ok")]]);
+    await run(model, []);
+    expect(model.calls[0]!.tools.map((t) => t.name)).toEqual([]);
+    const waiting = agent(model, [], { wait: true });
+    waiting.start();
+    waiting.accept(plain("again"));
+    await waiting.idle();
+    expect(model.calls[1]!.tools.map((t) => t.name)).toEqual(["wait"]);
+  });
+
+  test("waiting on a sub-agent stops the loop with the call open, and its reply answers it", async () => {
+    store.owe("a1");
+    const model = new ScriptedModel([[waitCall("w1")], [assistant("Herons wait in reeds")]]);
+    const a = agent(model, [], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(store.load().at(-1)).toEqual(waitCall("w1"));
+    a.accept(plain("Herons wait in reeds", "a1"));
+    await a.idle();
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(3)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
+    expect(store.inbox()).toEqual([]);
+  });
+
+  test("with nothing owed and nothing waiting, it's answered at once", async () => {
+    const model = new ScriptedModel([[waitCall("w1")], [assistant("ok")]]);
+    const a = agent(model, [], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", NOTHING_TO_WAIT_FOR));
+  });
+
+  test("a message from the parent ends it, shown as its text alone", async () => {
+    store.owe("a1");
+    store.save([user("go", P), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("stopped")]]), [], { parent: P, wait: true });
+    a.start();
+    a.accept(fromParent("stop and report"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", "stop and report\n\n---\n\nStill working: a1."));
+  });
+
+  test("one reply of two names the sub-agent still working", async () => {
+    store.owe("a1");
+    store.owe("a2");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[waitCall("w2")]]), [], { wait: true });
+    a.start();
+    a.accept(plain("first", "a1"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2."));
+  });
+
+  test("an empty reply, with nothing else owed, answers it as a bare From: line", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
+    a.start();
+    a.accept(plain("", "a1"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\n---\n\n${ALL_REPLIED}`));
+  });
+});
+
+describe("a wait comes after the rest of its batch", () => {
+  test("its batch's sends run first, and a second wait is refused", async () => {
+    const order: string[] = [];
+    const send = tool("message_sub_agent", async () => (order.push("send"), store.owe("a1"), "delivered"));
+    const model = new ScriptedModel([[waitCall("w1"), call("c1", "message_sub_agent"), waitCall("w2")]]);
+    const a = agent(model, [send], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(order).toEqual(["send"]);
+    expect(store.load().slice(4)).toEqual([result("c1", "delivered"), result("w2", WAITED)]);
+    expect(store.load().at(-1)).not.toEqual(expect.objectContaining({ callId: "w1" }));
+  });
+});
+
+describe("an open wait survives a restart", () => {
+  test("a lone open wait stays open across a start, and the reply answers it with no model call before", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1")]);
+    const model = new ScriptedModel([[assistant("done")]]);
+    const a = agent(model, [], { wait: true });
+    a.start();
+    await a.idle();
+    expect(model.calls).toHaveLength(0);
+    a.accept(plain("the haiku", "a1"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\nthe haiku\n\n---\n\n${ALL_REPLIED}`));
+    expect(model.calls).toHaveLength(1);
+  });
+
+  test("a crash before the wait in its batch: the call is interrupted, the wait not run", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1"), call("c1", "a")]);
+    const model = new ScriptedModel([[assistant("ok")]]);
+    const a = agent(model, [tool("a")], { wait: true });
+    a.start();
+    await a.idle();
+    expect(store.load().slice(3, 5)).toEqual([result("c1", INTERRUPTED), result("w1", NOT_RUN_STOPPED)]);
+    expect(model.calls).toHaveLength(1);
+  });
 });
 
 // A run_command that only records its job, as the real one does before it
 // posts the command.
 const starter = (command: string) => tool("run_command", async () => `Started ${store.startJob(command)}.`);
+
+describe("jobs and sub-agents share the record a wait reads", () => {
+  test("a wait on a job alone is answered by the job's message", async () => {
+    const a = agent(new ScriptedModel([[call("c1", "run_command"), waitCall("w1")], [assistant("slept")]]), [starter("sleep 30")], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(store.load()).toHaveLength(4);
+    const job = "job-1";
+    a.accept(plain("`sleep 30` exited with code 0.", job));
+    await a.idle();
+    expect(store.load()[4]).toEqual(result("w1", `From: ${job}\n\n\`sleep 30\` exited with code 0.\n\n---\n\nEvery sub-agent and job you started has reported back. End your turn with your result for your parent.`));
+  });
+
+  test("the status line names a job still running", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[waitCall("w2")]]), [], { wait: true });
+    a.start();
+    const job = store.startJob("npm test");
+    a.accept(plain("done", "a1"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}.`));
+  });
+
+  test("with nothing outstanding, a wait says so", async () => {
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
+    a.start();
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", "Nothing to wait for: no sub-agent or job is outstanding."));
+  });
+});
 
 describe("a start reports lost jobs without ending a hold", () => {
   test("a held start delivers the lost job's message with the waking message", async () => {
@@ -749,19 +918,14 @@ describe("a start reports lost jobs without ending a hold", () => {
     agent(new ScriptedModel([]), [], { parent: P, wake: "w1" }).start();
     expect(store.inbox()).toEqual([{ from: job, text: "`npm test` exited with code 0." }]);
   });
-});
 
-describe("a wait saved by an earlier build", () => {
-  test("is interrupted on start like any call, and the model goes on", async () => {
-    store.owe("a1");
-    store.save([user("go"), waitCall("w1"), call("c1", "a")]);
-    const model = new ScriptedModel([[assistant("still on it")]]);
-    const a = agent(model, [tool("a")]);
+  test("an open wait on the lost job alone is answered by it", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("lost")]]), [], { wait: true });
     a.start();
     await a.idle();
-    expect(store.load().slice(3, 5)).toEqual([result("w1", INTERRUPTED), result("c1", NOT_RUN_STOPPED)]);
-    expect(model.calls).toHaveLength(1);
-    expect(model.calls[0]!.tools.map((t) => t.name)).toEqual(["a"]);
+    expect(store.load()[2]).toEqual(result("w1", `From: ${job}\n\n${jobEnded("npm test", LOST)}\n\n---\n\n${ALL_REPLIED}`));
   });
 });
 

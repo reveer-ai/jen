@@ -36,6 +36,7 @@ const agent = new Agent({
   instructions: instructions(identity),
   wake: identity.wake,
   parent: identity.parent,
+  wait: identity.grant.spawn,
   // A root's parent is the owner, who reads its replies on its event stream.
   post:
     identity.parent === "owner"

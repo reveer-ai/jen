@@ -57,12 +57,12 @@ Groups 1 to 9 build build A, with `wait` kept. Group 10 evaluates it. Group 11 r
 
 ## 10. Evaluate build A
 
-- [ ] 10.1 Commit build A, then run `npm run eval -- --against main --model openai/gpt-6-luna` with every task, and commit the results to `evals/`. Verify no task is worse than `main` by the report's comparison, and the three new tasks pass. If one is worse, find out why, change the mechanism or its wording, and evaluate again, committing every run.
+- [x] 10.1 Commit build A, then run `npm run eval -- --against main --model openai/gpt-6-luna` with every task, and commit the results to `evals/`. Verify no task is worse than `main` by the report's comparison, and the three new tasks pass. If one is worse, find out why, change the mechanism or its wording, and evaluate again, committing every run.
 
 ## 11. Remove `wait`, if the evaluation allows
 
-- [ ] 11.1 In a commit of its own: remove `wait` from the loop, the store and the instructions, add its removal to this change's `agent-loop`, `agent-store` and `agent-delegation` deltas, and update `docs/`. Verify `npm run check` and the live checks pass.
-- [ ] 11.2 Run `npm run eval -- --build HEAD --against HEAD~1 --model openai/gpt-6-luna` with every task, and commit the results. Verify by the report: keep the commit if no task is worse than build A, and otherwise revert it and record in the design and `edda/decisions.md` why `wait` stays.
+- [x] 11.1 In a commit of its own: remove `wait` from the loop, the store and the instructions, add its removal to this change's `agent-loop`, `agent-store` and `agent-delegation` deltas, and update `docs/`. Verify `npm run check` and the live checks pass.
+- [x] 11.2 Run `npm run eval -- --build HEAD --against HEAD~1 --model openai/gpt-6-luna` with every task, and commit the results. Verify by the report: keep the commit if no task is worse than build A, and otherwise revert it and record in the design and `edda/decisions.md` why `wait` stays.
 
 ## Workflow follow-up
 

@@ -210,7 +210,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
 
         <rect class="inner" x="860" y="198" width="180" height="56" rx="4"/>
         <text class="st" x="950" y="221">1 · Settle tool calls</text>
-        <text class="d" x="950" y="240">each result saved</text>
+        <text class="d" x="950" y="240">each result saved · wait last</text>
         <rect class="inner" x="860" y="274" width="180" height="56" rx="4"/>
         <text class="st" x="950" y="297">2 · Deliver the inbox</text>
         <text class="d" x="950" y="316">inbox → items, one transaction</text>
@@ -353,10 +353,10 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <li>The agent's server inserts the message into the inbox and answers <code>202</code>. Acknowledged means saved. It wakes the loop, and reaches the model after the step in flight.</li>
         <li>The loop settles any outstanding tool calls, delivers the inbox into the conversation in one transaction, and calls the model with its instructions.</li>
         <li>The response is saved at once, and every saved item streams out on <code>GET /events</code> through the runtime's relay.</li>
-        <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>. <code>run_command</code> doesn't wait for its command: it records a job, <code>job-&lt;n&gt;</code>, posts the command to <code>/workspace/commands</code>, which runs it in the agent's workspace (10 minutes by default, at most 60, and at most 16 at once in a workspace), and returns at once. The answer arrives later as a message from <code>job-&lt;n&gt;</code>, like a sub-agent's reply; <code>stop_command</code> hangs up instead, which kills the command. <code>view_sub_agent</code> reads a sub-agent's conversation through the runtime's <code>GET /agents/&lt;id&gt;/conversation</code>, a page at a time, starting it held if it's stopped.</li>
+        <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>. <code>run_command</code> doesn't wait for its command: it records a job, <code>job-&lt;n&gt;</code>, posts the command to <code>/workspace/commands</code>, which runs it in the agent's workspace (10 minutes by default, at most 60, and at most 16 at once in a workspace), and returns at once. The answer arrives later as a message from <code>job-&lt;n&gt;</code>, like a sub-agent's reply; <code>stop_command</code> hangs up instead, which kills the command. <code>view_sub_agent</code> reads a sub-agent's conversation through the runtime's <code>GET /agents/&lt;id&gt;/conversation</code>, a page at a time, starting it held if it's stopped. A <code>wait</code> runs last, and the loop answers it from the inbox once a message arrives or nothing is outstanding; until then the loop stops with the call open.</li>
         <li>A delivery that leaves a sub-agent or job outstanding is followed by a message from <code>runtime</code> naming each one, saved with it.</li>
         <li>A response with no tool calls ends the turn. While a sub-agent or job is outstanding, the turn ends in a note: it's saved, marked, and goes nowhere, and the reply stays owed. Otherwise its text is the answer. A sub-agent's goes into its outbox in the same transaction and is posted to its parent through the runtime. A root's is the assistant message on its stream, where the owner reads it.</li>
-        <li>With no calls left and an empty inbox, the loop ends. An agent waiting on what it started has simply ended its turn: a sub-agent's reply or a job's result wakes it again.</li>
+        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again.</li>
       </ol>
     </section>
     <section>

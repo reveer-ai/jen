@@ -5,8 +5,8 @@
 // A turn that ends with a job or sub-agent outstanding ends in a note, which
 // reaches no one. One that ends with nothing outstanding ends in an answer,
 // whose final text is the agent's reply to its parent, posted from the
-// store's outbox. An agent waiting on what it started has ended its turn:
-// each report wakes it, and the loop holds nothing in memory meanwhile.
+// store's outbox. A wait call is answered by the loop from the inbox, and
+// while it's open the loop holds nothing in memory.
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
@@ -17,9 +17,19 @@ export interface Tool extends ToolSpec {
   run(input: Json, signal: AbortSignal): Promise<string>;
 }
 
+export const WAIT: ToolSpec = {
+  name: "wait",
+  description:
+    "Wait for the next messages to arrive, and get them. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to or a job you started. Any message ends the wait: a reply, a job's result, a message from your parent, or one from the runtime. Call it again if you're still waiting on others.",
+  inputSchema: { type: "object", properties: {} },
+};
+
 export const INTERRUPTED = "Error: interrupted before its result was saved, so whether it took effect is unknown.";
 export const NOT_RUN_STOPPED = "Error: not run, because the agent was stopped first. Call it again if it's still wanted.";
+export const WAITED = "Error: you already waited in this batch.";
 export const STILL_WORKING = (ids: readonly string[]) => `Still working: ${ids.join(", ")}.`;
+export const ALL_REPLIED = "Every sub-agent and job you started has reported back. End your turn with your result for your parent.";
+export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is outstanding.";
 // A job's message when it ended without the runtime's answer.
 export const jobEnded = (command: string, reason: string) => `\`${command}\` ended without a result: ${reason}.`;
 export const LOST = "the agent was stopped or restarted while it ran";
@@ -47,6 +57,8 @@ export interface AgentOptions {
   wake?: string;
   // The parent's ID. Its messages reach the model with an empty sender.
   parent?: string;
+  // Offers the model the wait tool, answered by the loop.
+  wait?: boolean;
   // Posts an outbox entry to the parent, and resolves "gone" when the parent
   // no longer exists. signal aborts the attempt once its deadline passes. A
   // root agent has none: its parent, the owner, reads its replies on its
@@ -80,6 +92,7 @@ export class Agent extends EventEmitter {
     super();
     this.#o = { delays: RETRY_DELAYS_MS, ...options };
     this.#specs = options.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+    if (options.wait) this.#specs.push(WAIT);
     this.#held = options.wake !== undefined && !options.store.woken(options.wake);
   }
 
@@ -97,11 +110,15 @@ export class Agent extends EventEmitter {
   // Posts the outbox, settles the batch a stop interrupted, gives each job
   // still outstanding its message, since its request died with the agent's
   // last process, then runs unless the start is held. Those messages don't
-  // end the hold, so they reach the model with the waking message.
+  // end the hold, so they reach the model with the waking message. An open
+  // wait that's the batch's only call stays open.
   start() {
     const { store } = this.#o;
     this.#post();
-    outstandingCalls(store.load()).forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
+    const calls = this.#order(outstandingCalls(store.load()));
+    if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
+      calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
+    }
     // A job whose message already waits in the inbox reported before the
     // stop, or was reported lost at an earlier start.
     const reported = new Set(store.inbox().map((m) => m.from));
@@ -140,7 +157,10 @@ export class Agent extends EventEmitter {
       const { store, model, instructions, delays } = this.#o;
       let failures = 0;
       for (;;) {
-        await this.#settle();
+        // The open wait is checked with no await before the return, so a
+        // message accepted after the check starts the loop again.
+        const wait = await this.#settle();
+        if (wait !== undefined && !this.#answer(wait)) return;
         if (store.deliver(this.#o.parent, outstanding) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
@@ -190,9 +210,39 @@ export class Agent extends EventEmitter {
   }
 
   // Runs the outstanding calls in order, saving each result before the next
-  // starts.
-  async #settle() {
-    for (const call of outstandingCalls(this.#o.store.load())) this.#result(call, await runTool(this.#o.tools, call));
+  // starts, and returns the batch's wait for the caller to answer.
+  async #settle(): Promise<ToolCall | undefined> {
+    const calls = this.#order(outstandingCalls(this.#o.store.load()));
+    const waits = calls.filter((call) => this.#isWait(call));
+    for (const call of calls.filter((call) => !this.#isWait(call))) {
+      this.#result(call, await runTool(this.#o.tools, call));
+    }
+    for (const extra of waits.slice(1)) this.#result(extra, WAITED);
+    return waits[0];
+  }
+
+  // Answers a wait from the inbox once it holds a non-empty message, or once
+  // nothing is outstanding. Returns whether it answered.
+  #answer(call: ToolCall): boolean {
+    const { store, parent } = this.#o;
+    if (store.owed().length > 0 && !hasMessage(store)) return false;
+    store.answerWait(call.id, parent, (messages) => {
+      const owed = store.owed().map((o) => o.id);
+      const status = owed.length > 0 ? STILL_WORKING(owed) : messages.length > 0 ? ALL_REPLIED : NOTHING_TO_WAIT_FOR;
+      const shown = messages.map(({ from, text }) => (from === parent ? text : text === "" ? `From: ${from}` : `From: ${from}\n\n${text}`));
+      return [...shown, status].join("\n\n---\n\n");
+    });
+    this.#saved();
+    return true;
+  }
+
+  // The order the loop runs a batch's calls in: its waits after the rest.
+  #order(calls: ToolCall[]): ToolCall[] {
+    return [...calls.filter((call) => !this.#isWait(call)), ...calls.filter((call) => this.#isWait(call))];
+  }
+
+  #isWait(call: ToolCall): boolean {
+    return this.#o.wait === true && call.name === WAIT.name;
   }
 
   // The conversation as the model sees it: the parent's messages have no sender.

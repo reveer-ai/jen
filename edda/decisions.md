@@ -2,6 +2,10 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-02
+
+- **`wait` stays.** Settles 2026-12-01's test of removing it. *Why:* in [JEN-32](https://linear.app/reveer/issue/JEN-32)'s evaluation of the build without it against the build with it (`evals/2026-12-02T1539-74ffd6`, Luna), the build without it was worse on `fanout`, `question`, `nested` and `relay` and better on none: Luna polled `list_agents` instead of ending its turn, as in [JEN-12](https://linear.app/reveer/issue/JEN-12).
+
 ## 2026-12-01
 
 Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), aligning on `add-jobs-and-agent-views`. The reasons are in its proposal and design:
@@ -10,7 +14,7 @@ Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), align
 - **A turn's text is a note while a job or sub-agent is outstanding, and an answer otherwise. Only answers notify, the owner included, and a reply to a question asked mid-work is a note too.** *Why:* a status shouldn't notify anyone, person or parent. One rule beats pushing mid-work replies, which would give a parent two answers.
 - **A parent looks at a sub-agent's conversation instead of being sent its notes, and it's the same record the owner sees.** *Why:* pushed notes go stale, build up and invite responses.
 - **Urgent messages are removed.** Supersedes in part 2026-11-04's three ways to reach a busy agent. *Why:* once commands are jobs, a message waits at most for one step.
-- **`wait` is removed only if an evaluation of the build without it holds up against the build with it.** *Why:* [JEN-12](https://linear.app/reveer/issue/JEN-12) measured `wait` doing better than ending the turn, so removing it is tested, not assumed.
+- **`wait` is removed only if an evaluation of the build without it holds up against the build with it.** *Settled 2026-12-02: `wait` stays.* *Why:* [JEN-12](https://linear.app/reveer/issue/JEN-12) measured `wait` doing better than ending the turn, so removing it is tested, not assumed.
 - **No tool lists running jobs.** If agents lose track, `run_command` and `stop_command` results carry the list of what's outstanding. *Why:* a list tool invites polling, as `list_agents` did before `wait`.
 
 - **[JEN-13](https://linear.app/reveer/issue/JEN-13), agents viewing their sub-agents' work, is folded into [JEN-32](https://linear.app/reveer/issue/JEN-32), which goes from 3 points to 5.** *Why:* set by the maintainer. In JEN-32's direction, a sub-agent's progress notes stay in its own conversation and notify no one, so the parent needs to look at that conversation, and a separate task would pay its fixed cost for one piece of the same design. Cycle 6 still holds 9 points.

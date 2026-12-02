@@ -112,7 +112,7 @@ describe("an agent messages only its own sub-agents", () => {
   test("a task is posted with the agent's own token, and is delivered", async () => {
     const output = await toolOf(root, "message_sub_agent").run({ to: "d1d1d1d1d1d1", text: "write a haiku" }, signal);
     expect(output).toBe(DELIVERED);
-    expect(output).toBe("delivered. The reply will come to you. End your turn when you have nothing else to do.");
+    expect(output).toBe("delivered. The reply will come to you. Call wait when you have nothing else to do.");
     expect(requests).toEqual([
       { method: "GET", path: "/agents/d1d1d1d1d1d1", auth: "Bearer agent-token", body: undefined },
       { method: "POST", path: "/agents/d1d1d1d1d1d1/messages", auth: "Bearer agent-token", body: { text: "write a haiku" } },
@@ -454,9 +454,8 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/no sender line/);
     expect(text).toMatch(/message_sub_agent/);
     expect(text).toMatch(/ask the sub-agent to reply with its result, not to send it/);
-    expect(text).toMatch(/When you can't go on without an answer, end your turn: the answer wakes you/);
+    expect(text).toMatch(/call wait/);
     expect(text).toMatch(/leave the work alone/);
-    expect(text).not.toMatch(/\bwait\b/);
     expect(text).toMatch(/"runtime" tells you a sub-agent has stopped/);
     expect(text).toMatch(/Never acknowledge/);
     expect(text).not.toMatch(/urgent/i);

@@ -142,6 +142,8 @@ The page route and the rendering serve owner clients too, if they want them late
 
 Build A is everything above, with `wait` kept. `wait` reads the same record, so a job's message ends a wait as a sub-agent's reply does, and its status line names jobs too. Build B removes `wait`, its store support, and the instructions about it. The evaluation (decision 11) decides between them.
 
+**Outcome: `wait` stays.** Build B was reverted after its evaluation against build A (`evals/2026-12-02T1539-74ffd6`, Luna): it was worse on `fanout`, `question`, `nested` and `relay`, and better on none. Without `wait`, Luna called `list_agents` again and again instead of ending its turn, the failure JEN-12 found.
+
 ### 10. Owner clients follow answers
 
 `jen @<name>` writes each note to stderr as a progress line, and ends on the first assistant text after the query that calls no tool and isn't a note. A root that wakes after the query has ended, when a job finishes, answers on its stream. `jen @<name> open` shows it, and so will JEN-33's display work.
