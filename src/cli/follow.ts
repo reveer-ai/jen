@@ -5,8 +5,8 @@
 // error, and the reply to stdout: the text of the first answer after the
 // query's own message, a model response with no tool call that isn't a note,
 // read once a synced says every item saved with it has arrived. An answer
-// with no text ends it too, saying so on stderr. A root that
-// gives up on its model ends the wait, with its notice.
+// with no text ends it too, saying so on stderr. A root that gives up on its
+// model ends the wait, with its notice.
 
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
 import { READY_MS } from "./runtime.ts";

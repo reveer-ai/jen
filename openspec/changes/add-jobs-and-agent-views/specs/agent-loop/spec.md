@@ -53,8 +53,8 @@ A reply SHALL be owed to the parent once a non-empty message from the parent has
 - **WHEN** a sub-agent given a task ends its turn with "Running the tests." while `job-1` runs, and later ends its turn with no text once `job-1` has reported
 - **THEN** its parent receives nothing for the note, and then a message with empty text
 
-### Requirement: An empty message never wakes the agent
-An accepted message with empty text SHALL clear its sender's row like any message. It SHALL NOT cause a model call by itself. It SHALL be shown in a `wait` result, or delivered with the next delivery of a non-empty message, as a message from its sender with empty text. An empty message still in the inbox when a turn ends in an answer, or accepted while the agent's last turn ended in an answer and it has no outstanding call, SHALL be dropped. When the agent's last turn ended in a note and nothing is outstanding any more, its answer is due: the inbox SHALL be delivered and the model called, even if every message in it is empty.
+### Requirement: An empty message wakes the agent only when its answer is due
+An accepted message with empty text SHALL clear its sender's row like any message. It SHALL NOT cause a model call by itself unless the agent's last turn ended in a note and nothing is outstanding: then its answer is due, so the inbox SHALL be delivered and the model called. Otherwise it SHALL be shown in a `wait` result or delivered with the next non-empty message. One still in the inbox when a turn ends in an answer, or accepted after an answer with no outstanding call, SHALL be dropped.
 
 #### Scenario: An empty reply after a thank-you
 - **WHEN** a root has ended its turn in an answer and its sub-agent sends it an empty message
@@ -178,6 +178,11 @@ When the agent starts, each job still outstanding SHALL get its message saying i
 #### Scenario: An open wait on a lost job
 - **WHEN** an agent stopped during a `wait` on `job-1` alone is started again
 - **THEN** the `wait` is answered with `job-1`'s message saying it ended without a result
+
+## RENAMED Requirements
+
+- FROM: `### Requirement: An empty message never wakes the agent`
+- TO: `### Requirement: An empty message wakes the agent only when its answer is due`
 
 ## REMOVED Requirements
 
