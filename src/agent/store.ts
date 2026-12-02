@@ -62,8 +62,10 @@ export interface Store {
   // gives no reply.
   endTurn(items: readonly Item[], reply?: string): TurnEnd;
   // Saves a message to the inbox, and with it wake, the ID of the hold it
-  // ends, and clears its sender's row. A discarded message clears the row
-  // and saves the wake ID, but isn't saved itself.
+  // ends. An empty message clears its sender's row at once, since it may
+  // never be delivered; any other clears it when it's delivered, so what the
+  // model hasn't seen stays outstanding. A discarded message, always empty,
+  // clears the row and saves the wake ID, but isn't saved itself.
   accept(message: Inbound, wake?: string, discard?: boolean): void;
   // The inbox, in arrival order.
   inbox(): Inbound[];
@@ -200,7 +202,7 @@ export function openStore(path: string): Store {
       transaction(() => {
         if (!discard) insertInbox.run(from, text);
         if (wake !== undefined) insertWake.run(wake);
-        deleteOwed.run(from);
+        if (text === "") deleteOwed.run(from);
       });
     },
     inbox,
@@ -208,7 +210,10 @@ export function openStore(path: string): Store {
       return transaction(() => {
         const messages = inbox();
         if (!messages.some((m) => m.text !== "")) return 0;
-        for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });
+        for (const { from, text } of messages) {
+          saveItem({ type: "message", role: "user", from, text });
+          deleteOwed.run(from);
+        }
         owing(messages, parent);
         clearInbox.run();
         const outstanding = owed();
@@ -220,6 +225,7 @@ export function openStore(path: string): Store {
     answerWait(callId, parent, render) {
       transaction(() => {
         const messages = inbox();
+        for (const { from } of messages) deleteOwed.run(from);
         saveItem({ type: "tool_result", callId, output: render(messages) });
         owing(messages, parent);
         clearInbox.run();

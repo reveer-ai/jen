@@ -8,7 +8,7 @@
 // A command runs as a job: run_command records it as outstanding, posts it,
 // and returns at once, and the agent's process holds the request open. When
 // it settles, the result reaches the agent as a message from the job, which
-// clears it. stop_command aborts the request, which the runtime takes as a
+// clears it once it's delivered. stop_command aborts the request, which the runtime takes as a
 // hang-up and kills the command. A job whose request dies with the agent's
 // process is reported when the agent next starts (loop.ts).
 //
@@ -107,7 +107,7 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
         (answer) => finish(format(shown, timeout ?? DEFAULT_TIMEOUT, answer)),
         (error) => finish(failed(shown, error)),
       );
-      return `Started ${job}. Its result will come to you as a message from ${job}. Don't check on it: carry on with anything that doesn't need its result, and end your turn when nothing is left to do first.`;
+      return `Started ${job}. It runs in the background, and its output comes to you as a message from ${job} once it ends, waking you if your turn has ended. Don't run it again, and don't run anything to wait for it. If nothing else needs doing first, end your turn now.`;
     },
   };
 }
@@ -123,17 +123,19 @@ function stopCommand({ record }: Jobs, running: Map<string, AbortController>): T
     },
     async run(input) {
       const job = field(input, "job");
-      const stop = typeof job === "string" ? running.get(job) : undefined;
-      const outstanding = record.owed().filter(isJob);
-      if (stop === undefined || !outstanding.some((o) => o.id === job)) {
-        const named = typeof job === "string" && job !== "" ? `${job} isn't running` : "job must name a running job";
-        const ids = outstanding.map((o) => o.id);
-        throw new Error(`${named}. ${ids.length === 0 ? "No job is running." : `Running: ${ids.join(", ")}.`}`);
+      const id = typeof job === "string" ? job : "";
+      const stop = running.get(id);
+      if (stop !== undefined) {
+        running.delete(id);
+        record.clear(id);
+        stop.abort();
+        return `Stopped ${id}.`;
       }
-      running.delete(job as string);
-      record.clear(job as string);
-      stop.abort();
-      return `Stopped ${job}.`;
+      // Ended, with its message not yet delivered.
+      if (record.owed().some((o) => isJob(o) && o.id === id)) return `${id} has already ended. Its result is waiting for you, and reaches you next.`;
+      const named = id !== "" ? `${id} isn't running` : "job must name a running job";
+      const ids = [...running.keys()];
+      throw new Error(`${named}. ${ids.length === 0 ? "No job is running." : `Running: ${ids.join(", ")}.`}`);
     },
   };
 }

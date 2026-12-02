@@ -111,15 +111,19 @@ A job whose request ends without the route's answer SHALL still end in one messa
 - **THEN** the agent gets a message from `job-1` saying the runtime couldn't be reached and whether the command finished is unknown
 
 ### Requirement: stop_command kills a job
-An agent with `workspace` SHALL be offered `stop_command`, taking `job`. For an outstanding job, it SHALL end the job's request, so the runtime kills the command, record the job as no longer outstanding, and return that it stopped. A stopped job SHALL send no message. For anything else it SHALL fail, naming the jobs that are outstanding.
+An agent with `workspace` SHALL be offered `stop_command`, taking `job`. For an outstanding job, it SHALL end the job's request, so the runtime kills the command, record the job as no longer outstanding, and return that it stopped. A stopped job SHALL send no message. For a job that has ended but whose message hasn't been delivered, it SHALL return that the job has ended and its message reaches the agent next. For anything else it SHALL fail, naming the jobs that are running.
 
 #### Scenario: Stopping a running job
 - **WHEN** the model calls `stop_command` with `job-1` while `sleep 100` runs as `job-1`
 - **THEN** the result says it stopped, the `sleep` is killed, and no message from `job-1` arrives
 
 #### Scenario: A job that already ended
-- **WHEN** the model calls `stop_command` with a job whose message has arrived
+- **WHEN** the model calls `stop_command` with a job whose message has been delivered
 - **THEN** the result starts with `Error:`
+
+#### Scenario: A job whose message is waiting
+- **WHEN** the model calls `stop_command` with a job that has ended while its message waits in the inbox
+- **THEN** the result says the job has ended and its message reaches the agent next
 
 ## REMOVED Requirements
 

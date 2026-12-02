@@ -45,13 +45,32 @@ The store SHALL keep an outbox of replies for the parent, in the order saved, ac
 - **WHEN** two replies are in the outbox and the store is reopened
 - **THEN** the outbox holds both in order
 
+### Requirement: The store records which sub-agents owe a reply
+The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message, into the conversation or into a `wait` result, SHALL remove its sender from the set in the same transaction. Accepting an empty message SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A non-empty message SHALL keep its sender in the set until it's delivered.
+
+#### Scenario: A reply clears its sender
+- **WHEN** `a1` and `a2` owe a reply and a message from `a1` is delivered
+- **THEN** only `a2` owes a reply
+
+#### Scenario: An undelivered reply
+- **WHEN** `a1` owes a reply and a message from `a1` is accepted but not yet delivered
+- **THEN** `a1` still owes a reply
+
+#### Scenario: An empty reply clears its sender at once
+- **WHEN** `a1` owes a reply and an empty message from `a1` is accepted
+- **THEN** `a1` doesn't owe a reply
+
+#### Scenario: The record survives reopening
+- **WHEN** `a1` owes a reply and the store is reopened
+- **THEN** `a1` still owes a reply
+
 ## ADDED Requirements
 
 ### Requirement: The store records outstanding jobs with their commands
-The store SHALL keep the agent's outstanding jobs, each with its ID and its command, cut to 80 characters, beside the sub-agents that owe a reply, across closing and reopening. Accepting a message from a job SHALL remove it in the same transaction that saves the message, as for a sub-agent. A job's number SHALL count from 1 for each agent and never be reused.
+The store SHALL keep the agent's outstanding jobs, each with its ID and its command, cut to 80 characters, beside the sub-agents that owe a reply, across closing and reopening. Delivering a message from a job SHALL remove it in the same transaction, as for a sub-agent. A job's number SHALL count from 1 for each agent and never be reused.
 
 #### Scenario: A job's message clears it
-- **WHEN** `job-1` and `job-2` are outstanding and a message from `job-1` is accepted
+- **WHEN** `job-1` and `job-2` are outstanding and a message from `job-1` is delivered
 - **THEN** only `job-2` is outstanding
 
 #### Scenario: Numbers aren't reused

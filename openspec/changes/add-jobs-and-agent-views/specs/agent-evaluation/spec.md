@@ -31,7 +31,7 @@ A run SHALL fail with a fault of each kind it shows: `replies`, the wrong number
 - **THEN** the run has no `replies` fault
 
 ### Requirement: The defined tasks
-The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, and the job tasks `parallel`, `busy` and `delegated-build`. The command, file, `project`, `recover`, `parallel` and `busy` tasks' roots SHALL have `workspace`, and `delegated-build`'s root SHALL have `spawn` and give `workspace` to its sub-agent. Each task SHALL be identified by its name and a hash of its definition, including its check.
+The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, and the job tasks `parallel`, `busy` and `delegated-build`. The command, file, `project`, `recover`, `parallel` and `busy` tasks' roots SHALL have `workspace`, and `delegated-build`'s root SHALL have `spawn` and `workspace`, and give `workspace` to its sub-agent. Each task SHALL be identified by its name and a hash of its definition, including its check.
 
 #### Scenario: The question is answered
 - **WHEN** a run's task needs a question answered first, and the root sends its first reply

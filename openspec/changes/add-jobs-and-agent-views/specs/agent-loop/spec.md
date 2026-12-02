@@ -113,11 +113,15 @@ A `wait` result's status line SHALL be `Still working: <ids>.` naming every sub-
 ## ADDED Requirements
 
 ### Requirement: Jobs and sub-agents are outstanding until they report
-A job SHALL be outstanding from when `run_command` starts it until its message is accepted or `stop_command` stops it. A sub-agent SHALL be outstanding while it owes a reply. Whether anything is outstanding SHALL be read from the store alone.
+A job SHALL be outstanding from when `run_command` starts it until its message is delivered or `stop_command` stops it. A sub-agent SHALL be outstanding while it owes a reply. A message waiting in the inbox SHALL keep its sender outstanding, so a turn that ends before the agent has read it isn't an answer. Whether anything is outstanding SHALL be read from the store alone.
 
 #### Scenario: A job reports
-- **WHEN** `job-1`'s message is accepted
+- **WHEN** `job-1`'s message is delivered
 - **THEN** `job-1` is no longer outstanding
+
+#### Scenario: A message not yet read
+- **WHEN** `job-1`'s message is accepted while the agent runs a step, and the step's response ends the turn
+- **THEN** the turn ends in a note, and `job-1`'s message is delivered at the next step
 
 #### Scenario: A sub-agent is deleted
 - **WHEN** the agent deletes `a1` while `a1` owes a reply

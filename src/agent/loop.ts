@@ -119,7 +119,10 @@ export class Agent extends EventEmitter {
     if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
       calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
     }
-    for (const job of store.owed().filter(isJob)) store.accept({ from: job.id, text: jobEnded(job.label!, LOST) });
+    // A job whose message already waits in the inbox reported before the
+    // stop, or was reported lost at an earlier start.
+    const reported = new Set(store.inbox().map((m) => m.from));
+    for (const job of store.owed().filter(isJob)) if (!reported.has(job.id)) store.accept({ from: job.id, text: jobEnded(job.label!, LOST) });
     this.#started = true;
     this.#kick();
   }

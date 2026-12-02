@@ -49,7 +49,7 @@ describe("a task's hash", () => {
 describe("the defined tasks", () => {
   test("give the command, file, parallel and busy tasks a workspace, and delegated-build's root spawn", () => {
     for (const name of ["command", "files", "parallel", "busy"]) expect(task(name).grant, name).toEqual({ workspace: true });
-    expect(task("delegated-build").grant).toBeUndefined();
+    expect(task("delegated-build").grant).toEqual({ spawn: true, workspace: true });
   });
 
   test("the command task's check wants the seed's line and one run", async () => {

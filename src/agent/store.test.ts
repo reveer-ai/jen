@@ -318,14 +318,30 @@ describe("a turn ended while anything is outstanding is a note", () => {
 });
 
 describe("the store records outstanding jobs with their commands", () => {
-  test("jobs are numbered from 1, kept with their commands beside sub-agents, and a job's message clears it", () => {
+  test("jobs are numbered from 1, kept with their commands beside sub-agents, and a job's message clears it once delivered", () => {
     const store = openStore(path);
     store.owe("a1");
     expect(store.startJob("npm test")).toBe("job-1");
     expect(store.startJob("npm run lint")).toBe("job-2");
     expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }, { id: "job-2", label: "npm run lint" }]);
     store.accept({ from: "job-1", text: "`npm test` exited with code 0." });
+    // Accepted but not yet seen by the model: still outstanding.
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }, { id: "job-2", label: "npm run lint" }]);
+    store.deliver(undefined, status);
     expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-2", label: "npm run lint" }]);
+    store.close();
+  });
+
+  test("a message accepted but not delivered keeps its sender outstanding, so the turn ends in a note; an empty one clears it at once", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.owe("a2");
+    store.save([user("go")]);
+    store.accept({ from: "a1", text: "done" });
+    store.accept({ from: "a2", text: "" });
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    expect(store.endTurn([assistant("Waiting on a1.")], "Waiting on a1.")).toBe("note");
+    expect(store.outbox()).toEqual([]);
     store.close();
   });
 

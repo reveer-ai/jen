@@ -80,7 +80,7 @@ It comes from `job-<n>` and names its command. It's one of:
 - `` `npm test` timed out after 600 seconds and was killed. `` followed by any output
 - `` `npm test` ended without a result: <reason>. `` for decision 1's cases
 
-`run_command`'s own result is `Started job-<n>.`, plus a line saying the result will arrive as a message from `job-<n>`. That line also tells the model not to check on the job, but to end its turn if nothing else can be done first. opencode's equivalent shows that models follow this. `stop_command` takes `job`, aborts the request, so the runtime kills the command's group as it does for any hang-up, clears the row, and returns `stopped`. A stopped job sends no message.
+`run_command`'s own result is `Started job-<n>.`, plus a line saying the result will arrive as a message from `job-<n>`. That line also tells the model not to run the command again or run anything to wait for it, but to end its turn if nothing else needs doing first. opencode's equivalent shows that models follow this. `stop_command` takes `job`, aborts the request, so the runtime kills the command's group as it does for any hang-up, clears the row, and returns `stopped`. A stopped job sends no message.
 
 ### 4. Bounds and long-running processes
 

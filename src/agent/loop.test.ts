@@ -894,11 +894,29 @@ describe("a start reports lost jobs without ending a hold", () => {
     a.start();
     await a.idle();
     expect(model.calls).toHaveLength(0);
-    expect(store.owed()).toEqual([]);
+    // Outstanding until the model has seen its message.
+    expect(store.owed()).toEqual([{ id: job, label: "npm test" }]);
     a.accept(fromParent("how did it go?"));
     await a.idle();
     expect(model.calls[0]!.items.slice(-2)).toEqual([user(jobEnded("npm test", LOST), job), user("how did it go?", "")]);
+    expect(store.owed()).toEqual([]);
     expect(jobEnded("npm test", LOST)).toBe("`npm test` ended without a result: the agent was stopped or restarted while it ran.");
+  });
+
+  test("a second start before the first delivery reports the lost job once", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    agent(new ScriptedModel([]), [], { parent: P, wake: "w1" }).start();
+    agent(new ScriptedModel([]), [], { parent: P, wake: "w2" }).start();
+    expect(store.inbox()).toEqual([{ from: job, text: jobEnded("npm test", LOST) }]);
+  });
+
+  test("a job that reported before the stop isn't reported lost", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    store.accept({ from: job, text: "`npm test` exited with code 0." });
+    agent(new ScriptedModel([]), [], { parent: P, wake: "w1" }).start();
+    expect(store.inbox()).toEqual([{ from: job, text: "`npm test` exited with code 0." }]);
   });
 
   test("an open wait on the lost job alone is answered by it", async () => {

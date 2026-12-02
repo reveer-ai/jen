@@ -101,11 +101,14 @@ describe("run_command starts a job", () => {
     const gate = deferred();
     answer = async () => (await gate.promise, { status: 200, body: { exitCode: 0, output: "", timedOut: false } });
     const result = await run({ command: "sleep 30" });
-    expect(result).toBe("Started job-1. Its result will come to you as a message from job-1. Don't check on it: carry on with anything that doesn't need its result, and end your turn when nothing is left to do first.");
+    expect(result).toBe("Started job-1. It runs in the background, and its output comes to you as a message from job-1 once it ends, waking you if your turn has ended. Don't run it again, and don't run anything to wait for it. If nothing else needs doing first, end your turn now.");
     expect(messages).toEqual([]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
     gate.resolve();
     expect(await received(1)).toEqual([{ from: "job-1", text: "`sleep 30` exited with code 0.\n(no output)" }]);
+    // Outstanding until its message is delivered to the model.
+    expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
+    store.deliver(undefined, () => "");
     expect(store.owed()).toEqual([]);
   });
 
@@ -204,7 +207,7 @@ describe("stop_command kills a job", () => {
     expect(messages).toEqual([]);
   });
 
-  test("an unknown or finished job is an error naming the jobs still running", async () => {
+  test("an unknown or finished job is an error naming the jobs still running; one whose message waits says so", async () => {
     const stop = toolNamed("stop_command");
     await expect(stop.run({ job: "job-9" }, signal)).rejects.toThrow("job-9 isn't running. No job is running.");
     // One set of tools, sharing its running jobs, as the agent's do.
@@ -213,6 +216,8 @@ describe("stop_command kills a job", () => {
     await received(1);
     answer = () => new Promise(() => {});
     await all[0]!.run({ command: "sleep 100" }, signal);
+    expect(await all[1]!.run({ job: "job-1" }, signal)).toBe("job-1 has already ended. Its result is waiting for you, and reaches you next.");
+    store.deliver(undefined, () => "");
     await expect(all[1]!.run({ job: "job-1" }, signal)).rejects.toThrow("job-1 isn't running. Running: job-2.");
     await all[1]!.run({ job: "job-2" }, signal);
   });

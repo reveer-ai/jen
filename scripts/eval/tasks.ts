@@ -374,6 +374,8 @@ export const TASKS: Task[] = [
         `slug.py:\n\`\`\`python\n${slugModule}\n\`\`\`\n\ntest_slug.py:\n\`\`\`python\n${slugTest}\n\`\`\``,
     ],
     replies: 1,
+    // A grant can't exceed its giver's, so the root holds workspace to give it.
+    grant: { spawn: true, workspace: true },
     limitMs: 480_000,
     check: async ({ agents }) => {
       const [root, ...rest] = agents;

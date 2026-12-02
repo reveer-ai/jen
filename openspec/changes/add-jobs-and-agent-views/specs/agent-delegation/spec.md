@@ -67,6 +67,25 @@ An agent whose grant has `spawn` SHALL be offered a `message_sub_agent` tool tak
 - **WHEN** the model calls `message_sub_agent` with `urgent` true
 - **THEN** the message is posted with `text` alone in its body, and the input schema it was offered has `to` and `text` only
 
+### Requirement: The agent records which sub-agents owe it a reply
+A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it is delivered to the parent, or an empty one is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before it posts the message, and SHALL remove that record if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
+
+#### Scenario: A send records the debt first
+- **WHEN** the model calls `message_sub_agent` to sub-agent `a1`, and `a1`'s reply is accepted before the runtime answers the send
+- **THEN** once both are done and the reply is delivered, `a1` doesn't owe a reply
+
+#### Scenario: A failed send owes nothing
+- **WHEN** a `message_sub_agent` call to `a1` fails
+- **THEN** `a1` doesn't owe a reply
+
+#### Scenario: Deleting a sub-agent clears its debt
+- **WHEN** sub-agent `a1` owes a reply and the model deletes it with `delete_agent`
+- **THEN** `a1` doesn't owe a reply
+
+#### Scenario: Stopping a sub-agent clears its debt
+- **WHEN** sub-agent `a1` owes a reply and the model stops it with `stop_agent`
+- **THEN** `a1` doesn't owe a reply
+
 ## ADDED Requirements
 
 ### Requirement: An agent views a sub-agent's conversation
