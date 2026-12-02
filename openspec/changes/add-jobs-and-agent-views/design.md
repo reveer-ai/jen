@@ -101,6 +101,8 @@ When the loop saves a response with no tool calls, it checks the record of what'
 
 The model sets no flag. It ends its turn when it has nothing to do, and the record decides what that turn's text is.
 
+That holds for a question asked while work is outstanding too. Its reply is a note: `jen` shows it on stderr at once and returns with the final answer, and a parent sees it by viewing the sub-agent, which is what the instructions tell it to do rather than ask. *Alternative: a turn woken by the parent's message, while work was already outstanding, ends in an answer.* That pushes the reply, but a parent then gets two answers and may take the first for the result. The maintainer chose the one rule on 2026-12-01.
+
 ### 6. Every wake shows what's outstanding
 
 When the loop delivers the inbox and something is still outstanding afterwards, it saves one more item in the same transaction. It's a message from `runtime`:
@@ -158,6 +160,7 @@ Build B replaces A only if no task is worse than A by the evaluation's own compa
 
 - **[Ending the turn instead of `wait` brings back JEN-12's failures on Luna]** → that's build B against build A, measured. B ships only if it holds up.
 - **[Agents poll: they view a sub-agent, or read a job's output file, again and again]** → the descriptions say not to, and the evaluation counts `view_sub_agent` and `read_file` calls per run.
+- **[An agent loses track of which jobs are running, mid-turn, after many steps with no wake]** → no list tool, since one invites polling, as `list_agents` did before `wait`. If the evaluation shows jobs started twice, `run_command` and `stop_command` results end with decision 6's snapshot too, so the agent sees the list whenever it changes. Agreed with the maintainer on 2026-12-01.
 - **[A request held open for up to an hour]** → nothing between the agent and the runtime times out an idle response today, but no test has held one that long. A live check runs a 20-minute command through the route.
 - **[A command orphaned by a runtime restart runs on, untimed, until its workspace stops]** → the same as today. The agent is told its result is unknown.
 - **[Notes crowd the owner's stream]** → that's the design: the owner sees them when looking and isn't notified. JEN-33 decides how `jen` shows them.

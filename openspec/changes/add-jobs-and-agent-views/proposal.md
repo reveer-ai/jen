@@ -48,7 +48,9 @@ None. Jobs belong to `agent-workspace`, and viewing sub-agents to `agent-delegat
 - `agent-protocol`: messages from jobs, and reading a conversation from a given position backwards.
 - `agent-runtime`: whatever the design decides for job messages and for reading a stopped agent's conversation.
 - `jen-command`: a query ends on the root's answer, not its first turn's text.
-- `agent-evaluation`: runs count answers, not notes, as the owner's replies. New tasks cover parallel commands, a message answered during a long command, and a sub-agent running a build.
+- `model-port`: an assistant message can be marked as a note, and a job is a sender.
+- `openai-responses-adapter`: a note is sent as any assistant message.
+- `agent-evaluation`: runs count answers, not notes, as the owner's replies, and a run doesn't settle while an agent's last turn was a note. New tasks cover parallel commands, a message answered during a long command, and a sub-agent running a build.
 
 ## Impact
 
