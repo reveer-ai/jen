@@ -187,33 +187,6 @@ describe("a delivery ends with what's outstanding", () => {
   });
 });
 
-describe("the inbox can be delivered as a wait's result", () => {
-  test("the result shows every message, and the inbox is empty", () => {
-    const store = openStore(path);
-    store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "a1", text: "first" });
-    store.accept({ from: "a2", text: "" });
-    store.answerWait("w1", undefined, (messages) => messages.map((m) => `${m.from}:${m.text}`).join("|"));
-    expect(store.load().at(-1)).toEqual({ type: "tool_result", callId: "w1", output: "a1:first|a2:" });
-    expect(store.inbox()).toEqual([]);
-    store.close();
-  });
-
-  test("a failure while answering leaves the inbox and gives the call no result", () => {
-    const store = openStore(path);
-    store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "a1", text: "first" });
-    expect(() =>
-      store.answerWait("w1", undefined, () => {
-        throw new Error("render failed");
-      }),
-    ).toThrow("render failed");
-    expect(store.inbox()).toHaveLength(1);
-    expect(store.load()).toHaveLength(1);
-    store.close();
-  });
-});
-
 describe("the store records whether a reply to the parent is owed", () => {
   test("a delivered message from the parent owes a reply, across reopening", () => {
     const store = openStore(path);
@@ -226,15 +199,6 @@ describe("the store records whether a reply to the parent is owed", () => {
     const reopened = openStore(path);
     expect(reopened.replyOwed()).toBe(true);
     reopened.close();
-  });
-
-  test("a message from the parent in a wait result owes a reply", () => {
-    const store = openStore(path);
-    store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "p1", text: "stop and report" });
-    store.answerWait("w1", "p1", () => "x");
-    expect(store.replyOwed()).toBe(true);
-    store.close();
   });
 
   test("ending the turn in an answer clears it", () => {

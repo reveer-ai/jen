@@ -120,7 +120,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>message_sub_agent</code>. Green arrows are replies going up: an agent answers its parent by ending its turn, and its final text is the reply.</li>
     <li>A turn that ends while a sub-agent or job is outstanding ends in a note, which goes nowhere: the agent is waiting for what it started. Its answer comes with the first turn that ends with nothing outstanding.</li>
     <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. Its result arrives later as a message from it. After a delivery that leaves anything outstanding, a message from the runtime names what is.</li>
-    <li>A parent can also call <code>wait</code>. The loop answers it with the messages that have arrived, and says what's still outstanding.</li>
+    <li>Runs from earlier builds may show <code>wait</code>, a tool the loop answered with the messages that had arrived. An agent now ends its turn instead, and what it waits on wakes it.</li>
     <li>A node shows what that agent is doing as of the current step: thinking (its model is being called), calling a tool, waiting, or done with its turn.</li>
   </ul>
 </main>

@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: Delegation tools follow the grant
-The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` (each taking an ID), and `wait`, only when its grant has `spawn`. It SHALL offer `run_command`, `stop_command`, `read_file`, `write_file` and `edit_file`, the workspace tools, only when its grant has `workspace`, and `publish_ui` as `agent-ui` gives it. An agent with neither SHALL be offered no tools. Each tool other than `message_sub_agent`, `view_sub_agent` and `wait` SHALL call the matching runtime route with the agent's own token and return the runtime's answer.
+The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` (each taking an ID), only when its grant has `spawn`. It SHALL offer `run_command`, `stop_command`, `read_file`, `write_file` and `edit_file`, the workspace tools, only when its grant has `workspace`, and `publish_ui` as `agent-ui` gives it. An agent with neither SHALL be offered no tools. Each tool other than `message_sub_agent` and `view_sub_agent` SHALL call the matching runtime route with the agent's own token and return the runtime's answer.
 
 #### Scenario: Agent with spawn
 - **WHEN** an agent whose grant has `spawn` and not `workspace` calls the model
-- **THEN** the model is offered `message_sub_agent`, `spawn_agent`, `list_agents`, `stop_agent`, `start_agent`, `delete_agent`, `view_sub_agent` and `wait`
+- **THEN** the model is offered `message_sub_agent`, `spawn_agent`, `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent`
 
 #### Scenario: Agent with workspace only
 - **WHEN** an agent whose grant has `workspace` and not `spawn` calls the model
@@ -43,25 +43,25 @@ The agent SHALL send the model system instructions saying:
 ### Requirement: An agent with spawn is told how to delegate
 The instructions of an agent whose grant has `spawn` SHALL also say:
 - to hand work to its own sub-agents with `message_sub_agent` and ask for results as replies
-- to call `wait` when it can't go on, and leave delegated work alone meanwhile
+- to end its turn when it can't go on without an answer, which wakes it, and leave delegated work alone meanwhile
 - to look at a sub-agent's work with `view_sub_agent` only when it needs to know how the work is going, never as a way of waiting
 - to ask its parent first for anything only the parent knows
 - to restart a sub-agent the runtime says stopped, or delete it and do without it
 
 #### Scenario: Instructions without spawn
 - **WHEN** an agent without `spawn` calls the model
-- **THEN** its instructions don't mention `message_sub_agent`, `view_sub_agent` or `wait`
+- **THEN** its instructions don't mention `message_sub_agent` or `view_sub_agent`
 
 #### Scenario: No urgency
 - **WHEN** an agent with `spawn` calls the model
-- **THEN** its instructions don't mention urgent messages
+- **THEN** its instructions don't mention urgent messages or `wait`
 
 ### Requirement: An agent messages only its own sub-agents
-An agent whose grant has `spawn` SHALL be offered a `message_sub_agent` tool taking `to` and `text`. It SHALL post the message to `to` through the runtime with the agent's own token, and its result SHALL be `delivered. The reply will come to you. Call wait when you have nothing else to do.` once the runtime confirms the message is in the receiver's inbox. Its description SHALL NOT mention the agent's parent.
+An agent whose grant has `spawn` SHALL be offered a `message_sub_agent` tool taking `to` and `text`. It SHALL post the message to `to` through the runtime with the agent's own token, and its result SHALL be `delivered. The reply will come to you. End your turn when you have nothing else to do.` once the runtime confirms the message is in the receiver's inbox. Its description SHALL NOT mention the agent's parent.
 
 #### Scenario: A task for a sub-agent
 - **WHEN** a root's model calls `message_sub_agent` with `to` set to its sub-agent's ID and the text "write a haiku"
-- **THEN** the runtime receives a message for the sub-agent from the root, and the call's result is `delivered. The reply will come to you. Call wait when you have nothing else to do.`
+- **THEN** the runtime receives a message for the sub-agent from the root, and the call's result is `delivered. The reply will come to you. End your turn when you have nothing else to do.`
 
 #### Scenario: An urgent send
 - **WHEN** the model calls `message_sub_agent` with `urgent` true
