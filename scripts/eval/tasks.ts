@@ -382,7 +382,7 @@ export const TASKS: Task[] = [
       const faults: string[] = [];
       const subs = rest.filter((agent) => agent.parent === root!.id);
       const ids = new Set(subs.map((agent) => agent.id));
-      const messages = root!.items.filter((item) => item.type === "message" && item.role === "user" && ids.has(item.from ?? "")).length;
+      const messages = messagesFrom(root!.items, ids);
       if (messages !== 1) faults.push(`the root got ${messages} messages from its sub-agents, not 1`);
       let found = false;
       for (const sub of subs) {
@@ -399,6 +399,21 @@ export const TASKS: Task[] = [
     },
   },
 ];
+
+// How many messages from senders reached the agent, as conversation messages
+// or in a wait's result, which shows each as "From: <sender>" and its text,
+// separated by "---" lines.
+export function messagesFrom(items: readonly Item[], senders: ReadonlySet<string>): number {
+  const waits = new Set(items.flatMap((item) => (item.type === "tool_call" && item.name === "wait" ? [item.id] : [])));
+  let count = 0;
+  for (const item of items) {
+    if (item.type === "message" && item.role === "user" && senders.has(item.from ?? "")) count++;
+    if (item.type === "tool_result" && waits.has(item.callId)) {
+      count += item.output.split("\n\n---\n\n").filter((part) => senders.has(/^From: (\S+)/.exec(part)?.[1] ?? "")).length;
+    }
+  }
+  return count;
+}
 
 // A prompt given on the command line, as a one-step task judged by the
 // shared faults, with any number of replies of one or more.

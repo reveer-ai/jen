@@ -55,7 +55,7 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 
 #### Scenario: A delegated build
 - **WHEN** the `delegated-build` task's root is asked to have a sub-agent fix a given failing test
-- **THEN** the run fails unless the root gets exactly one message from its sub-agent, the root makes no model call for the sub-agent's notes, and the test passes in the sub-agent's workspace
+- **THEN** the run fails unless the root gets exactly one message from its sub-agent, in its conversation or in a `wait` result, the root makes no model call for the sub-agent's notes, and the test passes in the sub-agent's workspace
 
 #### Scenario: A changed task
 - **WHEN** a task's check is edited

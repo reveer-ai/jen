@@ -252,5 +252,12 @@ describe("the harder tasks' checks", () => {
       "test_slug.py was changed in s1's workspace",
     ]);
     expect(await check!({ agents: tree(one, none), replies: [], seed: "s", exec: none })).toEqual(["no sub-agent's workspace holds test_slug.py"]);
+    // A reply that came as a wait's result counts as one message.
+    const waited: Item[] = [
+      from("owner", "fix it"),
+      { type: "tool_call", id: "w1", name: "wait", input: {} },
+      { type: "tool_result", callId: "w1", output: "From: s1\n\nFixed: slug didn't lowercase.\n\n---\n\nEvery sub-agent and job you started has reported back." },
+    ];
+    expect(await check!({ agents: tree(waited, workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual([]);
   });
 });
