@@ -195,9 +195,12 @@ export class Agent extends EventEmitter {
           continue;
         }
         // The turn ends, in a note while anything is outstanding, and
-        // otherwise in an answer, whose final text is the reply.
+        // otherwise in an answer, whose final text is the reply. A response
+        // with no message, such as reasoning alone, ends it with an empty
+        // one, so the end is on the event stream and isn't run again.
         const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
-        store.endTurn(response, this.#o.post ? reply : undefined);
+        const ended: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
+        store.endTurn(ended, this.#o.post ? reply : undefined);
         this.#saved();
         if (!hasMessage(store)) return;
       }
@@ -333,6 +336,10 @@ const fromModel = (item: Item) => item.type === "tool_call" || (item.type === "m
 
 // Whether the conversation awaits the model: it has something the model
 // hasn't answered yet.
+function isAssistant(item: Item): boolean {
+  return item.type === "message" && item.role === "assistant";
+}
+
 function needsModel(items: readonly Item[]): boolean {
   const last = items.at(-1);
   return last !== undefined && !(last.type === "message" && last.role === "assistant");

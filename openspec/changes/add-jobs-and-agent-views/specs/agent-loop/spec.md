@@ -142,6 +142,13 @@ When the agent saves a model response with no tool calls while anything is outst
 - **WHEN** a sub-agent ended its turn in a note while `job-1` ran, then `job-1` reports and the sub-agent ends its turn with "All tests pass."
 - **THEN** its parent receives "All tests pass." and nothing else
 
+### Requirement: A response with no message still ends the turn
+When a model response with no tool calls holds no assistant message, such as reasoning alone, the agent SHALL save an assistant message with empty text in its place, so the turn's end, a note or an answer by the same rule as any, is on its event stream, and the model isn't called again for that turn.
+
+#### Scenario: Reasoning alone after a note
+- **WHEN** a root ended its turn in a note while `job-1` ran, and the model's response to `job-1`'s message holds no message and no tool call
+- **THEN** its event stream holds an assistant message with empty text, not marked as a note, and the model isn't called again until a message arrives
+
 ### Requirement: Every delivery ends with what's outstanding
 When a step delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
 

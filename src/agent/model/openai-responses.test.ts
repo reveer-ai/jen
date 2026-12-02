@@ -89,6 +89,20 @@ test("a note is sent as any assistant message, with nothing marking it", async (
   ]);
 });
 
+test("an empty assistant message, which only marks a turn's end, isn't sent", async () => {
+  const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
+  const items: Item[] = [
+    { type: "message", role: "user", from: "", text: "thanks" },
+    { type: "message", role: "assistant", text: "" },
+    { type: "message", role: "user", from: "", text: "one more thing" },
+  ];
+  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(items, [], "");
+  expect(sent[0]!.body.input).toEqual([
+    { role: "user", content: "thanks" },
+    { role: "user", content: "one more thing" },
+  ]);
+});
+
 test("offers each tool as a non-strict function tool", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
   await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(exchange, [lookup], "");

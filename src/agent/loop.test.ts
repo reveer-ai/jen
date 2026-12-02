@@ -155,11 +155,11 @@ describe("the agent works while it has work", () => {
     expect(model.calls).toEqual([]);
   });
 
-  test("an empty response ends the run", async () => {
+  test("an empty response ends the run, saved as an empty message", async () => {
     const model = new ScriptedModel([[], [assistant("unused")]]);
     await run(model, [], "hello");
     expect(model.calls).toHaveLength(1);
-    expect(store.load()).toEqual([user("hello")]);
+    expect(store.load()).toEqual([user("hello"), assistant("")]);
   });
 });
 
@@ -957,6 +957,23 @@ describe("a turn that ends with work outstanding is a note", () => {
     a.accept(plain("`npm test` exited with code 0.", job));
     await a.idle();
     expect(sent).toEqual([""]);
+  });
+
+  test("a response with no message ends the turn with an empty one, and isn't run again", async () => {
+    const model = new ScriptedModel([[assistant("KEY: 42")], []]);
+    const a = agent(model);
+    a.start();
+    const job = store.startJob("true");
+    a.accept(plain("go"));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(note("KEY: 42"));
+    a.accept(plain("`true` exited with code 0.", job));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(assistant(""));
+    expect(model.calls).toHaveLength(2);
+    a.start();
+    await a.idle();
+    expect(model.calls).toHaveLength(2);
   });
 
   test("an empty reply after a note waits, then reaches the model before the next reply", async () => {
