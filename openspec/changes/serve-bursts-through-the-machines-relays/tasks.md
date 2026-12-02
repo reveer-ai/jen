@@ -9,7 +9,7 @@ A bug fix, so there's no design. The mechanism is here, and the reproduction is 
 ## 2. Tests
 
 - [x] 2.1 In `src/cli/machine.live.test.ts`, serve the published port with a Python `ThreadingTCPServer` from `python:3-alpine` whose listen queue holds 4096 and which answers each connection after a second, and open 64 connections to it at once from the Mac. Fail unless all 64 read the answer. busybox's `nc -lk` can't be the server: its own small queue left a burst of 32 waiting on SYN retries past the check's timeout.
-- [x] 2.2 By hand on the maintainer's Mac on 2026-12-02: rebuilt the machine with `npm run build:machine`, reran the reproduction's bursts against it, and ran the machine's live check, three times passing. Against the machine built from `main` it failed, with 29 of 64 unanswered.
+- [x] 2.2 By hand on the maintainer's Mac on 2026-12-02: rebuilt the machine with `npm run build:machine`, reran the reproduction's bursts against it, and ran the machine's live check, three times passing. Against the machine built from `main` it failed, with 29 of 64 unanswered. The command's check on the Mac and the boundary check against a machine both passed.
 
 ## 3. Record
 
