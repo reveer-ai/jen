@@ -34,8 +34,8 @@ The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/me
 - **WHEN** an agent posts a message to its child with the header `Jen-From: owner`
 - **THEN** the child receives the message from the agent's own ID
 
-#### Scenario: The body passes through
-- **WHEN** the owner posts `{"text": "stop", "extra": true}` to a running root agent
+#### Scenario: Urgent passes through
+- **WHEN** the owner posts `{"text": "stop", "urgent": true}`, a field no agent reads any more, to a running root agent
 - **THEN** the agent receives the body unchanged, from `owner`
 
 ## ADDED Requirements
