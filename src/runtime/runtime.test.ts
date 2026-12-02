@@ -789,6 +789,32 @@ describe("a message to a stopped agent starts it", () => {
   });
 });
 
+describe("reading a stopped agent's conversation starts it held", () => {
+  test("a parent's read starts its stopped sub-agent with a new wake ID, sends nothing, and leaves its sub-agents stopped", async () => {
+    const { docker, runtime, as, sent } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: true });
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false });
+    await runtime.stop(as(root.id), child.id);
+    const target = await runtime.conversationTarget(as(root.id), child.id);
+    expect(target).toEqual({ url: `http://jen-agent-${child.id}:8080`, token: tokenOf(docker, child.id) });
+    expect((await runtime.get(null, child.id)).state).toBe("running");
+    expect(wakeOf(docker, child.id)).toMatch(/^[0-9a-f]{32}$/);
+    expect((await runtime.get(null, grandchild.id)).state).toBe("stopped");
+    expect(sent).toEqual([]);
+  });
+
+  test("a running agent is reached without a start, and one out of reach gets 404", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const running = container(docker, child.id)!.id;
+    await runtime.conversationTarget(as(root.id), child.id);
+    expect(container(docker, child.id)!.id).toBe(running);
+    await refused(runtime.conversationTarget(as(child.id), root.id), 404);
+  });
+});
+
 describe("a start tells an agent its sub-agents are stopped", () => {
   test("a plain start, with no stopped children, sets no wake ID and sends nothing", async () => {
     const { docker, runtime, sent } = await setup();
@@ -1298,9 +1324,47 @@ describe("running a command", () => {
     const as = (id: string) => ({ id, credential: sha256(tokenOf(docker, id)) });
     await refused(runtime.runCommand(null, "x", 120, never), 404);
     await refused(runtime.runCommand(as(plain.id), "x", 120, never), 403);
-    await refused(runtime.runCommand(caller, "x", 601, never), 400);
+    await refused(runtime.runCommand(caller, "x", 3601, never), 400);
     await refused(runtime.runCommand(caller, "x", 0, never), 400);
     expect(docker.execs).toEqual([]);
+  });
+
+  test("a workspace runs at most 16 commands: the 17th gets 429, and an answer or a hang-up frees a slot", async () => {
+    const { runtime, caller, script, commands } = await workspace();
+    const started: FakeExec[] = [];
+    script.run = (exec) => (started.push(exec), head(exec));
+    const hangUps = Array.from({ length: 16 }, () => new AbortController());
+    const running = hangUps.map((abort) => runtime.runCommand(caller, "sleep 100", 120, abort.signal).catch((e) => e));
+    await vi.waitFor(() => expect(commands()).toHaveLength(16));
+    const error = await refused(runtime.runCommand(caller, "true", 120, never), 429);
+    expect(error.message).toMatch(/16 commands are already running/);
+    expect(commands()).toHaveLength(16);
+    // An answer frees one.
+    report(started[0]!, 0, "");
+    expect(await running[0]).toEqual({ exitCode: 0, output: "", timedOut: false });
+    const seventeenth = runtime.runCommand(caller, "sleep 100", 120, hangUps[0]!.signal).catch((e) => e);
+    await vi.waitFor(() => expect(commands()).toHaveLength(17));
+    await refused(runtime.runCommand(caller, "true", 120, never), 429);
+    // So does a hang-up.
+    hangUps[1]!.abort();
+    await running[1];
+    script.run = (exec) => (head(exec), report(exec, 0, "ok"));
+    expect(await runtime.runCommand(caller, "echo ok", 120, never)).toEqual({ exitCode: 0, output: "ok", timedOut: false });
+    for (const abort of hangUps) abort.abort();
+    await Promise.all([...running, seventeenth]);
+  });
+
+  test("another workspace's commands don't count", async () => {
+    const { runtime, caller, script, commands, as } = await workspace();
+    script.run = (exec) => head(exec);
+    const abort = new AbortController();
+    const running = Array.from({ length: 16 }, () => runtime.runCommand(caller, "sleep 100", 120, abort.signal).catch((e) => e));
+    await vi.waitFor(() => expect(commands()).toHaveLength(16));
+    const other = await runtime.spawn(null, { workspace: true }, named());
+    script.run = (exec) => (head(exec), report(exec, 0, ""));
+    expect(await runtime.runCommand(as(other.id), "true", 120, never)).toEqual({ exitCode: 0, output: "", timedOut: false });
+    abort.abort();
+    await Promise.all(running);
   });
 
   test("a command doesn't hold the tree queue", async () => {

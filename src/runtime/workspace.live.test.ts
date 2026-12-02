@@ -342,6 +342,35 @@ describe("commands", () => {
     expect(answer.seconds).toBeLessThan(3);
   }, 30_000);
 
+  test("a 17th command gets 429 while 16 run, runs nothing, and runs once one has ended", async () => {
+    const count = () => docker(["exec", workspace(), "sh", "-c", "ps -eo args | grep -cx 'sleep 103'; true"]).trim();
+    // One at a time, each running before the next starts, so the check never
+    // depends on how many connections a route accepts at once.
+    const hangUps: AbortController[] = [];
+    const running: Promise<unknown>[] = [];
+    for (let i = 1; i <= 16; i++) {
+      const abort = new AbortController();
+      hangUps.push(abort);
+      running.push(fetch(`${base}/workspace/commands`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenOf(agentContainer())}` },
+        body: JSON.stringify({ command: "sleep 103", timeout: 120 }),
+        signal: abort.signal,
+      }).catch(() => undefined));
+      await until(async () => count() === String(i), `command ${i} to run`);
+    }
+    const refused = await run("touch seventeenth");
+    expect(refused.status).toBe(429);
+    expect(refused.body.error).toMatch(/16 commands are already running/);
+    expect(docker(["exec", workspace(), "sh", "-c", "test -e /home/agent/seventeenth && echo yes || echo no"]).trim()).toBe("no");
+    // A hang-up kills one, and frees its slot.
+    hangUps[0]!.abort();
+    await until(async () => (await run("true")).status === 200, "a slot to free");
+    for (const abort of hangUps) abort.abort();
+    await Promise.all(running);
+    await until(async () => count() === "0", "the 16 commands to be killed");
+  }, 90_000);
+
   test("a command that stops the wrapper is answered by its timeout plus 5 seconds", async () => {
     const answer = await run("kill -STOP $PPID; sleep 102", 2);
     expect(answer).toMatchObject({ status: 200, body: { exitCode: null, timedOut: true } });

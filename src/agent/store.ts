@@ -5,7 +5,6 @@ import type { Item } from "./model/port.ts";
 export interface Inbound {
   from: string;
   text: string;
-  urgent: boolean;
 }
 
 // An entry in the outbox: a reply waiting to be posted to the parent.
@@ -14,41 +13,67 @@ export interface Outgoing {
   text: string;
 }
 
+// Something the agent waits on: a sub-agent that owes it a reply, or a job,
+// whose label is its command, cut to JOB_LABEL characters.
+export interface Owed {
+  id: string;
+  label?: string;
+}
+
 // A published UI: its version, from 1, and its document as published.
 export interface Ui {
   version: number;
   document: string;
 }
 
+// How a turn ended: in a note, while something was outstanding, or in an
+// answer, with nothing outstanding.
+export type TurnEnd = "note" | "answer";
+
+// The most of a job's command the store keeps as its label.
+export const JOB_LABEL = 80;
+
+// Whether an owed row is a job's. Job IDs can't collide with agent IDs, which
+// are 12 hex characters, or with "owner" and "runtime".
+export const isJob = (owed: Owed) => owed.label !== undefined;
+
 // The conversation, kept in SQLite as one JSON row per item, beside the inbox
 // of messages waiting to join it, the outbox of replies waiting to reach the
-// parent, the sub-agents that owe the agent a reply, and the latest UI the
-// agent published.
+// parent, what the agent waits on (the sub-agents that owe it a reply and its
+// jobs), and the latest UI the agent published.
 export interface Store {
   load(): Item[];
   // Returns the items saved after position seq, in order, each with its
   // position, and at most limit of them when it's given. Positions only grow
   // and never change, so after(0) is everything.
   after(seq: number, limit?: number): { seq: number; item: Item }[];
+  // Returns the last limit items saved before position seq, or before the
+  // end when seq is undefined, oldest first, each with its position.
+  before(seq: number | undefined, limit: number): { seq: number; item: Item }[];
   // Saves one step's items, such as a model response or a tool result, whole
   // or not at all.
   save(items: readonly Item[]): void;
   // Saves a response with no tool calls, which ends the turn, in one
-  // transaction with what ending a turn changes: the owed reply is cleared,
-  // empty messages are dropped, and reply goes into the outbox unless it's
-  // empty and no reply was owed. A root has no outbox and gives no reply.
-  endTurn(items: readonly Item[], reply?: string): void;
+  // transaction with what ending a turn changes, and returns how it ended.
+  // With anything outstanding it's a note: each assistant message is marked
+  // a note, and nothing else changes. Otherwise it's an answer: the owed
+  // reply is cleared, empty messages are dropped, and reply goes into the
+  // outbox unless it's empty and no reply was owed. A root has no outbox and
+  // gives no reply.
+  endTurn(items: readonly Item[], reply?: string): TurnEnd;
   // Saves a message to the inbox, and with it wake, the ID of the hold it
-  // ends, and clears its sender's debt. A discarded message clears the debt
+  // ends, and clears its sender's row. A discarded message clears the row
   // and saves the wake ID, but isn't saved itself.
   accept(message: Inbound, wake?: string, discard?: boolean): void;
   // The inbox, in arrival order.
   inbox(): Inbound[];
-  // Moves every non-empty inbox message into the conversation, in arrival
-  // order, in one transaction, and returns how many it moved. Empty messages
-  // stay until a wait shows them or they're dropped. A message from parent
-  // records a reply owed, in the same transaction.
-  deliver(parent?: string): number;
+  // When the inbox holds a non-empty message, moves every inbox message into
+  // the conversation, in arrival order, then, when anything is still
+  // outstanding, the message from "runtime" that status renders from what's
+  // outstanding, all in one transaction. Returns how many items it saved.
+  // Empty messages alone stay until a wait shows them or they're dropped. A
+  // message from parent records a reply owed, in the same transaction.
+  deliver(parent: string | undefined, status: (owed: Owed[]) => string): number;
   // Saves the result of the wait call callId, rendered from every inbox
   // message, and clears the inbox, in one transaction. A message from parent
   // records a reply owed, in the same transaction.
@@ -56,7 +81,7 @@ export interface Store {
   // Removes every empty message from the inbox.
   dropEmpty(): void;
   // Whether a non-empty message from the parent was delivered since the last
-  // response with no tool calls.
+  // turn that ended in an answer.
   replyOwed(): boolean;
   // Puts text in the outbox, as it is.
   queue(text: string): void;
@@ -64,12 +89,16 @@ export interface Store {
   outbox(): Outgoing[];
   // Deletes an outbox entry once the parent has it, or can never have it.
   sent(seq: number): void;
-  // Records that sub-agent id owes a reply, and returns false if it already did.
-  owe(id: string): boolean;
-  // Records that sub-agent id owes no reply.
+  // Records that id is outstanding, with label, and returns false if it
+  // already was.
+  owe(id: string, label?: string): boolean;
+  // Records a new job running command, numbered from 1 for this agent and
+  // never reused, as outstanding, and returns its ID, job-<n>.
+  startJob(command: string): string;
+  // Records that id is no longer outstanding.
   clear(id: string): void;
-  // The sub-agents that owe a reply, in the order they came to owe it.
-  owed(): string[];
+  // What's outstanding, in the order it came to be.
+  owed(): Owed[];
   // Whether a message was saved with this wake ID.
   woken(wake: string): boolean;
   // Saves document as the next UI version, counting from 1, in one
@@ -80,32 +109,40 @@ export interface Store {
   close(): void;
 }
 
-// Opens the store at path, creating the file and its tables when they don't exist.
+// Opens the store at path, creating the file and its tables when they don't
+// exist, and bringing a store made by an earlier jen up to date.
 export function openStore(path: string): Store {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS items (seq INTEGER PRIMARY KEY, item TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, urgent INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS wakes (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, label TEXT);
+    CREATE TABLE IF NOT EXISTS jobs (one INTEGER PRIMARY KEY CHECK (one = 1), last INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS reply_owed (one INTEGER PRIMARY KEY CHECK (one = 1));
     CREATE TABLE IF NOT EXISTS ui (one INTEGER PRIMARY KEY CHECK (one = 1), version INTEGER NOT NULL, document TEXT NOT NULL);
   `);
+  // Urgent messages are gone, and owed rows gained a label for jobs.
+  const columns = (table: string) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name as string);
+  if (columns("inbox").includes("urgent")) db.exec("ALTER TABLE inbox DROP COLUMN urgent");
+  if (!columns("owed").includes("label")) db.exec("ALTER TABLE owed ADD COLUMN label TEXT");
+
   const select = db.prepare("SELECT item FROM items ORDER BY seq");
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
+  const selectBefore = db.prepare("SELECT seq, item FROM items WHERE seq < ? ORDER BY seq DESC LIMIT ?");
   const insert = db.prepare("INSERT INTO items (item) VALUES (?)");
-  const selectInbox = db.prepare("SELECT sender, text, urgent FROM inbox ORDER BY seq");
-  const insertInbox = db.prepare("INSERT INTO inbox (sender, text, urgent) VALUES (?, ?, ?)");
+  const selectInbox = db.prepare("SELECT sender, text FROM inbox ORDER BY seq");
+  const insertInbox = db.prepare("INSERT INTO inbox (sender, text) VALUES (?, ?)");
   const clearInbox = db.prepare("DELETE FROM inbox");
-  const clearFull = db.prepare("DELETE FROM inbox WHERE text != ''");
   const clearEmpty = db.prepare("DELETE FROM inbox WHERE text = ''");
   const selectOutbox = db.prepare("SELECT seq, text FROM outbox ORDER BY seq");
   const insertOutbox = db.prepare("INSERT INTO outbox (text) VALUES (?)");
   const deleteOutbox = db.prepare("DELETE FROM outbox WHERE seq = ?");
-  const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id) VALUES (?)");
+  const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
-  const selectOwed = db.prepare("SELECT id FROM owed ORDER BY seq");
+  const selectOwed = db.prepare("SELECT id, label FROM owed ORDER BY seq");
+  const nextJob = db.prepare("INSERT INTO jobs (one, last) VALUES (1, 1) ON CONFLICT (one) DO UPDATE SET last = last + 1 RETURNING last");
   const setReplyOwed = db.prepare("INSERT OR IGNORE INTO reply_owed (one) VALUES (1)");
   const clearReplyOwed = db.prepare("DELETE FROM reply_owed");
   const selectReplyOwed = db.prepare("SELECT 1 FROM reply_owed");
@@ -128,8 +165,11 @@ export function openStore(path: string): Store {
     }
   }
 
-  const inbox = () =>
-    selectInbox.all().map((row) => ({ from: row.sender as string, text: row.text as string, urgent: row.urgent === 1 }));
+  const inbox = () => selectInbox.all().map((row) => ({ from: row.sender as string, text: row.text as string }));
+  const owed = () =>
+    selectOwed.all().map((row) => (row.label === null ? { id: row.id as string } : { id: row.id as string, label: row.label as string }));
+  const saveItem = (item: Item) => insert.run(JSON.stringify(item));
+  const withSeq = (row: Record<string, unknown>) => ({ seq: row.seq as number, item: JSON.parse(row.item as string) as Item });
   // Records a reply owed when messages hold a non-empty one from the parent.
   const owing = (messages: Inbound[], parent: string | undefined) => {
     if (parent !== undefined && messages.some((m) => m.from === parent && m.text !== "")) setReplyOwed.run();
@@ -138,42 +178,49 @@ export function openStore(path: string): Store {
   return {
     load: () => select.all().map((row) => JSON.parse(row.item as string) as Item),
     // LIMIT -1 is no limit in SQLite.
-    after: (seq, limit = -1) =>
-      selectAfter.all(seq, limit).map((row) => ({ seq: row.seq as number, item: JSON.parse(row.item as string) as Item })),
+    after: (seq, limit = -1) => selectAfter.all(seq, limit).map(withSeq),
+    before: (seq, limit) => selectBefore.all(seq ?? Number.MAX_SAFE_INTEGER, limit).map(withSeq).reverse(),
     save(items) {
-      transaction(() => {
-        for (const item of items) insert.run(JSON.stringify(item));
-      });
+      transaction(() => items.forEach(saveItem));
     },
     endTurn(items, reply) {
-      transaction(() => {
-        for (const item of items) insert.run(JSON.stringify(item));
+      return transaction(() => {
+        if (owed().length > 0) {
+          for (const item of items) saveItem(item.type === "message" && item.role === "assistant" ? { ...item, note: true } : item);
+          return "note";
+        }
+        items.forEach(saveItem);
         if (reply !== undefined && (reply !== "" || selectReplyOwed.get() !== undefined)) insertOutbox.run(reply);
         clearReplyOwed.run();
         clearEmpty.run();
+        return "answer";
       });
     },
-    accept({ from, text, urgent }, wake, discard = false) {
+    accept({ from, text }, wake, discard = false) {
       transaction(() => {
-        if (!discard) insertInbox.run(from, text, urgent ? 1 : 0);
+        if (!discard) insertInbox.run(from, text);
         if (wake !== undefined) insertWake.run(wake);
         deleteOwed.run(from);
       });
     },
     inbox,
-    deliver(parent) {
+    deliver(parent, status) {
       return transaction(() => {
-        const messages = inbox().filter((m) => m.text !== "");
-        for (const { from, text } of messages) insert.run(JSON.stringify({ type: "message", role: "user", from, text } satisfies Item));
+        const messages = inbox();
+        if (!messages.some((m) => m.text !== "")) return 0;
+        for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });
         owing(messages, parent);
-        clearFull.run();
-        return messages.length;
+        clearInbox.run();
+        const outstanding = owed();
+        if (outstanding.length === 0) return messages.length;
+        saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding) });
+        return messages.length + 1;
       });
     },
     answerWait(callId, parent, render) {
       transaction(() => {
         const messages = inbox();
-        insert.run(JSON.stringify({ type: "tool_result", callId, output: render(messages) } satisfies Item));
+        saveItem({ type: "tool_result", callId, output: render(messages) });
         owing(messages, parent);
         clearInbox.run();
       });
@@ -183,9 +230,16 @@ export function openStore(path: string): Store {
     queue: (text) => void insertOutbox.run(text),
     outbox: () => selectOutbox.all().map((row) => ({ seq: row.seq as number, text: row.text as string })),
     sent: (seq) => void deleteOutbox.run(seq),
-    owe: (id) => insertOwed.run(id).changes > 0,
+    owe: (id, label) => insertOwed.run(id, label ?? null).changes > 0,
+    startJob(command) {
+      return transaction(() => {
+        const id = `job-${(nextJob.get() as { last: number }).last}`;
+        insertOwed.run(id, command.slice(0, JOB_LABEL));
+        return id;
+      });
+    },
     clear: (id) => void deleteOwed.run(id),
-    owed: () => selectOwed.all().map((row) => row.id as string),
+    owed,
     woken: (wake) => selectWake.get(wake) !== undefined,
     publish(document) {
       return transaction(() => {

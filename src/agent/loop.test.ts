@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
-import { Agent, ALL_REPLIED, CANCELLED, INTERRUPTED, NOT_RUN_STOPPED, NOT_RUN_URGENT, NOTHING_TO_WAIT_FOR, WAITED, type AgentOptions, type Tool } from "./loop.ts";
+import { Agent, ALL_REPLIED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, type AgentOptions, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
+const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
 const call = (id: string, name: string, input: Json = {}): Item => ({ type: "tool_call", id, name, input });
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
-const plain = (text: string, from = "owner") => ({ from, text, urgent: false });
-const urgent = (text: string, from = "owner") => ({ from, text, urgent: true });
+const plain = (text: string, from = "owner") => ({ from, text });
 
 function tool(name: string, run: (input: Json, signal: AbortSignal) => Promise<string> = async () => name.toUpperCase()): Tool {
   return { name, description: `The ${name} tool.`, inputSchema: { type: "object" }, run };
@@ -230,65 +230,37 @@ describe("tool failures are reported to the model", () => {
   });
 });
 
-describe("an urgent message skips the rest of a batch", () => {
-  test("an urgent message after A's result stops B, and follows both results", async () => {
-    const ran: string[] = [];
-    const model = new ScriptedModel([[call("c1", "a"), call("c2", "b")], [assistant("stopped")]]);
-    const a = agent(model, [tool("a", async () => (ran.push("a"), "A")), tool("b", async () => (ran.push("b"), "B"))]);
-    // Arrives the moment A's result is saved, before B would start.
-    a.on("saved", function arrive() {
-      if (store.load().at(-1)?.type !== "tool_result") return;
-      a.off("saved", arrive);
-      a.accept(urgent("don't run b"));
-    });
-    a.start();
-    a.accept(plain("go"));
-    await a.idle();
-    expect(ran).toEqual(["a"]);
-    expect(model.calls[1]!.items.slice(-3)).toEqual([result("c1", "A"), result("c2", NOT_RUN_URGENT), user("don't run b")]);
-  });
-
-  test("an urgent message to an idle agent is delivered like any other", async () => {
-    const model = new ScriptedModel([[assistant("hi")], [assistant("ok")]]);
-    const a = await run(model, [], "hello");
-    a.accept(urgent("now"));
-    await a.idle();
-    expect(model.calls[1]!.items).toEqual([user("hello"), assistant("hi"), user("now")]);
-  });
-});
-
-describe("an urgent message cancels the work in flight", () => {
-  test("urgent during a model call cancels it with nothing saved, and the next call ends with the message", async () => {
+describe("a message waits for the step in flight", () => {
+  test("a message during a model call doesn't cancel it, and reaches the next call", async () => {
     const model = new HeldModel();
-    const failures: string[] = [];
-    const a = agent(model);
-    a.on("failure", (m: string) => failures.push(m));
+    const a = agent(model, [tool("a")]);
     a.start();
     a.accept(plain("write the report"));
-    await model.called(1);
-    a.accept(urgent("stop, wrong file"));
+    const first = await model.called(1);
+    a.accept(plain("stop, wrong file"));
+    first.answer([call("c1", "a")]);
     const second = await model.called(2);
-    expect(second.items).toEqual([user("write the report"), user("stop, wrong file")]);
+    expect(second.items).toEqual([user("write the report"), call("c1", "a"), result("c1", "A"), user("stop, wrong file")]);
     second.answer([assistant("ok")]);
     await a.idle();
-    expect(store.load()).toEqual([user("write the report"), user("stop, wrong file"), assistant("ok")]);
-    expect(failures).toEqual([]);
   });
 
-  test("urgent during a tool call cancels it, and skips the rest of its batch", async () => {
+  test("a message during a tool call lets it and the rest of its batch run", async () => {
+    const gate = deferred<string>();
     const signals: AbortSignal[] = [];
     const ran: string[] = [];
-    const slow = tool("a", (_input, signal) => (ran.push("a"), signals.push(signal), new Promise<string>(() => {})));
+    const slow = tool("a", (_input, signal) => (ran.push("a"), signals.push(signal), gate.promise));
     const model = new ScriptedModel([[call("c1", "a"), call("c2", "b")], [assistant("ok")]]);
     const a = agent(model, [slow, tool("b", async () => (ran.push("b"), "B"))]);
     a.start();
     a.accept(plain("go"));
     await vi.waitFor(() => expect(ran).toEqual(["a"]));
-    a.accept(urgent("stop"));
+    a.accept(plain("stop"));
+    gate.resolve("A");
     await a.idle();
-    expect(signals[0]!.aborted).toBe(true);
-    expect(ran).toEqual(["a"]);
-    expect(model.calls[1]!.items.slice(-3)).toEqual([result("c1", CANCELLED), result("c2", NOT_RUN_URGENT), user("stop")]);
+    expect(signals[0]!.aborted).toBe(false);
+    expect(ran).toEqual(["a", "b"]);
+    expect(model.calls[1]!.items.slice(-3)).toEqual([result("c1", "A"), result("c2", "B"), user("stop")]);
   });
 });
 
@@ -593,7 +565,6 @@ describe("a turn's final text is the agent's reply to its parent", () => {
 
   test("a message from the parent in a wait result owes a reply", async () => {
     const { sent, post } = poster();
-    store.owe("a1");
     store.save([user("go", P), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("")]]), [], { parent: P, post, wait: true });
     a.start();
@@ -741,7 +712,7 @@ describe("an empty message never wakes the agent", () => {
     a.start();
     a.accept(plain("go"));
     await vi.waitFor(() => expect(store.load()).toHaveLength(2));
-    a.accept({ from: "a1", text: "", urgent: true });
+    a.accept(plain("", "a1"));
     gate.resolve("SLOW");
     await a.idle();
     expect(model.calls).toHaveLength(2);
@@ -789,7 +760,8 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(2)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(3)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
 
@@ -810,16 +782,6 @@ describe("a wait is answered from the inbox", () => {
     a.accept(fromParent("stop and report"));
     await a.idle();
     expect(store.load()[2]).toEqual(result("w1", "stop and report\n\n---\n\nStill working: a1."));
-  });
-
-  test("an urgent message doesn't cancel it: it answers it", async () => {
-    store.owe("a1");
-    store.save([user("go"), waitCall("w1")]);
-    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
-    a.start();
-    a.accept(urgent("stop now"));
-    await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: owner\n\nstop now\n\n---\n\nStill working: a1."));
   });
 
   test("one reply of two names the sub-agent still working", async () => {
@@ -857,20 +819,6 @@ describe("a wait comes after the rest of its batch", () => {
     expect(store.load().slice(4)).toEqual([result("c1", "delivered"), result("w2", WAITED)]);
     expect(store.load().at(-1)).not.toEqual(expect.objectContaining({ callId: "w1" }));
   });
-
-  test("an urgent message that skips the batch's other calls still answers its wait", async () => {
-    store.owe("a1");
-    const gate = deferred<string>();
-    const model = new ScriptedModel([[call("c1", "slow"), waitCall("w1")], [assistant("ok")]]);
-    const a = agent(model, [tool("slow", (_input, signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve("x"))))], { wait: true });
-    a.start();
-    a.accept(plain("go"));
-    await vi.waitFor(() => expect(store.load()).toHaveLength(3));
-    a.accept(urgent("stop"));
-    gate.resolve("");
-    await a.idle();
-    expect(store.load().slice(3, 5)).toEqual([result("c1", CANCELLED), result("w1", "From: owner\n\nstop\n\n---\n\nStill working: a1.")]);
-  });
 });
 
 describe("an open wait survives a restart", () => {
@@ -897,5 +845,148 @@ describe("an open wait survives a restart", () => {
     await a.idle();
     expect(store.load().slice(3, 5)).toEqual([result("c1", INTERRUPTED), result("w1", NOT_RUN_STOPPED)]);
     expect(model.calls).toHaveLength(1);
+  });
+});
+
+// A run_command that only records its job, as the real one does before it
+// posts the command.
+const starter = (command: string) => tool("run_command", async () => `Started ${store.startJob(command)}.`);
+
+describe("jobs and sub-agents share the record a wait reads", () => {
+  test("a wait on a job alone is answered by the job's message", async () => {
+    const a = agent(new ScriptedModel([[call("c1", "run_command"), waitCall("w1")], [assistant("slept")]]), [starter("sleep 30")], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(store.load()).toHaveLength(4);
+    const job = "job-1";
+    a.accept(plain("`sleep 30` exited with code 0.", job));
+    await a.idle();
+    expect(store.load()[4]).toEqual(result("w1", `From: ${job}\n\n\`sleep 30\` exited with code 0.\n\n---\n\nEvery sub-agent and job you started has reported back. End your turn with your result for your parent.`));
+  });
+
+  test("the status line names a job still running", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[waitCall("w2")]]), [], { wait: true });
+    a.start();
+    const job = store.startJob("npm test");
+    a.accept(plain("done", "a1"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}.`));
+  });
+
+  test("with nothing outstanding, a wait says so", async () => {
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
+    a.start();
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", "Nothing to wait for: no sub-agent or job is outstanding."));
+  });
+});
+
+describe("a start reports lost jobs without ending a hold", () => {
+  test("a held start delivers the lost job's message with the waking message", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    const model = new ScriptedModel([[assistant("It never finished.")]]);
+    const a = agent(model, [], { parent: P, wake: "w1" });
+    a.start();
+    await a.idle();
+    expect(model.calls).toHaveLength(0);
+    expect(store.owed()).toEqual([]);
+    a.accept(fromParent("how did it go?"));
+    await a.idle();
+    expect(model.calls[0]!.items.slice(-2)).toEqual([user(jobEnded("npm test", LOST), job), user("how did it go?", "")]);
+    expect(jobEnded("npm test", LOST)).toBe("`npm test` ended without a result: the agent was stopped or restarted while it ran.");
+  });
+
+  test("an open wait on the lost job alone is answered by it", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("lost")]]), [], { wait: true });
+    a.start();
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", `From: ${job}\n\n${jobEnded("npm test", LOST)}\n\n---\n\n${ALL_REPLIED}`));
+  });
+});
+
+describe("a turn that ends with work outstanding is a note", () => {
+  test("a sub-agent's note posts nothing, and the answer after it posts once", async () => {
+    const { sent, post } = poster();
+    const model = new ScriptedModel([[assistant("Running the tests.")], [assistant("All tests pass.")]]);
+    const a = agent(model, [], { parent: P, post });
+    a.start();
+    const job = store.startJob("npm test");
+    a.accept(fromParent("run the tests"));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(note("Running the tests."));
+    expect(sent).toEqual([]);
+    expect(store.replyOwed()).toBe(true);
+    a.accept(plain("`npm test` exited with code 0.", job));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(assistant("All tests pass."));
+    expect(sent).toEqual(["All tests pass."]);
+  });
+
+  test("an empty answer after a note is still owed to the parent", async () => {
+    const { sent, post } = poster();
+    const a = agent(new ScriptedModel([[assistant("Running the tests.")], [assistant("")]]), [], { parent: P, post });
+    a.start();
+    const job = store.startJob("npm test");
+    a.accept(fromParent("run the tests"));
+    await a.idle();
+    a.accept(plain("`npm test` exited with code 0.", job));
+    await a.idle();
+    expect(sent).toEqual([""]);
+  });
+
+  test("an empty reply after a note waits, then reaches the model before the next reply", async () => {
+    store.owe("a1");
+    store.owe("a2");
+    const model = new ScriptedModel([[assistant("Asked them both.")], [assistant("Both done.")]]);
+    const a = agent(model);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(store.load().at(-1)).toEqual(note("Asked them both."));
+    a.accept(plain("", "a1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(store.inbox()).toEqual([{ from: "a1", text: "" }]);
+    a.accept(plain("done", "a2"));
+    await a.idle();
+    expect(model.calls[1]!.items.slice(-2)).toEqual([user("", "a1"), user("done", "a2")]);
+    expect(store.load().at(-1)).toEqual(assistant("Both done."));
+  });
+});
+
+describe("every delivery ends with what's outstanding", () => {
+  test("one job reports while another runs", async () => {
+    const model = new ScriptedModel([[assistant("Lint still running.")]]);
+    const a = agent(model);
+    a.start();
+    const first = store.startJob("npm test");
+    const second = store.startJob("npm run lint");
+    a.accept(plain("`npm test` exited with code 0.", first));
+    await a.idle();
+    expect(model.calls[0]!.items).toEqual([user("`npm test` exited with code 0.", first), user(`Still running: ${second} (npm run lint).`, "runtime")]);
+  });
+
+  test("a job and a sub-agent", async () => {
+    const model = new ScriptedModel([[assistant("Still at it.")]]);
+    const a = agent(model);
+    a.start();
+    const job = store.startJob("npm test");
+    store.owe("a2");
+    a.accept(plain("what are you running?"));
+    await a.idle();
+    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2.`, "runtime"));
+  });
+
+  test("with nothing outstanding, nothing follows the message", async () => {
+    const model = new ScriptedModel([[assistant("hi")]]);
+    await run(model, [], "hello");
+    expect(model.calls[0]!.items).toEqual([user("hello")]);
   });
 });

@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
-import { faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
+import { endedInNote, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
 import { promptTask, TASKS } from "./tasks.ts";
 
 // A recorded run: the root replies once, and a1, a sub-agent, replies to it.
@@ -133,6 +133,26 @@ describe("a prompt run", () => {
   });
 });
 
+describe("notes", () => {
+  const note = (agent: string, text: string) => item(agent, { type: "message", role: "assistant", text, note: true });
+
+  test("a note isn't a reply", () => {
+    const events = [user("root", "owner", "Run the tests."), note("root", "Running the tests."), user("root", "job-1", "`npm test` exited with code 0."), say("root", "They pass.")];
+    expect(kinds(observe(events, { ids: ["root"] }))).toEqual([]);
+    expect(kinds(observe(events.slice(0, 2), { ids: ["root"] }))).toEqual(["replies"]);
+  });
+
+  test("an agent whose last turn ended in a note is still waiting, and one whose last ended in an answer isn't", () => {
+    const of = (events: Event[]) => endedInNote(events.map((e) => (e as Extract<Event, { kind: "item" }>).item));
+    expect(of([user("root", "owner", "go"), note("root", "Running.")])).toBe(true);
+    expect(of([user("root", "owner", "go"), note("root", "Running."), user("root", "job-1", "done"), say("root", "Done.")])).toBe(false);
+    // A turn under way after a note: the note is still the last turn's end.
+    expect(of([note("root", "Running."), user("root", "job-1", "done"), callTool("root", "c1", "read_file")])).toBe(true);
+    expect(of([user("root", "owner", "go"), say("root", "Done.")])).toBe(false);
+    expect(of([])).toBe(false);
+  });
+});
+
 describe("a run's metrics", () => {
   test("time from the first message to the last event, its agents and its tool calls by name", () => {
     const events = clean();
@@ -225,6 +245,31 @@ describe("running a task against a runtime", () => {
     const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "errored", error: 'GET /agents/c1/events answered 502: {"error":"agent c1 could not be reached"}' });
   });
+
+  test("a long job holds a run open past its quiet time until the answer arrives", async () => {
+    const api = await stub((req, res) => {
+      if (req.method === "POST" && req.url === "/agents") return res.writeHead(201).end('{"id":"r1"}');
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      if (req.method === "GET" && req.url === "/agents") return res.writeHead(200).end('[{"id":"r1","parent":null,"state":"running"}]');
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+        send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        send(2, { type: "message", role: "assistant", text: "Looking it up.", note: true });
+        // Quiet for longer than a poll and the quiet time, then the job reports.
+        setTimeout(() => {
+          send(3, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(4, { type: "message", role: "assistant", text: "Canberra." });
+        }, 4_500);
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+    expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
+  }, 20_000);
 
   test("a run against a runtime with no usage route has no tokens, and isn't errored for it", async () => {
     let messaged = false;

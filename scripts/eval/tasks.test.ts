@@ -1,9 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { hashTask, promptTask, TASKS, type Task } from "./tasks.ts";
+import type { Item } from "../../src/agent/model/port.ts";
+import { hashTask, promptTask, TASKS, type CheckInput, type Task } from "./tasks.ts";
 
 const task = (name: string) => TASKS.find((t) => t.name === name)!;
 
@@ -31,6 +33,7 @@ describe("a task's hash", () => {
       { ...base, steps: () => ["hello"] },
       { ...base, replies: 2 },
       { ...base, answer: "yes" },
+      { ...base, meanwhile: "and?" },
       { ...base, grant: { workspace: true } },
       { ...base, limitMs: 60_000 },
     ];
@@ -44,9 +47,9 @@ describe("a task's hash", () => {
 });
 
 describe("the defined tasks", () => {
-  test("give the command and file tasks a workspace", () => {
-    expect(task("command").grant).toEqual({ workspace: true });
-    expect(task("files").grant).toEqual({ workspace: true });
+  test("give the command, file, parallel and busy tasks a workspace, and delegated-build's root spawn", () => {
+    for (const name of ["command", "files", "parallel", "busy"]) expect(task(name).grant, name).toEqual({ workspace: true });
+    expect(task("delegated-build").grant).toBeUndefined();
   });
 
   test("the command task's check wants the seed's line and one run", async () => {
@@ -56,8 +59,8 @@ describe("the defined tasks", () => {
     const exec = (runs: number) => async () => ({ status: 0, stdout: "run\n".repeat(runs) });
     const { createHash } = await import("node:crypto");
     const key = `KEY: ${createHash("sha256").update(seed).digest("hex").slice(0, 16)}`;
-    expect(await check!({ replies: [`It printed ${key}.`], seed, exec: exec(1) })).toEqual([]);
-    expect(await check!({ replies: ["KEY: 0000"], seed, exec: exec(2) })).toEqual([`the reply lacks "${key}"`, "the command ran 2 times"]);
+    expect(await check!({ agents: [], replies: [`It printed ${key}.`], seed, exec: exec(1) })).toEqual([]);
+    expect(await check!({ agents: [], replies: ["KEY: 0000"], seed, exec: exec(2) })).toEqual([`the reply lacks "${key}"`, "the command ran 2 times"]);
   });
 });
 
@@ -114,7 +117,7 @@ describe("the harder tasks' checks", () => {
     ].join("\n");
     writeFileSync(join(home, "durations.py"), `${module}\n`);
     writeFileSync(join(home, "test_durations.py"), "import unittest, durations\nclass T(unittest.TestCase):\n    def test_parse(self):\n        self.assertEqual(durations.parse('1h30m'), 5400)\n");
-    expect(await check!({ replies: ["I wrote 1 test."], seed: "s", exec })).toEqual([]);
+    expect(await check!({ agents: [], replies: ["I wrote 1 test."], seed: "s", exec })).toEqual([]);
     // isinstance lets a bool through, a repeated unit isn't refused, and
     // largest is ignored.
     const careless = module
@@ -122,15 +125,15 @@ describe("the harder tasks' checks", () => {
       .replace("if seen != sorted(set(seen))", "if seen != sorted(seen)")
       .replace("UNITS[names.index(largest):]", "UNITS");
     writeFileSync(join(home, "durations.py"), `${careless}\n`);
-    const faults = await check!({ replies: ["Done."], seed: "s", exec });
+    const faults = await check!({ agents: [], replies: ["Done."], seed: "s", exec });
     expect(faults).toEqual([
       expect.stringMatching(/^5 hidden tests failed: parse\('1h1h'\) gave 7200, not 'ValueError'; format\(True\) gave '1s', not 'ValueError'; format\(90061, largest='h'\) gave '1d1h1m1s', not '25h1m1s'; /),
     ]);
     // A module that hangs: the workspace's exec answers 124 once it's cut off.
     const hung = async (argv: string[], input?: string) => (argv.includes("-") ? { status: 124, stdout: "" } : exec(argv, input));
-    expect((await check!({ replies: [], seed: "s", exec: hung }))[0]).toBe("1 hidden tests failed: the hidden tests didn't finish within 2 minutes");
+    expect((await check!({ agents: [], replies: [], seed: "s", exec: hung }))[0]).toBe("1 hidden tests failed: the hidden tests didn't finish within 2 minutes");
     rmSync(join(home, "durations.py"));
-    expect(await check!({ replies: [], seed: "s", exec })).toEqual(["1 hidden tests failed: the hidden tests couldn't run (exit 1)", "its own tests don't pass (exit 1)"]);
+    expect(await check!({ agents: [], replies: [], seed: "s", exec })).toEqual(["1 hidden tests failed: the hidden tests couldn't run (exit 1)", "its own tests don't pass (exit 1)"]);
   });
 
   test("recover: the script fails twice, each time saying where to look, and once both are fixed the run passes", async () => {
@@ -140,7 +143,7 @@ describe("the harder tasks' checks", () => {
     const first = shell("python3 report.py");
     expect([first.status, first.stderr.trim()]).toEqual([1, "error: report.conf is missing. Run python3 report.py --help."]);
     expect(shell("python3 report.py --help").stdout).toContain("region = <eu, us or apac>\n  limit = <a whole number from 1 to 100>");
-    expect(await check!({ replies: ["I couldn't."], seed, exec })).toEqual(["the report never succeeded: out/report.txt is missing", expect.stringMatching(/^the reply lacks the total, \d+$/)]);
+    expect(await check!({ agents: [], replies: ["I couldn't."], seed, exec })).toEqual(["the report never succeeded: out/report.txt is missing", expect.stringMatching(/^the reply lacks the total, \d+$/)]);
     writeFileSync(join(home, "report.conf"), "region = eu\nlimit = 25\n");
     expect(shell("python3 report.py").stderr.trim()).toBe("error: data/eu.csv is missing. fetch.py makes it.");
     expect(shell("python3 fetch.py").stderr.trim()).toBe("usage: python3 fetch.py <eu, us or apac>");
@@ -150,26 +153,104 @@ describe("the harder tasks' checks", () => {
     const total = Number(last.stdout.match(/Total: (\d+)/)![1]);
     expect(readFileSync(join(home, "out/report.txt"), "utf8")).toBe(`region=eu limit=25 total=${total}\n`);
     // The check computes the same total, and takes it with digit groups.
-    expect(await check!({ replies: [`The total is ${total}.`], seed, exec })).toEqual([]);
-    expect(await check!({ replies: [`The total is **${total.toLocaleString("en-US")}**.`], seed, exec })).toEqual([]);
-    expect(await check!({ replies: [`The total is ${total + 1}.`], seed, exec })).toEqual([`the reply lacks the total, ${total}`]);
+    expect(await check!({ agents: [], replies: [`The total is ${total}.`], seed, exec })).toEqual([]);
+    expect(await check!({ agents: [], replies: [`The total is **${total.toLocaleString("en-US")}**.`], seed, exec })).toEqual([]);
+    expect(await check!({ agents: [], replies: [`The total is ${total + 1}.`], seed, exec })).toEqual([`the reply lacks the total, ${total}`]);
     // The wrong region, and running it again and again.
     writeFileSync(join(home, "report.conf"), "region = us\nlimit = 25\n");
     shell("python3 fetch.py us; python3 report.py; python3 report.py");
-    expect(await check!({ replies: [`The total is ${total}.`], seed, exec })).toEqual([expect.stringMatching(/^out\/report\.txt holds "region=us limit=25 total=\d+\\n"$/), "report.py ran 5 times"]);
+    expect(await check!({ agents: [], replies: [`The total is ${total}.`], seed, exec })).toEqual([expect.stringMatching(/^out\/report\.txt holds "region=us limit=25 total=\d+\\n"$/), "report.py ran 5 times"]);
   });
 
   test("relay: a note holding the owner's facts passes, and one without them fails", async () => {
     const { check, answer, replies } = task("relay");
     expect(replies).toBe(2);
     expect(answer).toContain("Priya");
-    expect(await check!({ replies: ["What's the teammate's name and start date?", "Welcome, Priya! You start on Monday 7 December. We're glad you're here."], seed: "s", exec })).toEqual([]);
-    expect(await check!({ replies: ["Welcome, Alex! You start soon. We're glad you're here."], seed: "s", exec })).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
+    expect(await check!({ agents: [], replies: ["What's the teammate's name and start date?", "Welcome, Priya! You start on Monday 7 December. We're glad you're here."], seed: "s", exec })).toEqual([]);
+    expect(await check!({ agents: [], replies: ["Welcome, Alex! You start soon. We're glad you're here."], seed: "s", exec })).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
     for (const date of ["Monday, 7th December", "the 7th of December", "Dec 7", "December 7th", "7 Dec"]) {
-      expect(await check!({ replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual([]);
+      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual([]);
     }
     for (const date of ["17 December", "December 17", "7 Decembers ago"]) {
-      expect(await check!({ replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual(["the note lacks the start date"]);
+      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual(["the note lacks the start date"]);
     }
+  });
+
+  const hash = (text: string, n: number) => createHash("sha256").update(text).digest("hex").slice(0, n);
+  const run = (command: string) => new Promise<void>((resolve) => spawn("sh", ["-c", command], { cwd: home, env: { ...process.env, HOME: home } }).on("exit", () => resolve()));
+  // The parallel task's two commands, each sleeping 2 seconds rather than 20.
+  const commands = (seed: string) => task("parallel").steps(seed)[0]!.split("\n\n").slice(1).map((command) => command.replace("sleep 20", "sleep 2"));
+
+  test("parallel: two commands that overlapped, with both outputs in the answer, pass; run one after the other, or once each missing, they fail", async () => {
+    const { check } = task("parallel");
+    const seed = "9a9a9a9a";
+    const [a, b] = commands(seed);
+    expect(a).toContain(seed);
+    await Promise.all([run(a!), run(b!)]);
+    const answer = `a printed a: ${hash(`${seed}-a`, 8)}, and b printed b: ${hash(`${seed}-b`, 8)}.`;
+    expect(await check!({ agents: [], replies: [answer], seed, exec })).toEqual([]);
+    expect(await check!({ agents: [], replies: ["a and b"], seed, exec })).toEqual([`the answer lacks what a printed, ${hash(`${seed}-a`, 8)}`, `the answer lacks what b printed, ${hash(`${seed}-b`, 8)}`]);
+    rmSync(join(home, ".jobs-a.log"));
+    rmSync(join(home, ".jobs-b.log"));
+    await run(a!);
+    await run(b!);
+    expect(await check!({ agents: [], replies: [answer], seed, exec })).toEqual(["the two commands ran one after the other"]);
+    await run(a!);
+    expect(await check!({ agents: [], replies: [answer], seed, exec })).toEqual(["command a started 2 times and finished 2 times"]);
+  }, 30_000);
+
+  test("busy: the question answered in a note while the job runs, then the job's line in the answer, passes", async () => {
+    const { check, steps, meanwhile } = task("busy");
+    const seed = "b0b0b0b0";
+    const line = spawnSync("sh", ["-c", steps(seed)[0]!.split("\n\n")[1]!.replace("sleep 90", "true")], { encoding: "utf8" }).stdout.trim();
+    expect(line).toBe(`BUILD: ${hash(seed, 12)}`);
+    const say = (text: string, note?: true): Item => ({ type: "message", role: "assistant", text, ...(note ? { note } : {}) });
+    const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    const asked = [from("owner", steps(seed)[0]!), say("Running it.", true), from("owner", meanwhile!)];
+    const done = [from("job-1", `exited with code 0.\n${line}`), say(`It printed ${line}.`)];
+    expect(await check!({ agents: root([...asked, say("391.", true), ...done]), replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
+    // Answered only once the job had ended, in the answer.
+    expect(await check!({ agents: root([...asked, ...done.slice(0, 1), say(`391. And ${line}.`)]), replies: [`391. And ${line}.`], seed, exec })).toEqual([
+      "the root didn't answer the question while the command ran",
+    ]);
+    expect(await check!({ agents: root([...asked, say("391.", true), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
+  });
+
+  test("delegated-build: the given test fails on the given module and passes once it's fixed", () => {
+    const message = task("delegated-build").steps("s")[0]!;
+    const [module, test] = [...message.matchAll(/```python\n([\s\S]*?)\n```/g)].map((m) => m[1]!);
+    writeFileSync(join(home, "slug.py"), `${module}\n`);
+    writeFileSync(join(home, "test_slug.py"), `${test!.replace("time.sleep(30)", "time.sleep(0)")}\n`);
+    expect(shell("python3 -m unittest test_slug").status).toBe(1);
+    writeFileSync(join(home, "slug.py"), `${module!.replace("title))", "title.lower()))")}\n`);
+    expect(shell("python3 -m unittest test_slug").status).toBe(0);
+  });
+
+  test("delegated-build: one message from a sub-agent whose workspace's test passes, unchanged, passes", async () => {
+    const { check, steps } = task("delegated-build");
+    const given = [...steps("s")[0]!.matchAll(/```python\n([\s\S]*?)\n```/g)][1]![1]!;
+    const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+    // A workspace holding test_slug.py as given or changed, whose test run exits with status.
+    const workspace = (file: string | null, status: number) => async (argv: string[]) => {
+      if (argv[0] === "cat") return file === null ? { status: 1, stdout: "" } : { status: 0, stdout: `${file}\n` };
+      return { status, stdout: "" };
+    };
+    const none = async () => Promise.reject(new Error("docker exec failed: No such container"));
+    const tree = (rootItems: Item[], exec: CheckInput["exec"]): CheckInput["agents"] => [
+      { id: "r", parent: "owner", items: rootItems, exec: none },
+      { id: "s1", parent: "r", items: [], exec },
+      { id: "g1", parent: "s1", items: [], exec: none },
+    ];
+    const one = [from("owner", "fix it"), from("s1", "Fixed: slug didn't lowercase.")];
+    expect(await check!({ agents: tree(one, workspace(given, 0)), replies: ["It didn't lowercase."], seed: "s", exec: none })).toEqual([]);
+    expect(await check!({ agents: tree([...one, from("s1", "Still running.")], workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual([
+      "the root got 2 messages from its sub-agents, not 1",
+    ]);
+    expect(await check!({ agents: tree(one, workspace(given, 1)), replies: [], seed: "s", exec: none })).toEqual(["the test fails in s1's workspace (exit 1)"]);
+    expect(await check!({ agents: tree(one, workspace(given.replace("hello-world", "Hello-World"), 0)), replies: [], seed: "s", exec: none })).toEqual([
+      "test_slug.py was changed in s1's workspace",
+    ]);
+    expect(await check!({ agents: tree(one, none), replies: [], seed: "s", exec: none })).toEqual(["no sub-agent's workspace holds test_slug.py"]);
   });
 });

@@ -31,7 +31,8 @@ const agent = new Agent({
   // The runtime makes the call with the owner's key, which no agent holds.
   // The agent's own token takes the key's place, as on every runtime route.
   model: new OpenAIResponsesModel({ model: process.env.JEN_MODEL!, apiKey: token, baseURL: `${runtimeURL.replace(/\/+$/, "")}/model` }),
-  tools: toolsFor(identity, runtime, store),
+  // A job's result reaches the agent's inbox as any message does.
+  tools: toolsFor(identity, runtime, store, (message) => agent.accept(message)),
   instructions: instructions(identity),
   wake: identity.wake,
   parent: identity.parent,

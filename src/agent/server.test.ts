@@ -200,13 +200,13 @@ describe("every message carries its sender", () => {
     expect((await stream.items(1))[0]!.item).toEqual({ type: "message", role: "user", from: "a1b2c3d4e5f6", text: "hello" });
   });
 
-  test("an urgent message is saved as urgent", async () => {
+  test("an old urgent field is ignored: the message is saved as any other", async () => {
     await serve({ next: () => new Promise(() => {}) }, { wake: "w1" });
-    await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: true }) });
+    expect((await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: true }) })).status).toBe(202);
     await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "later" }) });
     // The first message ended the hold and was delivered; the second waits.
     expect(store.load()).toEqual([user("stop")]);
-    expect(store.inbox()).toEqual([{ from: "owner", text: "later", urgent: false }]);
+    expect(store.inbox()).toEqual([{ from: "owner", text: "later" }]);
   });
 });
 
@@ -238,11 +238,10 @@ describe("an invalid message is rejected", () => {
     unchanged();
   });
 
-  test("an urgent that isn't a boolean gets 400 and changes nothing", async () => {
+  test("an urgent that isn't a boolean is no longer read, so it gets 202", async () => {
     await serve(stalled);
     const res = await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: "yes" }) });
-    expect(res.status).toBe(400);
-    unchanged();
+    expect(res.status).toBe(202);
   });
 
   test("a body over 1 MiB gets 413, declared or chunked, and changes nothing", async () => {
@@ -556,6 +555,42 @@ describe("a quiet event stream is kept alive", () => {
     expect(await stream.next()).toMatchObject({ event: "synced" });
     vi.advanceTimersByTime(15_000);
     expect(await stream.next()).toEqual({ comment: "keepalive" });
+  });
+});
+
+describe("the agent serves its conversation in pages", () => {
+  const stalled = { next: () => new Promise<Item[]>(() => {}) };
+  const page = async (query = "") => {
+    const res = await fetch(`${base}/conversation${query}`, { headers: auth });
+    return { status: res.status, body: await res.json() };
+  };
+
+  test("the latest items, oldest first, each with its position, and paging back from a position", async () => {
+    store.save([user("1"), assistant("2"), user("3"), assistant("4"), user("5")]);
+    await serve(stalled, { wake: "w1" });
+    const seqs = store.after(0).map((e) => e.seq);
+    expect(await page("?limit=2")).toEqual({ status: 200, body: { items: store.after(0).slice(3) } });
+    expect((await page(`?before=${seqs[3]}&limit=2`)).body.items.map((e: { item: Item }) => e.item)).toEqual([assistant("2"), user("3")]);
+    expect((await page()).body.items).toHaveLength(5);
+  });
+
+  test("a limit or before out of range gets 400", async () => {
+    await serve(stalled);
+    for (const query of ["?limit=500", "?limit=0", "?limit=x", "?before=0", "?before=-1", "?limit=1.5"]) {
+      expect((await page(query)).status, query).toBe(400);
+    }
+    expect((await page("?limit=200")).status).toBe(200);
+  });
+
+  test("a note is marked as a note", async () => {
+    store.save([user("run the tests"), { type: "message", role: "assistant", text: "Running the tests.", note: true }]);
+    await serve(stalled, { wake: "w1" });
+    expect((await page()).body.items.at(-1).item).toEqual({ type: "message", role: "assistant", text: "Running the tests.", note: true });
+  });
+
+  test("it needs the token", async () => {
+    await serve(stalled);
+    expect((await fetch(`${base}/conversation`)).status).toBe(401);
   });
 });
 

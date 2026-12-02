@@ -2,13 +2,15 @@
 // what that work is, is read from the conversation and the inbox, so a
 // restart resumes exactly where the last saved step left off. One step
 // settles the outstanding tool calls, delivers the inbox, then calls the model.
-// A turn's final text is the agent's reply to its parent, posted from the
+// A turn that ends with a job or sub-agent outstanding ends in a note, which
+// reaches no one. One that ends with nothing outstanding ends in an answer,
+// whose final text is the agent's reply to its parent, posted from the
 // store's outbox. A wait call is answered by the loop from the inbox, and
 // while it's open the loop holds nothing in memory.
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
-import type { Inbound, Store } from "./store.ts";
+import { isJob, type Inbound, type Owed, type Store } from "./store.ts";
 
 export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted.
@@ -18,18 +20,31 @@ export interface Tool extends ToolSpec {
 export const WAIT: ToolSpec = {
   name: "wait",
   description:
-    "Wait for the next messages to arrive, and get them. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to. Any message ends the wait: a reply, a message from your parent, or one from the runtime. Call it again if you're still waiting on others.",
+    "Wait for the next messages to arrive, and get them. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to or a job you started. Any message ends the wait: a reply, a job's result, a message from your parent, or one from the runtime. Call it again if you're still waiting on others.",
   inputSchema: { type: "object", properties: {} },
 };
 
 export const INTERRUPTED = "Error: interrupted before its result was saved, so whether it took effect is unknown.";
 export const NOT_RUN_STOPPED = "Error: not run, because the agent was stopped first. Call it again if it's still wanted.";
-export const NOT_RUN_URGENT = "Error: not run, because an urgent message arrived first. Call it again if it's still wanted.";
-export const CANCELLED = "Error: cancelled by an urgent message before its result was saved, so whether it took effect is unknown.";
 export const WAITED = "Error: you already waited in this batch.";
 export const STILL_WORKING = (ids: readonly string[]) => `Still working: ${ids.join(", ")}.`;
-export const ALL_REPLIED = "Every sub-agent you sent work to has replied. End your turn with your result for your parent.";
-export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: none of your sub-agents owes you a reply.";
+export const ALL_REPLIED = "Every sub-agent and job you started has reported back. End your turn with your result for your parent.";
+export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is outstanding.";
+// A job's message when it ended without the runtime's answer.
+export const jobEnded = (command: string, reason: string) => `\`${command}\` ended without a result: ${reason}.`;
+export const LOST = "the agent was stopped or restarted while it ran";
+
+// The message from "runtime" that ends every delivery while anything is
+// outstanding: the running jobs with their commands, then the sub-agents
+// still working, leaving out a part that names nothing.
+export function outstanding(owed: readonly Owed[]): string {
+  const jobs = owed.filter(isJob);
+  const agents = owed.filter((o) => !isJob(o));
+  const parts: string[] = [];
+  if (jobs.length > 0) parts.push(`Still running: ${jobs.map((j) => `${j.id} (${j.label})`).join(", ")}.`);
+  if (agents.length > 0) parts.push(STILL_WORKING(agents.map((a) => a.id)));
+  return parts.join(" ");
+}
 // How long to wait before each retry of a failed model call.
 export const RETRY_DELAYS_MS = [1_000, 5_000, 25_000];
 
@@ -68,8 +83,6 @@ export class Agent extends EventEmitter {
   #held: boolean;
   #running = false;
   #loop: Promise<void> = Promise.resolve();
-  // Cancels the model call, tool call or retry wait in flight.
-  #inflight?: AbortController;
   #gaveUp?: string;
   #unsent?: string;
   #posting = false;
@@ -94,29 +107,32 @@ export class Agent extends EventEmitter {
     return this.#gaveUp !== undefined;
   }
 
-  // Posts the outbox, settles the batch a stop interrupted, then runs unless
-  // the start is held. An open wait that's the batch's only call stays open.
+  // Posts the outbox, settles the batch a stop interrupted, gives each job
+  // still outstanding its message, since its request died with the agent's
+  // last process, then runs unless the start is held. Those messages don't
+  // end the hold, so they reach the model with the waking message. An open
+  // wait that's the batch's only call stays open.
   start() {
+    const { store } = this.#o;
     this.#post();
-    const outstanding = this.#order(outstandingCalls(this.#o.store.load()));
-    if (!(outstanding.length === 1 && this.#isWait(outstanding[0]!))) {
-      outstanding.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
+    const calls = this.#order(outstandingCalls(store.load()));
+    if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
+      calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
     }
+    for (const job of store.owed().filter(isJob)) store.accept({ from: job.id, text: jobEnded(job.label!, LOST) });
     this.#started = true;
     this.#kick();
   }
 
-  // Saves a message to the inbox, ending any hold. An urgent one cancels the
-  // step in flight. An empty message is never urgent, and one that arrives
-  // after the turn ended is dropped, since the agent has moved on.
+  // Saves a message to the inbox, ending any hold. An empty one that arrives
+  // after a turn ended in an answer is dropped, since the agent has moved on.
   accept(message: Inbound) {
     const empty = message.text === "";
-    const discard = empty && turnEnded(this.#o.store.load());
-    this.#o.store.accept(empty ? { ...message, urgent: false } : message, this.#held ? this.#o.wake : undefined, discard);
+    const discard = empty && answered(this.#o.store.load());
+    this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
     // A message makes a root that gave up try again.
     if (!empty) this.#gaveUp = undefined;
-    if (message.urgent && !empty) this.#inflight?.abort();
     this.#kick();
   }
 
@@ -142,45 +158,41 @@ export class Agent extends EventEmitter {
         // message accepted after the check starts the loop again.
         const wait = await this.#settle();
         if (wait !== undefined && !this.#answer(wait)) return;
-        if (store.deliver(this.#o.parent) > 0) this.#saved();
+        if (store.deliver(this.#o.parent, outstanding) > 0) this.#saved();
         const items = store.load();
-        if (!needsModel(items)) return store.dropEmpty();
+        if (!needsModel(items)) {
+          // After a note, an empty message waits to go with the next one.
+          if (answered(items)) store.dropEmpty();
+          return;
+        }
 
-        const controller = new AbortController();
-        this.#inflight = controller;
         let response: Item[];
         try {
-          response = await model.next(this.#forModel(items), this.#specs, instructions, controller.signal);
+          response = await model.next(this.#forModel(items), this.#specs, instructions);
         } catch (error) {
-          // A cancelled call isn't a failure: the next step delivers the
-          // urgent message and calls the model again.
-          if (!controller.signal.aborted) {
-            this.emit("failure", message(error));
-            if (failures === delays.length) {
-              this.#inflight = undefined;
-              // A message that arrived during the retries is tried in full,
-              // so the agent gives up only with none waiting.
-              if (!hasMessage(store)) {
-                await this.#giveUp(message(error));
-                // One that arrived while it gave up resumes the work.
-                if (!hasMessage(store)) return;
-              }
-              failures = 0;
-            } else {
-              await sleep(delays[failures++]!, controller.signal);
+          this.emit("failure", message(error));
+          if (failures === delays.length) {
+            // A message that arrived during the retries is tried in full,
+            // so the agent gives up only with none waiting.
+            if (!hasMessage(store)) {
+              await this.#giveUp(message(error));
+              // One that arrived while it gave up resumes the work.
+              if (!hasMessage(store)) return;
             }
+            failures = 0;
+          } else {
+            await sleep(delays[failures++]!);
           }
-          this.#inflight = undefined;
           continue;
         }
-        this.#inflight = undefined;
         failures = 0;
         if (response.some((item) => item.type === "tool_call")) {
           store.save(response);
           this.#saved();
           continue;
         }
-        // The turn ends, and its final text is the reply.
+        // The turn ends, in a note while anything is outstanding, and
+        // otherwise in an answer, whose final text is the reply.
         const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
         store.endTurn(response, this.#o.post ? reply : undefined);
         this.#saved();
@@ -192,34 +204,24 @@ export class Agent extends EventEmitter {
   }
 
   // Runs the outstanding calls in order, saving each result before the next
-  // starts, and returns the batch's wait for the caller to answer. An urgent
-  // message in the inbox skips the rest of the batch, but not its wait.
+  // starts, and returns the batch's wait for the caller to answer.
   async #settle(): Promise<ToolCall | undefined> {
-    const outstanding = this.#order(outstandingCalls(this.#o.store.load()));
-    const waits = outstanding.filter((call) => this.#isWait(call));
-    const others = outstanding.filter((call) => !this.#isWait(call));
-    for (const [i, call] of others.entries()) {
-      if (this.#o.store.inbox().some((m) => m.urgent)) {
-        for (const skipped of others.slice(i)) this.#result(skipped, NOT_RUN_URGENT);
-        break;
-      }
-      const controller = new AbortController();
-      this.#inflight = controller;
-      const output = await runTool(this.#o.tools, call, controller.signal);
-      this.#inflight = undefined;
-      this.#result(call, output);
+    const calls = this.#order(outstandingCalls(this.#o.store.load()));
+    const waits = calls.filter((call) => this.#isWait(call));
+    for (const call of calls.filter((call) => !this.#isWait(call))) {
+      this.#result(call, await runTool(this.#o.tools, call));
     }
     for (const extra of waits.slice(1)) this.#result(extra, WAITED);
     return waits[0];
   }
 
   // Answers a wait from the inbox once it holds a non-empty message, or once
-  // no sub-agent owes a reply. Returns whether it answered.
+  // nothing is outstanding. Returns whether it answered.
   #answer(call: ToolCall): boolean {
     const { store, parent } = this.#o;
     if (store.owed().length > 0 && !hasMessage(store)) return false;
     store.answerWait(call.id, parent, (messages) => {
-      const owed = store.owed();
+      const owed = store.owed().map((o) => o.id);
       const status = owed.length > 0 ? STILL_WORKING(owed) : messages.length > 0 ? ALL_REPLIED : NOTHING_TO_WAIT_FOR;
       const shown = messages.map(({ from, text }) => (from === parent ? text : text === "" ? `From: ${from}` : `From: ${from}\n\n${text}`));
       return [...shown, status].join("\n\n---\n\n");
@@ -333,9 +335,11 @@ function needsModel(items: readonly Item[]): boolean {
   return last !== undefined && !(last.type === "message" && last.role === "assistant");
 }
 
-// Whether the agent ended its turn and has started no other.
-function turnEnded(items: readonly Item[]): boolean {
-  return !needsModel(items) && outstandingCalls(items).length === 0;
+// Whether the agent's last turn ended in an answer, and it has started no
+// other.
+function answered(items: readonly Item[]): boolean {
+  const last = items.at(-1);
+  return last !== undefined && last.type === "message" && last.role === "assistant" && last.note !== true;
 }
 
 // Whether the inbox holds a message that isn't empty.
@@ -343,24 +347,19 @@ function hasMessage(store: Store): boolean {
   return store.inbox().some((m) => m.text !== "");
 }
 
-async function runTool(tools: readonly Tool[], call: ToolCall, signal: AbortSignal): Promise<string> {
+async function runTool(tools: readonly Tool[], call: ToolCall): Promise<string> {
   const tool = tools.find((t) => t.name === call.name);
   if (tool === undefined) return `Error: unknown tool "${call.name}"`;
   try {
-    return await new Promise<string>((resolve, reject) => {
-      signal.addEventListener("abort", () => resolve(CANCELLED), { once: true });
-      tool.run(call.input, signal).then(resolve, reject);
-    });
+    // Nothing cancels a call once it runs, so its signal never fires.
+    return await tool.run(call.input, new AbortController().signal);
   } catch (error) {
-    return signal.aborted ? CANCELLED : `Error: ${message(error)}`;
+    return `Error: ${message(error)}`;
   }
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
-  });
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function message(error: unknown): string {

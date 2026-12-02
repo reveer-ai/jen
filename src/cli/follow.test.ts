@@ -7,6 +7,7 @@ import { cut, follow, summary, type FollowOptions } from "./follow.ts";
 const owner = (text: string): Item => ({ type: "message", role: "user", from: "owner", text });
 const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
+const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
 const call = (id: string, name: string, input: any = {}): Item => ({ type: "tool_call", id, name, input });
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
 
@@ -117,6 +118,35 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
     "out Done.\n",
   ]);
   for (const line of log) expect([...line.slice(4)].length).toBeLessThanOrEqual(40);
+});
+
+test("two notes are progress lines, and the answer after them is the reply", async () => {
+  const { log, run } = await setup("run the tests", (id) => {
+    runtime.save(id, [call("c1", "run_command", { command: "npm test" })]);
+    runtime.save(id, [result("c1", "Started job-1.")]);
+    runtime.save(id, [note("Running the tests.")]);
+    runtime.save(id, [owner("what are you running?")]);
+    runtime.save(id, [note("npm test, still going.")]);
+    runtime.save(id, [from("job-1", "`npm test` exited with code 0.")]);
+    runtime.save(id, [assistant("All tests pass.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual([
+    "err → run_command npm test",
+    "err · Running the tests.",
+    "err · npm test, still going.",
+    "err ← job-1: `npm test` exited with code 0.",
+    "out All tests pass.\n",
+  ]);
+});
+
+test("an empty note writes nothing", async () => {
+  const { log, run } = await setup("wait", (id) => {
+    runtime.save(id, [note("")]);
+    runtime.save(id, [assistant("done")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual(["out done\n"]);
 });
 
 test("a stream cut mid-turn resumes after the last item, repeating no line", async () => {

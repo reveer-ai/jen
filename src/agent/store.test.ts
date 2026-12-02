@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Item } from "./model/port.ts";
-import { openStore } from "./store.ts";
+import { openStore, type Owed } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
+const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
+// The snapshot a delivery saves while anything is outstanding.
+const status = (owed: Owed[]) => `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
 
 let dir: string;
 let path: string;
@@ -88,16 +91,16 @@ describe("each step is saved on its own", () => {
 });
 
 describe("the inbox holds messages until they're delivered", () => {
-  test("the inbox survives reopening, with sender and urgency", () => {
+  test("the inbox survives reopening, with each sender", () => {
     const store = openStore(path);
-    store.accept({ from: "owner", text: "hello", urgent: false });
-    store.accept({ from: "a1b2c3d4e5f6", text: "stop", urgent: true });
+    store.accept({ from: "owner", text: "hello" });
+    store.accept({ from: "a1b2c3d4e5f6", text: "stop" });
     store.close();
 
     const reopened = openStore(path);
     expect(reopened.inbox()).toEqual([
-      { from: "owner", text: "hello", urgent: false },
-      { from: "a1b2c3d4e5f6", text: "stop", urgent: true },
+      { from: "owner", text: "hello" },
+      { from: "a1b2c3d4e5f6", text: "stop" },
     ]);
     expect(reopened.load()).toEqual([]);
     reopened.close();
@@ -106,23 +109,23 @@ describe("the inbox holds messages until they're delivered", () => {
   test("delivery moves every message into the conversation in arrival order", () => {
     const store = openStore(path);
     store.save([user("earlier"), assistant("ok")]);
-    store.accept({ from: "owner", text: "one", urgent: false });
-    store.accept({ from: "runtime", text: "two", urgent: true });
-    expect(store.deliver()).toBe(2);
+    store.accept({ from: "owner", text: "one" });
+    store.accept({ from: "runtime", text: "two" });
+    expect(store.deliver(undefined, status)).toBe(2);
     expect(store.inbox()).toEqual([]);
     expect(store.load()).toEqual([user("earlier"), assistant("ok"), user("one"), user("two", "runtime")]);
-    expect(store.deliver()).toBe(0);
+    expect(store.deliver(undefined, status)).toBe(0);
     store.close();
   });
 
   test("a delivery that fails leaves every message in the inbox and none in the conversation", () => {
     const store = openStore(path);
-    store.accept({ from: "owner", text: "one", urgent: false });
-    store.accept({ from: "owner", text: "two", urgent: false });
+    store.accept({ from: "owner", text: "one" });
+    store.accept({ from: "owner", text: "two" });
     // A second connection holds the write lock, so the delivery can't write.
     const lock = new DatabaseSync(path);
     lock.exec("BEGIN IMMEDIATE");
-    expect(() => store.deliver()).toThrow();
+    expect(() => store.deliver(undefined, status)).toThrow();
     lock.exec("ROLLBACK");
     lock.close();
     expect(store.inbox()).toHaveLength(2);
@@ -131,16 +134,55 @@ describe("the inbox holds messages until they're delivered", () => {
   });
 });
 
-describe("delivery leaves empty messages", () => {
-  test("a message with text is delivered, and the empty one stays until dropped", () => {
+describe("delivery takes empty messages only with a non-empty one", () => {
+  test("an empty message is delivered with a message with text, in arrival order", () => {
     const store = openStore(path);
-    store.accept({ from: "a1", text: "", urgent: false });
-    store.accept({ from: "owner", text: "one", urgent: false });
-    expect(store.deliver()).toBe(1);
-    expect(store.load()).toEqual([user("one")]);
-    expect(store.inbox()).toEqual([{ from: "a1", text: "", urgent: false }]);
+    store.accept({ from: "a1", text: "" });
+    store.accept({ from: "owner", text: "one" });
+    expect(store.deliver(undefined, status)).toBe(2);
+    expect(store.load()).toEqual([user("", "a1"), user("one")]);
+    expect(store.inbox()).toEqual([]);
+    store.close();
+  });
+
+  test("an empty message alone stays in the inbox until dropped", () => {
+    const store = openStore(path);
+    store.owe("a2");
+    store.accept({ from: "a1", text: "" });
+    expect(store.deliver(undefined, status)).toBe(0);
+    expect(store.load()).toEqual([]);
+    expect(store.inbox()).toEqual([{ from: "a1", text: "" }]);
     store.dropEmpty();
     expect(store.inbox()).toEqual([]);
+    store.close();
+  });
+});
+
+describe("a delivery ends with what's outstanding", () => {
+  test("with a job and a sub-agent outstanding, the status follows the messages, in the same transaction", () => {
+    const store = openStore(path);
+    store.owe("a2");
+    const job = store.startJob("npm test");
+    store.accept({ from: "owner", text: "what are you running?" });
+    expect(store.deliver(undefined, status)).toBe(2);
+    expect(store.load()).toEqual([user("what are you running?"), user(`outstanding: a2, ${job} (npm test)`, "runtime")]);
+    store.close();
+  });
+
+  test("with nothing outstanding, no status is saved", () => {
+    const store = openStore(path);
+    store.accept({ from: "owner", text: "hello" });
+    expect(store.deliver(undefined, status)).toBe(1);
+    expect(store.load()).toEqual([user("hello")]);
+    store.close();
+  });
+
+  test("the message that clears the last row leaves no status", () => {
+    const store = openStore(path);
+    const job = store.startJob("npm test");
+    store.accept({ from: job, text: "`npm test` exited with code 0." });
+    store.deliver(undefined, status);
+    expect(store.load()).toEqual([user("`npm test` exited with code 0.", job)]);
     store.close();
   });
 });
@@ -149,8 +191,8 @@ describe("the inbox can be delivered as a wait's result", () => {
   test("the result shows every message, and the inbox is empty", () => {
     const store = openStore(path);
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "a1", text: "first", urgent: false });
-    store.accept({ from: "a2", text: "", urgent: false });
+    store.accept({ from: "a1", text: "first" });
+    store.accept({ from: "a2", text: "" });
     store.answerWait("w1", undefined, (messages) => messages.map((m) => `${m.from}:${m.text}`).join("|"));
     expect(store.load().at(-1)).toEqual({ type: "tool_result", callId: "w1", output: "a1:first|a2:" });
     expect(store.inbox()).toEqual([]);
@@ -160,7 +202,7 @@ describe("the inbox can be delivered as a wait's result", () => {
   test("a failure while answering leaves the inbox and gives the call no result", () => {
     const store = openStore(path);
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "a1", text: "first", urgent: false });
+    store.accept({ from: "a1", text: "first" });
     expect(() =>
       store.answerWait("w1", undefined, () => {
         throw new Error("render failed");
@@ -175,11 +217,11 @@ describe("the inbox can be delivered as a wait's result", () => {
 describe("the store records whether a reply to the parent is owed", () => {
   test("a delivered message from the parent owes a reply, across reopening", () => {
     const store = openStore(path);
-    store.accept({ from: "runtime", text: "a notice", urgent: false });
-    store.deliver("p1");
+    store.accept({ from: "runtime", text: "a notice" });
+    store.deliver("p1", status);
     expect(store.replyOwed()).toBe(false);
-    store.accept({ from: "p1", text: "write a haiku", urgent: false });
-    store.deliver("p1");
+    store.accept({ from: "p1", text: "write a haiku" });
+    store.deliver("p1", status);
     store.close();
     const reopened = openStore(path);
     expect(reopened.replyOwed()).toBe(true);
@@ -189,18 +231,28 @@ describe("the store records whether a reply to the parent is owed", () => {
   test("a message from the parent in a wait result owes a reply", () => {
     const store = openStore(path);
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
-    store.accept({ from: "p1", text: "stop and report", urgent: false });
+    store.accept({ from: "p1", text: "stop and report" });
     store.answerWait("w1", "p1", () => "x");
     expect(store.replyOwed()).toBe(true);
     store.close();
   });
 
-  test("ending the turn clears it", () => {
+  test("ending the turn in an answer clears it", () => {
     const store = openStore(path);
-    store.accept({ from: "p1", text: "thanks", urgent: false });
-    store.deliver("p1");
-    store.endTurn([assistant("")], "");
+    store.accept({ from: "p1", text: "thanks" });
+    store.deliver("p1", status);
+    expect(store.endTurn([assistant("")], "")).toBe("answer");
     expect(store.replyOwed()).toBe(false);
+    store.close();
+  });
+
+  test("ending the turn in a note keeps it", () => {
+    const store = openStore(path);
+    store.accept({ from: "p1", text: "run the tests" });
+    store.deliver("p1", status);
+    store.startJob("npm test");
+    expect(store.endTurn([assistant("Running the tests.")], "Running the tests.")).toBe("note");
+    expect(store.replyOwed()).toBe(true);
     store.close();
   });
 });
@@ -223,8 +275,8 @@ describe("the outbox holds replies until the parent has them", () => {
     const store = openStore(path);
     store.endTurn([assistant("")], "");
     expect(store.outbox()).toEqual([]);
-    store.accept({ from: "p1", text: "thanks", urgent: false });
-    store.deliver("p1");
+    store.accept({ from: "p1", text: "thanks" });
+    store.deliver("p1", status);
     store.endTurn([assistant("")], "");
     expect(store.outbox().map((o) => o.text)).toEqual([""]);
     store.close();
@@ -232,10 +284,85 @@ describe("the outbox holds replies until the parent has them", () => {
 
   test("a root gives no reply, and ending the turn drops empty messages", () => {
     const store = openStore(path);
-    store.accept({ from: "a1", text: "", urgent: false });
+    store.accept({ from: "a1", text: "" });
     store.endTurn([assistant("Canberra")]);
     expect(store.outbox()).toEqual([]);
     expect(store.inbox()).toEqual([]);
+    store.close();
+  });
+});
+
+describe("a turn ended while anything is outstanding is a note", () => {
+  test("each assistant message is marked a note, the outbox is untouched, and empty messages stay", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.accept({ from: "a2", text: "" });
+    expect(store.endTurn([assistant("Asked a1 "), assistant("for the draft.")], "Asked a1 for the draft.")).toBe("note");
+    expect(store.load()).toEqual([note("Asked a1 "), note("for the draft.")]);
+    expect(store.outbox()).toEqual([]);
+    expect(store.inbox()).toEqual([{ from: "a2", text: "" }]);
+    store.close();
+  });
+
+  test("once nothing is outstanding, the turn ends in an answer, unmarked, with its reply", () => {
+    const store = openStore(path);
+    const job = store.startJob("npm test");
+    store.endTurn([assistant("Running the tests.")], "Running the tests.");
+    store.accept({ from: job, text: "`npm test` exited with code 0." });
+    store.deliver(undefined, status);
+    expect(store.endTurn([assistant("All tests pass.")], "All tests pass.")).toBe("answer");
+    expect(store.load().at(-1)).toEqual(assistant("All tests pass."));
+    expect(store.outbox().map((o) => o.text)).toEqual(["All tests pass."]);
+    store.close();
+  });
+});
+
+describe("the store records outstanding jobs with their commands", () => {
+  test("jobs are numbered from 1, kept with their commands beside sub-agents, and a job's message clears it", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    expect(store.startJob("npm test")).toBe("job-1");
+    expect(store.startJob("npm run lint")).toBe("job-2");
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }, { id: "job-2", label: "npm run lint" }]);
+    store.accept({ from: "job-1", text: "`npm test` exited with code 0." });
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-2", label: "npm run lint" }]);
+    store.close();
+  });
+
+  test("numbers aren't reused across a reopen", () => {
+    const store = openStore(path);
+    store.startJob("true");
+    store.accept({ from: "job-1", text: "done" });
+    store.close();
+    const reopened = openStore(path);
+    expect(reopened.startJob("true")).toBe("job-2");
+    reopened.close();
+  });
+
+  test("a 200-character command is kept as its first 80", () => {
+    const store = openStore(path);
+    const command = "x".repeat(200);
+    store.startJob(command);
+    expect(store.owed()).toEqual([{ id: "job-1", label: command.slice(0, 80) }]);
+    store.close();
+  });
+});
+
+describe("a store made by an earlier jen is brought up to date", () => {
+  test("an inbox with an urgent column and an owed table without labels open, and take messages and jobs", () => {
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, urgent INTEGER NOT NULL);
+      CREATE TABLE owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+      INSERT INTO inbox (sender, text, urgent) VALUES ('owner', 'from before', 1);
+      INSERT INTO owed (id) VALUES ('a1');
+    `);
+    old.close();
+    const store = openStore(path);
+    store.accept({ from: "owner", text: "after" });
+    expect(store.inbox()).toEqual([{ from: "owner", text: "from before" }, { from: "owner", text: "after" }]);
+    expect(store.startJob("npm test")).toBe("job-1");
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }]);
     store.close();
   });
 });
@@ -246,11 +373,11 @@ describe("the store records which sub-agents owe a reply", () => {
     expect(store.owe("a1")).toBe(true);
     expect(store.owe("a2")).toBe(true);
     expect(store.owe("a1")).toBe(false);
-    store.accept({ from: "a1", text: "", urgent: false });
-    expect(store.owed()).toEqual(["a2"]);
+    store.accept({ from: "a1", text: "" });
+    expect(store.owed()).toEqual([{ id: "a2" }]);
     store.close();
     const reopened = openStore(path);
-    expect(reopened.owed()).toEqual(["a2"]);
+    expect(reopened.owed()).toEqual([{ id: "a2" }]);
     reopened.clear("a2");
     expect(reopened.owed()).toEqual([]);
     reopened.close();
@@ -259,7 +386,7 @@ describe("the store records which sub-agents owe a reply", () => {
   test("a discarded message clears its sender's debt and isn't saved", () => {
     const store = openStore(path);
     store.owe("a1");
-    store.accept({ from: "a1", text: "", urgent: false }, "w1", true);
+    store.accept({ from: "a1", text: "" }, "w1", true);
     expect(store.owed()).toEqual([]);
     expect(store.inbox()).toEqual([]);
     expect(store.woken("w1")).toBe(true);
@@ -271,13 +398,13 @@ describe("the store keeps the wake ID that ended a hold", () => {
   test("a wake ID saved with its message survives reopening", () => {
     const store = openStore(path);
     expect(store.woken("w1")).toBe(false);
-    store.accept({ from: "owner", text: "wake up", urgent: false }, "w1");
+    store.accept({ from: "owner", text: "wake up" }, "w1");
     store.close();
 
     const reopened = openStore(path);
     expect(reopened.woken("w1")).toBe(true);
     expect(reopened.woken("w2")).toBe(false);
-    expect(reopened.inbox()).toEqual([{ from: "owner", text: "wake up", urgent: false }]);
+    expect(reopened.inbox()).toEqual([{ from: "owner", text: "wake up" }]);
     reopened.close();
   });
 });
@@ -316,6 +443,17 @@ describe("each saved item has a stable position", () => {
     store.save([user("hello"), assistant("hi"), user("again"), assistant("hi again")]);
     const all = store.after(0);
     expect(store.after(all[0]!.seq, 2)).toEqual(all.slice(1, 3));
+    store.close();
+  });
+
+  test("a page read backwards holds the latest items, or those before a position, oldest first", () => {
+    const store = openStore(path);
+    store.save([user("1"), assistant("2"), user("3"), assistant("4"), user("5")]);
+    const all = store.after(0);
+    expect(store.before(undefined, 2)).toEqual(all.slice(3));
+    expect(store.before(all[3]!.seq, 2)).toEqual(all.slice(1, 3));
+    expect(store.before(all[1]!.seq, 50)).toEqual(all.slice(0, 1));
+    expect(store.before(all[0]!.seq, 50)).toEqual([]);
     store.close();
   });
 

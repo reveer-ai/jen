@@ -3,119 +3,226 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { RuntimeClient, RuntimeRefusal, type Identity } from "./delegation.ts";
 import { Agent } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
-import { openStore } from "./store.ts";
-import { MAX_COMMAND_BODY, workspaceTools } from "./workspace.ts";
+import { openStore, type Inbound, type Store } from "./store.ts";
+import { MAX_COMMAND_BODY, workspaceTools, type Jobs } from "./workspace.ts";
 
 // A runtime that records each request, with its body's size as sent, and
-// answers from answer.
+// answers from answer, which may wait. closed records each request whose
+// caller hung up before the answer.
 let runtime: http.Server;
 let requests: { method: string; path: string; auth?: string; bytes: number; body: unknown }[];
-let answer: () => { status: number; body?: unknown };
+let closed: string[];
+let answer: () => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }>;
 let client: RuntimeClient;
+let dir: string;
+let store: Store;
+// Each message the job tools put in the inbox, in order.
+let messages: Inbound[];
+let arrived: () => void;
 beforeEach(async () => {
   requests = [];
+  closed = [];
+  messages = [];
+  arrived = () => {};
   answer = () => ({ status: 200, body: { exitCode: 0, output: "hi\n", timedOut: false } });
   runtime = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       const raw = Buffer.concat(chunks);
-      requests.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, bytes: raw.length, body: JSON.parse(raw.toString("utf8")) });
-      const { status, body } = answer();
-      res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+      const body = JSON.parse(raw.toString("utf8"));
+      requests.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, bytes: raw.length, body });
+      res.on("close", () => res.writableFinished || closed.push(body.command));
+      const given = await answer();
+      if (!res.destroyed) res.writeHead(given.status, { "Content-Type": "application/json" }).end(JSON.stringify(given.body));
     });
   });
   await new Promise<void>((resolve) => runtime.listen(0, "127.0.0.1", resolve));
   client = new RuntimeClient(`http://127.0.0.1:${(runtime.address() as AddressInfo).port}`, "agent-token");
+  dir = mkdtempSync(join(tmpdir(), "jen-workspace-"));
+  store = openStore(join(dir, "agent.db"));
 });
 afterEach(async () => {
   runtime.closeAllConnections();
   await new Promise((resolve) => runtime.close(resolve));
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 const worker: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true } };
 const signal = new AbortController().signal;
-const tool = () => workspaceTools(worker, client)[0]!;
-const run = (input: Json) => tool().run(input, signal);
+// The job tools' view of the agent: the store, and an inbox that records.
+const jobs: Jobs = {
+  record: { startJob: (command) => store.startJob(command), clear: (id) => store.clear(id), owed: () => store.owed() },
+  accept: (message) => {
+    store.accept(message);
+    messages.push(message);
+    arrived();
+  },
+};
+const tools = (runtimeClient = client) => workspaceTools(worker, runtimeClient, jobs);
+const toolNamed = (name: string) => tools().find((t) => t.name === name)!;
+const run = (input: Json) => tools()[0]!.run(input, signal);
+// Resolves once n messages in all have arrived.
+async function received(n: number): Promise<Inbound[]> {
+  while (messages.length < n) await new Promise<void>((resolve) => (arrived = resolve));
+  return messages;
+}
+// Runs a command and returns its job's message.
+async function messageOf(input: Json): Promise<string> {
+  const before = messages.length;
+  await run(input);
+  return (await received(before + 1))[before]!.text;
+}
+// A promise and the function that resolves it.
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
+}
 
-describe("run_command calls the runtime", () => {
+describe("run_command starts a job", () => {
   test("posts the command with the agent's own token, and the timeout only when set", async () => {
     await run({ command: "echo hi" });
     await run({ command: "sleep 1", timeout: 30 });
+    await received(2);
     expect(requests.map(({ method, path, auth, body }) => ({ method, path, auth, body }))).toEqual([
       { method: "POST", path: "/workspace/commands", auth: "Bearer agent-token", body: { command: "echo hi" } },
       { method: "POST", path: "/workspace/commands", auth: "Bearer agent-token", body: { command: "sleep 1", timeout: 30 } },
     ]);
   });
 
-  test("a cancelled call aborts its request", async () => {
-    const hung = http.createServer(() => {});
-    await new Promise<void>((resolve) => hung.listen(0, "127.0.0.1", resolve));
-    const slow = new RuntimeClient(`http://127.0.0.1:${(hung.address() as AddressInfo).port}`, "t");
-    const abort = new AbortController();
-    const running = workspaceTools(worker, slow)[0]!.run({ command: "sleep 100" }, abort.signal);
-    abort.abort();
-    await expect(running).rejects.toMatchObject({ name: "AbortError" });
-    hung.closeAllConnections();
-    await new Promise((resolve) => hung.close(resolve));
+  test("the result names the job at once, before the runtime answers, and the job is outstanding with its command", async () => {
+    const gate = deferred();
+    answer = async () => (await gate.promise, { status: 200, body: { exitCode: 0, output: "", timedOut: false } });
+    const result = await run({ command: "sleep 30" });
+    expect(result).toBe("Started job-1. Its result will come to you as a message from job-1. Don't check on it: carry on with anything that doesn't need its result, and end your turn when nothing is left to do first.");
+    expect(messages).toEqual([]);
+    expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
+    gate.resolve();
+    expect(await received(1)).toEqual([{ from: "job-1", text: "`sleep 30` exited with code 0.\n(no output)" }]);
+    expect(store.owed()).toEqual([]);
+  });
+
+  test("two jobs run at the same time: both are posted before either answers", async () => {
+    const gate = deferred();
+    answer = async () => (await gate.promise, { status: 200, body: { exitCode: 0, output: "", timedOut: false } });
+    await run({ command: "sleep 5" });
+    await run({ command: "sleep 5; echo b" });
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(messages).toEqual([]);
+    gate.resolve();
+    expect((await received(2)).map((m) => m.from).sort()).toEqual(["job-1", "job-2"]);
   });
 
   test("an agent without workspace has no workspace tools", () => {
-    expect(workspaceTools({ ...worker, grant: { spawn: true, workspace: false } }, client)).toEqual([]);
+    expect(workspaceTools({ ...worker, grant: { spawn: true, workspace: false } }, client, jobs)).toEqual([]);
   });
 });
 
-describe("run_command's result", () => {
-  test("gives the exit code, then the output", async () => {
-    expect(await run({ command: "echo hi" })).toBe("Exit code 0.\nhi\n");
+describe("a job's message", () => {
+  test("names the command and gives the exit code, then the output", async () => {
+    answer = () => ({ status: 200, body: { exitCode: 3, output: "hi\n", timedOut: false } });
+    expect(await messageOf({ command: "echo hi; exit 3" })).toBe("`echo hi; exit 3` exited with code 3.\nhi\n");
   });
 
   test("says when there was no output", async () => {
     answer = () => ({ status: 200, body: { exitCode: 1, output: "", timedOut: false } });
-    expect(await run({ command: "false" })).toBe("Exit code 1.\n(no output)");
+    expect(await messageOf({ command: "false" })).toBe("`false` exited with code 1.\n(no output)");
   });
 
-  test("says the command was killed by its timeout", async () => {
+  test("says the command timed out and was killed, with the timeout it had", async () => {
     answer = () => ({ status: 200, body: { exitCode: null, output: "started\n", timedOut: true } });
-    expect(await run({ command: "echo started; sleep 100", timeout: 1 })).toBe("The command was killed by its timeout.\nstarted\n");
+    expect(await messageOf({ command: "echo started; sleep 100", timeout: 1 })).toBe("`echo started; sleep 100` timed out after 1 seconds and was killed.\nstarted\n");
+    expect(await messageOf({ command: "sleep 700" })).toBe("`sleep 700` timed out after 600 seconds and was killed.\nstarted\n");
   });
 
   test("ends a cut with the full size and the file that holds it", async () => {
     answer = () => ({ status: 200, body: { exitCode: 0, output: "start…end", timedOut: false, cut: { bytes: 123456, file: "/home/agent/.jen/output/ab.log" } } });
-    const result = await run({ command: "seq 100000" });
-    expect(result.split("\n")).toEqual([
-      "Exit code 0.",
+    expect((await messageOf({ command: "seq 100000" })).split("\n")).toEqual([
+      "`seq 100000` exited with code 0.",
       "start…end",
       "[The output was 123456 bytes, cut to its first 2 KB and last 6 KB. All of it is in /home/agent/.jen/output/ab.log.]",
     ]);
   });
 
-  test("a refusal from the runtime is a result that starts with Error: and holds its status", async () => {
+  test("names a long command by its first 80 characters", async () => {
+    const command = `echo ${"x".repeat(200)}`;
+    expect(await messageOf({ command })).toBe(`\`${command.slice(0, 80)}\` exited with code 0.\nhi\n`);
+  });
+
+  test("a refusal from the runtime starts with Error: and holds its status", async () => {
+    answer = () => ({ status: 429, body: { error: "16 commands are already running in this workspace" } });
+    const text = await messageOf({ command: "ls" });
+    expect(text).toMatch(/^Error: `ls` failed: the runtime answered 429: 16 commands are already running/);
+  });
+
+  test("a runtime that can't be reached ends the job without a result, saying whether it finished is unknown", async () => {
+    const gone = http.createServer();
+    await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
+    const port = (gone.address() as AddressInfo).port;
+    await new Promise((resolve) => gone.close(resolve));
+    await tools(new RuntimeClient(`http://127.0.0.1:${port}`, "t"))[0]!.run({ command: "npm test" }, signal);
+    const [message] = await received(1);
+    expect(message!.from).toBe("job-1");
+    expect(message!.text).toMatch(/^`npm test` ended without a result: the runtime couldn't be reached \(.+\), so whether it finished is unknown\.$/);
+  });
+
+  test("reaches the model after the turn that started it, which ended in a note", async () => {
     answer = () => ({ status: 403, body: { error: "the caller has no workspace" } });
-    const dir = mkdtempSync(join(tmpdir(), "jen-workspace-"));
-    const store = openStore(join(dir, "agent.db"));
     const turn: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: { command: "ls" } }];
-    const agent = new Agent({ store, model: new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "ok" }]]), tools: [tool()], instructions: "", parent: "owner" });
+    const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "Listing." }], [{ type: "message", role: "assistant", text: "No workspace." }]]);
+    const agent: Agent = new Agent({ store, model, tools: workspaceTools(worker, client, { record: store, accept: (m) => agent.accept(m) }), instructions: "", parent: "owner" });
     agent.start();
-    agent.accept({ from: "owner", text: "list", urgent: false });
+    agent.accept({ from: "owner", text: "list" });
+    await vi.waitFor(() => expect(model.calls).toHaveLength(3));
     await agent.idle();
-    const output = (store.load().find((i) => i.type === "tool_result") as { output: string }).output;
-    expect(output).toMatch(/^Error: .*403/);
-    expect(output).toContain("the caller has no workspace");
-    store.close();
-    rmSync(dir, { recursive: true, force: true });
+    expect(store.load().slice(2, 5)).toEqual([
+      { type: "tool_result", callId: "c1", output: expect.stringMatching(/^Started job-1\./) },
+      { type: "message", role: "assistant", text: "Listing.", note: true },
+      { type: "message", role: "user", from: "job-1", text: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
+    ]);
+    expect(store.load().at(-1)).toEqual({ type: "message", role: "assistant", text: "No workspace." });
   });
 });
 
-describe("run_command refuses what the runtime would, before any request", () => {
-  test.each([0, 0.5, 601, "60", -1])("a timeout of %j", async (timeout) => {
-    await expect(run({ command: "true", timeout })).rejects.toThrow("timeout must be a number of seconds from 1 to 600");
+describe("stop_command kills a job", () => {
+  test("it ends the job's request, clears it, and no message arrives", async () => {
+    answer = () => new Promise(() => {});
+    const [runCommand, stop] = tools();
+    await runCommand!.run({ command: "sleep 100" }, signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(await stop!.run({ job: "job-1" }, signal)).toBe("Stopped job-1.");
+    await vi.waitFor(() => expect(closed).toEqual(["sleep 100"]));
+    expect(store.owed()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(messages).toEqual([]);
+  });
+
+  test("an unknown or finished job is an error naming the jobs still running", async () => {
+    const stop = toolNamed("stop_command");
+    await expect(stop.run({ job: "job-9" }, signal)).rejects.toThrow("job-9 isn't running. No job is running.");
+    // One set of tools, sharing its running jobs, as the agent's do.
+    const all = tools();
+    await all[0]!.run({ command: "echo hi" }, signal);
+    await received(1);
+    answer = () => new Promise(() => {});
+    await all[0]!.run({ command: "sleep 100" }, signal);
+    await expect(all[1]!.run({ job: "job-1" }, signal)).rejects.toThrow("job-1 isn't running. Running: job-2.");
+    await all[1]!.run({ job: "job-2" }, signal);
+  });
+});
+
+describe("run_command refuses what the runtime would, before any request or job", () => {
+  test.each([0, 0.5, 3601, "60", -1])("a timeout of %j", async (timeout) => {
+    await expect(run({ command: "true", timeout })).rejects.toThrow("timeout must be a number of seconds from 1 to 3600");
     expect(requests).toEqual([]);
+    expect(store.owed()).toEqual([]);
   });
 
   test("a missing or empty command", async () => {
@@ -127,6 +234,7 @@ describe("run_command refuses what the runtime would, before any request", () =>
   test("a 70 KiB heredoc, naming write_file", async () => {
     await expect(run({ command: `cat > big.txt <<'EOF'\n${"x".repeat(70 * 1024)}\nEOF` })).rejects.toThrow(/over the 64 KB limit\. Write files with write_file/);
     expect(requests).toEqual([]);
+    expect(store.owed()).toEqual([]);
   });
 
   test("escaping counts: 64,000 bytes of short lines with quotes and backslashes are over the bound as sent", async () => {
@@ -148,24 +256,34 @@ describe("run_command refuses what the runtime would, before any request", () =>
     const input = (command: string): Json => (timeout === undefined ? { command } : { command, timeout });
     await run(input(bodyOf(MAX_COMMAND_BODY, timeout)));
     await expect(run(input(bodyOf(MAX_COMMAND_BODY + 1, timeout)))).rejects.toThrow(/write_file/);
+    await received(1);
     expect(requests.map((r) => r.bytes)).toEqual([MAX_COMMAND_BODY]);
   });
 });
 
-describe("run_command's description says how the workspace works", () => {
-  test("it names the limits and how to work within them", () => {
-    const { description } = tool();
+describe("the job tools' descriptions say how the workspace works", () => {
+  test("run_command names the limits and how to work within them", () => {
+    const { description } = tools()[0]!;
     expect(description).toMatch(/bash/);
     expect(description).toMatch(/home directory/);
     expect(description).toMatch(/no network/);
     expect(description).toMatch(/no way to install anything/);
-    expect(description).toMatch(/2 minutes/);
+    expect(description).toMatch(/come to you as a message from the job/);
+    expect(description).toMatch(/at the same time/);
+    expect(description).toMatch(/&&/);
     expect(description).toMatch(/10 minutes/);
+    expect(description).toMatch(/60 minutes/);
     expect(description).toMatch(/background with its output redirected/);
     expect(description).toMatch(/about 8 KB/);
     expect(description).toMatch(/saved to a file/);
     expect(description).toMatch(/64 KB as sent/);
     expect(description).toMatch(/write_file/);
+    expect(description).toMatch(/stop_command/);
+  });
+
+  test("stop_command says it kills a job and that a stopped job sends no message", () => {
+    expect(toolNamed("stop_command").description).toMatch(/Kill a job/);
+    expect(toolNamed("stop_command").description).toMatch(/sends no message/);
   });
 });
 
@@ -194,7 +312,7 @@ describe("the file tools", () => {
         throw new Error("the file tools make no JSON requests");
       },
     };
-    const tools = workspaceTools(worker, client as unknown as RuntimeClient);
+    const tools = workspaceTools(worker, client as unknown as RuntimeClient, jobs);
     const use = (name: string) => (input: Json) => tools.find((t) => t.name === name)!.run(input, signal);
     return {
       files,
@@ -209,8 +327,8 @@ describe("the file tools", () => {
   const linesOf = (count: number, line = (n: number) => `line ${n}`) => Array.from({ length: count }, (_, i) => line(i + 1)).join("\n") + "\n";
   const num = (n: number, line: string) => `${String(n).padStart(6)}\t${line}`;
 
-  test("with workspace, the model is offered run_command, read_file, write_file and edit_file", () => {
-    expect(workspaceTools(worker, client).map((t) => t.name)).toEqual(["run_command", "read_file", "write_file", "edit_file"]);
+  test("with workspace, the model is offered run_command, stop_command, read_file, write_file and edit_file", () => {
+    expect(tools().map((t) => t.name)).toEqual(["run_command", "stop_command", "read_file", "write_file", "edit_file"]);
   });
 
   test("each calls the runtime with the call's signal", async () => {
@@ -235,7 +353,7 @@ describe("the file tools", () => {
     });
     await new Promise<void>((resolve) => files.listen(0, "127.0.0.1", resolve));
     const real = new RuntimeClient(`http://127.0.0.1:${(files.address() as AddressInfo).port}`, "agent-token");
-    const [, read, write] = workspaceTools(worker, real);
+    const [, , read, write] = tools(real);
     expect(await read!.run({ path: "notes/a b.md" }, signal)).toBe(num(1, "hi"));
     await write!.run({ path: "notes/a b.md", content: "hi" }, signal);
     expect(seen).toEqual(["GET /workspace/files?path=notes%2Fa%20b.md Bearer agent-token", "PUT /workspace/files?path=notes%2Fa%20b.md Bearer agent-token"]);
@@ -440,7 +558,7 @@ describe("the file tools", () => {
   });
 
   test("each file tool's description says what it does and its limits", () => {
-    const [, read, write, edit] = workspaceTools(worker, client);
+    const [, , read, write, edit] = tools();
     expect(read!.description).toMatch(/number and a tab/);
     expect(read!.description).toMatch(/2000 lines and 32 KB/);
     expect(read!.description).toMatch(/offset to read on from/);

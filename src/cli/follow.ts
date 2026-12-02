@@ -1,10 +1,10 @@
 // jen @<name> <query>: sends the query to a root and follows its work on the
 // root's event stream until the reply. Everything the stream sends before its
 // first synced is history, and isn't shown. Progress goes to stderr, one line
-// for each tool call, each message from a sub-agent and each error, and the
-// reply to stdout: the text of the first model response after the query's
-// own message with no tool call, read once a synced says every item saved
-// with it has arrived. A root that gives up on its model ends the wait, with
+// for each tool call, each message from a sub-agent or job, each note and each
+// error, and the reply to stdout: the text of the first answer after the
+// query's own message, a model response with no tool call that isn't a note,
+// read once a synced says every item saved with it has arrived. A root that gives up on its model ends the wait, with
 // its notice.
 
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
@@ -61,7 +61,10 @@ export async function follow(o: FollowOptions): Promise<number> {
       found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === query;
       return;
     }
-    if (item.type === "message" && item.role === "assistant") {
+    if (item.type === "message" && item.role === "assistant" && item.note) {
+      // A turn that ended while work was outstanding: progress, not the reply.
+      if (item.text.trim() !== "") line(`· ${item.text}`);
+    } else if (item.type === "message" && item.role === "assistant") {
       response.open = true;
       response.text += item.text;
     } else if (item.type === "tool_call") {

@@ -30,7 +30,7 @@ test.skipIf(!apiKey || !model)("a turn completes a tool exchange with a real mod
     const failures: string[] = [];
     agent.on("failure", (message: string) => failures.push(message));
     agent.start();
-    agent.accept({ from: "owner", text: "What is today's secret word? Use the tool, then reply with the word.", urgent: false });
+    agent.accept({ from: "owner", text: "What is today's secret word? Use the tool, then reply with the word." });
     await agent.idle();
 
     expect(failures).toEqual([]);

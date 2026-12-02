@@ -1,19 +1,31 @@
 // The tools an agent with the workspace grant works in its workspace with:
-// run_command, and read_file, write_file and edit_file. Each acts in the
-// agent's own workspace, a container beside its own, through the runtime's
-// API with the agent's own token. The runtime holds the workspace's boundary
-// and its limits; the tools refuse what the runtime would before sending
-// anything, so the model hears why at once. The file tools follow the shape
-// established file tools share: numbered lines, a whole-file write, and an
-// exact string replace.
+// run_command and stop_command, and read_file, write_file and edit_file.
+// Each acts in the agent's own workspace, a container beside its own, through
+// the runtime's API with the agent's own token. The runtime holds the
+// workspace's boundary and its limits; the tools refuse what the runtime
+// would before sending anything, so the model hears why at once.
+//
+// A command runs as a job: run_command records it as outstanding, posts it,
+// and returns at once, and the agent's process holds the request open. When
+// it settles, the result reaches the agent as a message from the job, which
+// clears it. stop_command aborts the request, which the runtime takes as a
+// hang-up and kills the command. A job whose request dies with the agent's
+// process is reported when the agent next starts (loop.ts).
+//
+// The file tools stay synchronous, since they're quick and bounded, and
+// follow the shape established file tools share: numbered lines, a whole-file
+// write, and an exact string replace.
 
-import type { Tool } from "./loop.ts";
+import { jobEnded, type Tool } from "./loop.ts";
 import type { Json } from "./model/port.ts";
+import { isJob, JOB_LABEL, type Inbound, type Store } from "./store.ts";
 import { RuntimeRefusal, type Identity, type RuntimeClient } from "./delegation.ts";
 
 // The runtime's bounds: the longest timeout, in seconds, and the largest
 // request body, in bytes, as sent.
-export const MAX_TIMEOUT = 600;
+export const MAX_TIMEOUT = 3600;
+// A command's timeout when the call sets none, in seconds, as the runtime's.
+export const DEFAULT_TIMEOUT = 600;
 export const MAX_COMMAND_BODY = 64 * 1024;
 // The largest file the runtime reads or writes, in bytes.
 export const MAX_FILE = 16 * 2 ** 20;
@@ -27,34 +39,46 @@ export const MAX_LINE = 2000;
 const CONTEXT = 4;
 const MAX_SNIPPET = 40;
 
-// The tools the agent's grant allows: the workspace tools with workspace, and
-// none without it.
-export function workspaceTools(identity: Identity, runtime: RuntimeClient): Tool[] {
-  if (!identity.grant.workspace) return [];
-  return [runCommand(runtime), readFile(runtime), writeFile(runtime), editFile(runtime)];
+// What the job tools need from the agent: the record of what's outstanding,
+// and its inbox, where a job's result arrives as a message.
+export interface Jobs {
+  record: Pick<Store, "startJob" | "clear" | "owed">;
+  accept(message: Inbound): void;
 }
 
-function runCommand(runtime: RuntimeClient): Tool {
+// The tools the agent's grant allows: the workspace tools with workspace, and
+// none without it.
+export function workspaceTools(identity: Identity, runtime: RuntimeClient, jobs: Jobs): Tool[] {
+  if (!identity.grant.workspace) return [];
+  // Each running job's request, by its ID, so stop_command can end it.
+  const running = new Map<string, AbortController>();
+  return [runCommand(runtime, jobs, running), stopCommand(jobs, running), readFile(runtime), writeFile(runtime), editFile(runtime)];
+}
+
+function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: Map<string, AbortController>): Tool {
   return {
     name: "run_command",
     description:
-      "Run a bash command in your workspace and get its exit code and output, stdout and stderr together. " +
+      "Start a bash command in your workspace as a job, and get the job's ID at once. " +
+      "When the command ends, its exit code and output, stdout and stderr together, come to you as a message from the job. " +
+      "Jobs run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
       "Each command starts in your home directory, /home/agent, which keeps its files for as long as you exist; a cd doesn't carry over to the next command. " +
       "The workspace has Node, git, python3, curl, ripgrep (rg) and jq, no network beyond its own localhost, and no way to install anything. " +
-      "A command times out after 2 minutes unless you set timeout, up to 10 minutes, and a timeout kills it. " +
-      "The call returns when the command's shell exits, so run anything that keeps running, such as a server, in the background with its output redirected, such as `npm run dev > dev.log 2>&1 &`. " +
-      "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the result names. " +
+      "A command is killed after 10 minutes unless you set timeout, up to 60 minutes. " +
+      "A job ends when the command's shell exits, so run anything meant to keep running, such as a server, in the background with its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
+      "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the message names. " +
       "So when output may be large, send it to a file and search it with grep or tail rather than printing it. " +
-      "A command may be at most 64 KB as sent, where escaped newlines and quotes count, so write files with write_file, not in a command.",
+      "A command may be at most 64 KB as sent, where escaped newlines and quotes count, so write files with write_file, not in a command. " +
+      "To kill a job, use stop_command.",
     inputSchema: {
       type: "object",
       properties: {
         command: { type: "string", description: "The bash command to run." },
-        timeout: { type: "number", description: `Seconds before the command is killed: 120 unless set, at most ${MAX_TIMEOUT}.` },
+        timeout: { type: "number", description: `Seconds before the command is killed: ${DEFAULT_TIMEOUT} unless set, at most ${MAX_TIMEOUT}.` },
       },
       required: ["command"],
     },
-    async run(input, signal) {
+    async run(input) {
       const command = field(input, "command");
       if (typeof command !== "string" || command === "") throw new Error("command must be a non-empty string");
       const timeout = field(input, "timeout");
@@ -67,7 +91,49 @@ function runCommand(runtime: RuntimeClient): Tool {
       if (size > MAX_COMMAND_BODY) {
         throw new Error(`the command is ${size} bytes as sent, over the 64 KB limit. Write files with write_file, not in a command.`);
       }
-      return format(await runtime.request("POST", "/workspace/commands", body, signal));
+      // Recorded first, so a result that comes back fast can't land before it.
+      const job = record.startJob(command);
+      const stop = new AbortController();
+      running.set(job, stop);
+      const shown = command.slice(0, JOB_LABEL);
+      const finish = (text: string) => {
+        // A stopped job sends nothing.
+        if (stop.signal.aborted) return;
+        running.delete(job);
+        accept({ from: job, text });
+      };
+      // The request outlives the call, so it isn't tied to the call's signal.
+      runtime.request("POST", "/workspace/commands", body, stop.signal).then(
+        (answer) => finish(format(shown, timeout ?? DEFAULT_TIMEOUT, answer)),
+        (error) => finish(failed(shown, error)),
+      );
+      return `Started ${job}. Its result will come to you as a message from ${job}. Don't check on it: carry on with anything that doesn't need its result, and end your turn when nothing is left to do first.`;
+    },
+  };
+}
+
+function stopCommand({ record }: Jobs, running: Map<string, AbortController>): Tool {
+  return {
+    name: "stop_command",
+    description: "Kill a job that run_command started, and every process its command started, by the job's ID, such as job-1. A stopped job sends no message.",
+    inputSchema: {
+      type: "object",
+      properties: { job: { type: "string", description: "The job's ID." } },
+      required: ["job"],
+    },
+    async run(input) {
+      const job = field(input, "job");
+      const stop = typeof job === "string" ? running.get(job) : undefined;
+      const outstanding = record.owed().filter(isJob);
+      if (stop === undefined || !outstanding.some((o) => o.id === job)) {
+        const named = typeof job === "string" && job !== "" ? `${job} isn't running` : "job must name a running job";
+        const ids = outstanding.map((o) => o.id);
+        throw new Error(`${named}. ${ids.length === 0 ? "No job is running." : `Running: ${ids.join(", ")}.`}`);
+      }
+      running.delete(job as string);
+      record.clear(job as string);
+      stop.abort();
+      return `Stopped ${job}.`;
     },
   };
 }
@@ -262,13 +328,14 @@ function lineCount(input: Json, name: string): number | undefined {
   return value;
 }
 
-// The runtime's answer for the model: how the command ended, its output, and
-// where the whole of a cut output is.
-function format(answer: Json | undefined): string {
+// A job's message from the runtime's answer: how the command ended, its
+// output, and where the whole of a cut output is.
+function format(command: string, timeout: number, answer: Json | undefined): string {
   const exitCode = field(answer ?? null, "exitCode");
   const output = field(answer ?? null, "output");
   const cut = field(answer ?? null, "cut");
-  const lines = [field(answer ?? null, "timedOut") === true ? "The command was killed by its timeout." : `Exit code ${exitCode}.`];
+  const timedOut = field(answer ?? null, "timedOut") === true;
+  const lines = [timedOut ? `\`${command}\` timed out after ${timeout} seconds and was killed.` : `\`${command}\` exited with code ${exitCode}.`];
   if (typeof output === "string" && output !== "") lines.push(output);
   else lines.push("(no output)");
   if (cut !== undefined) {
@@ -277,6 +344,14 @@ function format(answer: Json | undefined): string {
     lines.push(`[The output was ${bytes} bytes, cut to its first 2 KB and last 6 KB. All of it is in ${file}.]`);
   }
   return lines.join("\n");
+}
+
+// A job's message when its request failed: a refusal, with the runtime's
+// status, or no answer at all.
+function failed(command: string, error: unknown): string {
+  if (error instanceof RuntimeRefusal) return `Error: \`${command}\` failed: ${error.message}.`;
+  const reason = error instanceof Error ? error.message : String(error);
+  return jobEnded(command, `the runtime couldn't be reached (${reason}), so whether it finished is unknown`);
 }
 
 function field(input: Json, name: string): Json | undefined {

@@ -4,9 +4,9 @@
 // token, and the runtime enforces what the agent may do.
 
 import http from "node:http";
-import type { Json } from "./model/port.ts";
+import type { Item, Json } from "./model/port.ts";
 import type { Tool } from "./loop.ts";
-import type { Store } from "./store.ts";
+import type { Inbound, Store } from "./store.ts";
 import { uiTools } from "./ui.ts";
 import { workspaceTools } from "./workspace.ts";
 
@@ -128,8 +128,14 @@ function parse(body: Buffer): Json | undefined {
 
 // Every tool the agent's grant allows: the delegation tools with spawn, the
 // workspace tools with workspace, and publish_ui for a root with workspace.
-export function toolsFor(identity: Identity, runtime: RuntimeClient, store: Pick<Store, "owe" | "clear" | "publish">): Tool[] {
-  return [...delegationTools(identity, runtime, store), ...workspaceTools(identity, runtime), ...uiTools(identity, runtime, store)];
+// accept puts a message in the agent's inbox, where a job's result arrives.
+export function toolsFor(
+  identity: Identity,
+  runtime: RuntimeClient,
+  store: Pick<Store, "owe" | "clear" | "publish" | "startJob" | "owed">,
+  accept: (message: Inbound) => void,
+): Tool[] {
+  return [...delegationTools(identity, runtime, store), ...workspaceTools(identity, runtime, { record: store, accept }), ...uiTools(identity, runtime, store)];
 }
 
 // The delegation tools: with spawn, message_sub_agent and the tools that
@@ -154,22 +160,18 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   const send: Tool = {
     name: "message_sub_agent",
     description:
-      "Send a task, or an answer to its question, to one of your sub-agents by its ID. It returns at once, and the sub-agent's reply will come back to you. " +
-      "Set urgent only when waiting for the receiver's current batch of work would cause harm or waste: it cancels the receiver's work in flight.",
+      "Send a task, or an answer to its question, to one of your sub-agents by its ID. It returns at once, and the sub-agent's reply will come back to you.",
     inputSchema: {
       type: "object",
       properties: {
         to: { type: "string", description: "The sub-agent's ID." },
         text: { type: "string", description: "The message." },
-        urgent: { type: "boolean", description: "Cancel the receiver's work in flight so it reads this at once." },
       },
       required: ["to", "text"],
     },
     async run(input, signal) {
       const to = text(input, "to");
       const message = text(input, "text");
-      const urgent = field(input, "urgent");
-      if (urgent !== undefined && typeof urgent !== "boolean") throw new Error("urgent must be a boolean");
       // The runtime delivers to the parent and to every descendant, so the
       // tool checks that the receiver is its own sub-agent: a grandchild's
       // reply would go to its own parent, and this agent would wait forever.
@@ -177,7 +179,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       // Recorded first, so a reply that comes back fast can't land before its debt.
       const added = debts.owe(to);
       try {
-        await runtime.request("POST", `/agents/${encodeURIComponent(to)}/messages`, urgent ? { text: message, urgent } : { text: message }, signal);
+        await runtime.request("POST", `/agents/${encodeURIComponent(to)}/messages`, { text: message }, signal);
       } catch (error) {
         if (added) debts.clear(to);
         if (error instanceof RuntimeRefusal && error.status === 404) throw new Error(notSubAgent(to));
@@ -235,7 +237,101 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       inputSchema: byId,
       run: (input, signal) => ending(input, runtime.request("DELETE", agentPath(input), undefined, signal)),
     },
+    {
+      name: "view_sub_agent",
+      description:
+        "Look at one of your sub-agents' work: the latest part of its conversation, oldest first, one line per item, each with its position. " +
+        "Use it only when you need to know how the work is going, never as a way of waiting: the sub-agent's reply comes to you as a message. " +
+        "Set before to a position to see the items before it. Looking at a stopped sub-agent doesn't make it work.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "The sub-agent's ID." },
+          before: { type: "number", description: "Show the items before this position. The latest unless set." },
+        },
+        required: ["id"],
+      },
+      async run(input, signal) {
+        const sub = id(input);
+        const before = field(input, "before");
+        if (before !== undefined && (typeof before !== "number" || !Number.isInteger(before) || before < 1)) throw new Error("before must be a position, a whole number from 1");
+        if (!(await isSubAgent(sub, signal))) throw new Error(notSubAgent(sub));
+        return view(sub, identity.id, (from, limit) => {
+          const query = new URLSearchParams({ limit: String(limit), ...(from === undefined ? {} : { before: String(from) }) });
+          return runtime.request("GET", `/agents/${encodeURIComponent(sub)}/conversation?${query}`, undefined, signal) as Promise<Json>;
+        }, before);
+      },
+    },
   ];
+}
+
+// How much of a conversation view_sub_agent shows at most, in bytes, how many
+// characters of one item's text, and how many items it reads at a time.
+export const VIEW_BYTES = 8 * 1024;
+export const VIEW_TEXT = 200;
+const VIEW_PAGE = 50;
+
+type Page = (before: number | undefined, limit: number) => Promise<Json>;
+
+// A sub-agent's conversation rendered for a model, read backwards from before
+// or from the end until the rendering reaches VIEW_BYTES. parent is the
+// sub-agent's parent, the viewing agent.
+export async function view(sub: string, parent: string, read: Page, before?: number): Promise<string> {
+  const lines: string[] = [];
+  let size = 0;
+  let first: number | undefined;
+  let older = false;
+  for (let from = before; ; ) {
+    const answer = await read(from, VIEW_PAGE);
+    const items = Array.isArray(field(answer, "items")) ? (field(answer, "items") as Json[]) : [];
+    for (const entry of [...items].reverse()) {
+      const seq = field(entry, "seq") as number;
+      const line = render(sub, parent, seq, field(entry, "item") as Item);
+      if (line === undefined) {
+        first = seq;
+        continue;
+      }
+      const bytes = Buffer.byteLength(line) + 1;
+      if (size + bytes > VIEW_BYTES && lines.length > 0) {
+        older = true;
+        break;
+      }
+      lines.unshift(line);
+      size += bytes;
+      first = seq;
+    }
+    if (older || items.length < VIEW_PAGE) break;
+    from = first;
+  }
+  if (lines.length === 0) return before === undefined ? `${sub}'s conversation is empty.` : `Nothing in ${sub}'s conversation comes before ${before}.`;
+  if (older) lines.push(`[Older items exist. To see them, call view_sub_agent again with before ${first}.]`);
+  return lines.join("\n");
+}
+
+// One item as a line, or undefined for a tool result, which the view leaves
+// out: a job's or sub-agent's message carries what matters.
+function render(sub: string, parent: string, seq: number, item: Item): string | undefined {
+  const cut = (text: string) => {
+    const flat = text.replace(/\s*\n\s*/g, " ↵ ");
+    return flat.length > VIEW_TEXT ? `${flat.slice(0, VIEW_TEXT)}… [cut: ${text.length} characters]` : flat;
+  };
+  switch (item.type) {
+    case "message":
+      if (item.role === "assistant") return `[${seq}] ${sub}${item.note ? " (note)" : ""}: ${cut(item.text)}`;
+      return `[${seq}] ${item.from === parent ? "parent" : item.from}: ${cut(item.text)}`;
+    case "tool_call":
+      return `[${seq}] → ${item.name} ${cut(summary(item.input))}`.trimEnd();
+    case "tool_result":
+      return undefined;
+  }
+}
+
+// A tool call's input in brief: its values, strings as they are.
+function summary(input: Json): string {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return JSON.stringify(input);
+  return Object.values(input)
+    .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
+    .join(" ");
 }
 
 // The system instructions: how agents work together. They name no agent ID,
@@ -245,21 +341,20 @@ export function instructions({ parent, grant }: Identity): string {
   const them = parent === "owner" ? "the user" : "your parent";
   const lines = [
     `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.`,
-    `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. That reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. So end your turn only when you have something for ${them}: your finished result, complete, in one reply, or a question only ${them} can answer. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
-    `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line${grant.spawn ? ", or as the result of wait" : ""}. Messages from "runtime" report what happened to the tree of agents.`,
+    `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. End your turn when you have nothing left to do: any message wakes you again.`,
+    `If a command or sub-agent you started is still outstanding when your turn ends, your reply is a note: it stays in your conversation and reaches no one. Once nothing you started is outstanding, your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. So make that reply something for ${them}: your finished result, complete, in one reply, or a question only ${them} can answer. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
+    `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line${grant.spawn ? ", or as the result of wait" : ""}.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" report what happened to the tree of agents, and what you started that's still outstanding.`,
   ];
   if (grant.spawn) {
     lines.push(
       "Hand each piece of work to a sub-agent of your own with message_sub_agent. It returns at once, and the sub-agent's reply comes back to you. To start several tasks together, send them in one response. Let each sub-agent manage any sub-agents of its own. When you write a task, ask the sub-agent to reply with its result, not to send it.",
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
+      "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       'If "runtime" tells you a sub-agent has stopped and won\'t restart, start it again with start_agent, or delete it with delete_agent and do without it.',
       `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
     );
   }
   lines.push("Every message wakes its receiver and costs it a model call, so send only a task, a question only the receiver can answer, or a result. Never acknowledge, thank or confirm, and never reply to a message that needs no reply.");
-  if (grant.spawn) {
-    lines.push("A plain message reaches a busy sub-agent after its current batch of work. An urgent one cancels its work in flight and makes it re-plan, so mark a message urgent only when waiting would cause harm or waste, such as a call that must be stopped.");
-  }
   return lines.join("\n\n");
 }
 

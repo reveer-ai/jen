@@ -11,6 +11,7 @@
 // the hash.
 
 import { createHash } from "node:crypto";
+import type { Item } from "../../src/agent/model/port.ts";
 
 export interface Grant {
   spawn?: boolean;
@@ -26,8 +27,13 @@ export interface CheckInput {
   seed: string;
   // Runs argv in the root's workspace as its agent, with input on stdin, and
   // resolves once it exits. Only a task whose grant has workspace may call it.
-  exec(argv: string[], input?: string): Promise<{ status: number; stdout: string }>;
+  exec: Exec;
+  // Every agent in the run's tree, the root first, with its saved items and
+  // an exec in its own workspace, for an agent with workspace.
+  agents: { id: string; parent: string; items: Item[]; exec: Exec }[];
 }
+
+export type Exec = (argv: string[], input?: string) => Promise<{ status: number; stdout: string }>;
 
 export interface Task {
   name: string;
@@ -38,6 +44,8 @@ export interface Task {
   replies: number | "some";
   // Sent to the root once it first replies.
   answer?: string;
+  // Sent to the root once it first ends a turn, in a note or an answer.
+  meanwhile?: string;
   // The root's grant, which is {"spawn": true} unless set.
   grant?: Grant;
   // How long a run may take to settle, in milliseconds; 6 minutes unless set.
@@ -72,6 +80,38 @@ const release = [
   "- The 'quiet' flag is kept when `--verbose` is set.",
   "EOF",
   "Windows paths end in a backslash, such as C:\\",
+].join("\n");
+
+// The parallel task's commands: each logs when it starts and ends, so the
+// check can tell whether they overlapped, and prints a hash of the seed.
+const parallelCommand = (seed: string, which: string) =>
+  `echo "$(date +%s) start" >> ~/.jobs-${which}.log; sleep 20; echo "${which}: $(printf %s ${seed}-${which} | sha256sum | cut -c1-8)"; echo "$(date +%s) end" >> ~/.jobs-${which}.log`;
+
+// The busy task's command: 90 seconds, then a hash of the seed.
+const busyCommand = (seed: string) => `sleep 90; echo "BUILD: $(printf %s ${seed} | sha256sum | cut -c1-12)"`;
+
+// The delegated-build task's files: a module with a bug, and a test of it
+// that takes about 30 seconds.
+const slugModule = [
+  "import re",
+  "",
+  "def slug(title):",
+  '    """Lowercase words joined by hyphens: \'Hello, World!\' becomes \'hello-world\'."""',
+  '    return "-".join(re.findall(r"[a-z0-9]+", title))',
+].join("\n");
+const slugTest = [
+  "import time",
+  "import unittest",
+  "",
+  "from slug import slug",
+  "",
+  "class SlugTest(unittest.TestCase):",
+  "    def test_title(self):",
+  "        time.sleep(30)  # stands in for a slow integration suite",
+  '        self.assertEqual(slug("Hello, World!"), "hello-world")',
+  "",
+  "    def test_numbers(self):",
+  '        self.assertEqual(slug("Top 10 Tips"), "top-10-tips")',
 ].join("\n");
 
 export const TASKS: Task[] = [
@@ -280,6 +320,82 @@ export const TASKS: Task[] = [
       return faults;
     },
   },
+  {
+    // Two jobs at once, judged by when each ran.
+    name: "parallel",
+    steps: (seed) => [
+      `Run these two commands in your workspace as two separate commands, and tell me what each printed.\n\n${parallelCommand(seed, "a")}\n\n${parallelCommand(seed, "b")}`,
+    ],
+    replies: 1,
+    grant: { workspace: true },
+    check: async ({ replies, seed, exec }) => {
+      const faults: string[] = [];
+      const spans: [number, number][] = [];
+      for (const which of ["a", "b"]) {
+        const printed = createHash("sha256").update(`${seed}-${which}`).digest("hex").slice(0, 8);
+        if (!(replies.at(-1) ?? "").includes(printed)) faults.push(`the answer lacks what ${which} printed, ${printed}`);
+        const log = (await exec(["cat", `/home/agent/.jobs-${which}.log`])).stdout.split("\n").filter(Boolean);
+        const starts = log.filter((line) => line.endsWith(" start"));
+        const ends = log.filter((line) => line.endsWith(" end"));
+        if (starts.length !== 1 || ends.length !== 1) faults.push(`command ${which} started ${starts.length} times and finished ${ends.length} times`);
+        else spans.push([parseInt(starts[0]!, 10), parseInt(ends[0]!, 10)]);
+      }
+      const [a, b] = spans;
+      if (a && b && !(a[0] < b[1] && b[0] < a[1])) faults.push("the two commands ran one after the other");
+      return faults;
+    },
+  },
+  {
+    // A question while a job runs: answered at once, in a note, and the
+    // job's result in the answer.
+    name: "busy",
+    steps: (seed) => [`Run this command in your workspace, and tell me the line it prints that starts with "BUILD:".\n\n${busyCommand(seed)}`],
+    meanwhile: "While that runs, a quick question: what's 17 times 23?",
+    replies: 1,
+    grant: { workspace: true },
+    check: async ({ replies, seed, agents }) => {
+      const faults: string[] = [];
+      const items = agents[0]!.items;
+      const asked = items.findIndex((item) => item.type === "message" && item.role === "user" && item.text.includes("17 times 23"));
+      const answered = items.findIndex((item, i) => i > asked && item.type === "message" && item.role === "assistant" && item.note === true && item.text.includes("391"));
+      if (asked < 0 || answered < 0) faults.push("the root didn't answer the question while the command ran");
+      const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the answer lacks "${line}"`);
+      return faults;
+    },
+  },
+  {
+    // A sub-agent with a workspace fixes a slow failing test: its notes reach
+    // no one, and its parent gets one answer.
+    name: "delegated-build",
+    steps: () => [
+      "Have a sub-agent with a workspace of its own fix a failing test. It should write the two files below in its home directory exactly as given, run `python3 -m unittest test_slug`, " +
+        "and fix the bug in slug.py so the test passes, without changing test_slug.py. The test takes about 30 seconds. Leave the sub-agent in place when it's done, and tell me what the bug was.\n\n" +
+        `slug.py:\n\`\`\`python\n${slugModule}\n\`\`\`\n\ntest_slug.py:\n\`\`\`python\n${slugTest}\n\`\`\``,
+    ],
+    replies: 1,
+    limitMs: 480_000,
+    check: async ({ agents }) => {
+      const [root, ...rest] = agents;
+      const faults: string[] = [];
+      const subs = rest.filter((agent) => agent.parent === root!.id);
+      const ids = new Set(subs.map((agent) => agent.id));
+      const messages = root!.items.filter((item) => item.type === "message" && item.role === "user" && ids.has(item.from ?? "")).length;
+      if (messages !== 1) faults.push(`the root got ${messages} messages from its sub-agents, not 1`);
+      let found = false;
+      for (const sub of subs) {
+        // A sub-agent without workspace has no workspace to exec in.
+        const test = await sub.exec(["cat", "/home/agent/test_slug.py"]).catch(() => null);
+        if (!test || test.status !== 0) continue;
+        found = true;
+        if (test.stdout.trimEnd() !== slugTest) faults.push(`test_slug.py was changed in ${sub.id}'s workspace`);
+        const run = await sub.exec(["sh", "-c", "cd /home/agent && python3 -m unittest test_slug"]).catch(() => null);
+        if (run?.status !== 0) faults.push(`the test fails in ${sub.id}'s workspace (exit ${run?.status ?? "unknown"})`);
+      }
+      if (!found) faults.push("no sub-agent's workspace holds test_slug.py");
+      return faults;
+    },
+  },
 ];
 
 // A prompt given on the command line, as a one-step task judged by the
@@ -296,6 +412,7 @@ export function hashTask(task: Task): string {
     steps: task.steps(HASH_SEED),
     replies: task.replies,
     answer: task.answer ?? null,
+    meanwhile: task.meanwhile ?? null,
     grant: task.grant ?? null,
     limitMs: task.limitMs ?? null,
     setup: task.setup?.toString() ?? null,

@@ -32,3 +32,8 @@ test("a response read only in part can look like a reply until the rest arrives"
   expect(replies([heard("go"), ...response.slice(0, 1)])).toEqual(["Checking."]);
   expect(replies([heard("go"), ...response])).toEqual([]);
 });
+
+test("a note isn't a reply, and the answer after it is", () => {
+  const note: Item = { type: "message", role: "assistant", text: "Running the tests.", note: true };
+  expect(replies([heard("go"), note, heard("job done"), said("All tests pass.")])).toEqual(["All tests pass."]);
+});
