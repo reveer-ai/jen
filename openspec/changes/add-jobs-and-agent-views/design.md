@@ -170,4 +170,15 @@ Build B replaces A only if no task is worse than A by the evaluation's own compa
 
 ## Migration Plan
 
-jen has no adopters, so saved conversations aren't migrated. The maintainer's own roots carry over: an `inbox` table drops its `urgent` column when the store opens, and in build B a saved open `wait` is settled on start as any interrupted call is. The change ships in one release.
+jen has no adopters, so saved conversations aren't migrated. The maintainer's own roots carry over: an `inbox` table drops its `urgent` column when the store opens, and the `owed` table gains a `label` column for jobs. Build B was reverted, so `wait` carries over unchanged. The change ships in one release.
+
+## As built
+
+Where the implementation departed from the design, or settled what it left open. Each came from an evaluation or the review, and its commit says why.
+
+- **A sender is outstanding until its message is delivered, not accepted.** A job's result accepted during a step cleared the job at once, so the step's response ended the turn as an answer before the model had read the result. An empty message still clears its sender on accept, since it may never be delivered. `stop_command` on a job that has ended but whose message waits says so instead of failing, and a start reports a lost job only once.
+- **A response with no message ends the turn with an empty one.** Luna sometimes answers with reasoning alone. That saved nothing, so the turn's end never reached the stream and a restart ran it again. The adapter leaves the empty message out of the model's input, and `jen @<name>` ends on an empty answer, saying so.
+- **After a note, the last report wakes the agent even when it's empty.** Otherwise an agent whose last sub-agent replied empty hung for good. This supersedes in part JEN-12's rule that an empty reply never wakes its parent.
+- **`run_command`'s result says not to rerun the command or run anything to wait for it, and to end the turn.** Luna still does both often, so workspace tasks cost about twice `main`'s tokens. Whether a command should wait briefly before becoming a job is an open question in `edda/plan.md`; the maintainer kept every command a job at once on 2026-12-02.
+- **`wait` stays** (decision 9).
+- **The evaluation settles once no running agent last ended a turn in a note**, so a stopped or deleted one holds nothing open. `delegated-build`'s root has `spawn` and `workspace`, its prompt says the sub-agent can't see the owner's message, and its check counts a reply in a `wait` result.

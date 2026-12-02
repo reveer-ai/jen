@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="describes" content="src/agent src/agent/ui.ts src/agent/ui src/runtime src/cli src/machine Dockerfile">
-<meta name="checked" content="2026-11-25">
+<meta name="checked" content="2026-12-02">
 <title>jen Agent Components</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -339,7 +339,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
       <li>It finds the root by its name in <code>GET /agents</code>, starts it if it's stopped, and opens the root's <code>/events</code> through the runtime's relay.</li>
       <li>The stream sends the saved items, then <code>synced</code> with the last item's position. Everything before that first <code>synced</code> is history, and isn't shown. Only then does <code>jen</code> post the query to <code>/messages</code>.</li>
       <li>Each later step's items arrive followed by one <code>synced</code>, never split by one. <code>jen</code> prints a line to stderr for each tool call, each message from a sub-agent or job, each note and each <code>error</code> event, once the query's own message has arrived.</li>
-      <li>The reply is the text of the first answer after the query's message: a model response with no tool call that isn't a note, read once a <code>synced</code> or another item says the response has ended. It goes to stdout, and <code>jen</code> exits.</li>
+      <li>The reply is the text of the first answer after the query's message: a model response with no tool call that isn't a note, read once a <code>synced</code> or another item says the response has ended. It goes to stdout, and <code>jen</code> exits. An answer with no text ends it too, with a line on stderr saying so.</li>
       <li>If the stream ends first, <code>jen</code> waits for the runtime, which may be being replaced, and resumes with <code>Last-Event-ID</code> while the root runs, or reports that it stopped. A root that gives up on its model ends the query with its notice, an <code>error</code> event marked <code>gaveUp</code>. Ctrl-C leaves the root working.</li>
     </ol>
   </section>
@@ -355,8 +355,8 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <li>The response is saved at once, and every saved item streams out on <code>GET /events</code> through the runtime's relay.</li>
         <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>. <code>run_command</code> doesn't wait for its command: it records a job, <code>job-&lt;n&gt;</code>, posts the command to <code>/workspace/commands</code>, which runs it in the agent's workspace (10 minutes by default, at most 60, and at most 16 at once in a workspace), and returns at once. The answer arrives later as a message from <code>job-&lt;n&gt;</code>, like a sub-agent's reply; <code>stop_command</code> hangs up instead, which kills the command. <code>view_sub_agent</code> reads a sub-agent's conversation through the runtime's <code>GET /agents/&lt;id&gt;/conversation</code>, a page at a time, starting it held if it's stopped. A <code>wait</code> runs last, and the loop answers it from the inbox once a message arrives or nothing is outstanding; until then the loop stops with the call open.</li>
         <li>A delivery that leaves a sub-agent or job outstanding is followed by a message from <code>runtime</code> naming each one, saved with it.</li>
-        <li>A response with no tool calls ends the turn. While a sub-agent or job is outstanding, the turn ends in a note: it's saved, marked, and goes nowhere, and the reply stays owed. Otherwise its text is the answer. A sub-agent's goes into its outbox in the same transaction and is posted to its parent through the runtime. A root's is the assistant message on its stream, where the owner reads it.</li>
-        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again.</li>
+        <li>A response with no tool calls ends the turn. While a sub-agent or job is outstanding, the turn ends in a note: it's saved, marked, and goes nowhere, and the reply stays owed. A sender stays outstanding until its message is delivered, so a turn can't answer before the model has read it. A response with no message, such as reasoning alone, is saved as an empty one, so the turn's end is on the stream. Otherwise its text is the answer. A sub-agent's goes into its outbox in the same transaction and is posted to its parent through the runtime. A root's is the assistant message on its stream, where the owner reads it.</li>
+        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again. An empty reply wakes it only when it's the last report after a note, since the answer is then due.</li>
       </ol>
     </section>
     <section>
