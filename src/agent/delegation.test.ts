@@ -387,14 +387,14 @@ describe("an agent views a sub-agent's conversation", () => {
       entry(41, { type: "message", role: "user", from: root.id, text: "Run the tests and fix any failures." }),
       entry(42, { type: "tool_call", id: "c1", name: "run_command", input: { command: "npm test" } }),
       entry(43, { type: "tool_result", callId: "c1", output: "Started job-1." }),
-      entry(44, { type: "message", role: "assistant", text: "Running the tests.", note: true }),
+      entry(44, { type: "message", role: "assistant", text: "Running the tests." }),
       entry(45, { type: "message", role: "user", from: "job-1", text: "`npm test` exited with code 1.\nFAIL src/sum.test.ts" }),
     ]);
     expect(await viewOf({ id: a2 })).toBe(
       [
         "[41] parent: Run the tests and fix any failures.",
         "[42] → run_command npm test",
-        `[44] ${a2} (note): Running the tests.`,
+        `[44] ${a2}: Running the tests.`,
         "[45] job-1: `npm test` exited with code 1. ↵ FAIL src/sum.test.ts",
       ].join("\n"),
     );
@@ -450,7 +450,7 @@ describe("the agent is told how to work in a tree", () => {
   test("a root's instructions say its parent is the user, and say what matters", () => {
     const text = instructions(root);
     expect(text).toMatch(/Your parent is the user\./);
-    expect(text).toMatch(/your reply goes to the user, and it's the only way to answer/);
+    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
     expect(text).toMatch(/send or report something, reply with it/);
     expect(text).toMatch(/no sender line/);
     expect(text).toMatch(/message_sub_agent/);
@@ -460,15 +460,16 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/"runtime" tells you a sub-agent has stopped/);
     expect(text).toMatch(/Never acknowledge/);
     expect(text).not.toMatch(/urgent/i);
-    expect(text).toMatch(/End your turn when you have nothing left to do: any message wakes you again/);
-    expect(text).toMatch(/still outstanding when your turn ends, your reply is a note: it stays in your conversation and reaches no one/);
-    expect(text).toMatch(/Once nothing you started is outstanding, your reply goes to the user/);
+    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
+    expect(text).toMatch(/end your turn only when you have something for the user/);
+    expect(text).toMatch(/To wait for a command or sub-agent you started, don't end your turn: call wait\./);
+    expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
     expect(text).toMatch(/"runtime" report what happened to the tree of agents, and what you started that's still outstanding/);
     expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
   });
 
-  test("every agent is told a note reaches no one, and only one with workspace hears of jobs", () => {
-    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/your reply is a note: it stays in your conversation and reaches no one/);
+  test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
+    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn only when you have something for/);
     expect(instructions(child)).not.toMatch(/job-<n>/);
     expect(instructions({ ...child, grant: { spawn: false, workspace: true } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
   });
@@ -476,7 +477,7 @@ describe("the agent is told how to work in a tree", () => {
   test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {
     const text = instructions(child);
     expect(text).toMatch(/Your parent is the agent that started you\./);
-    expect(text).toMatch(/your reply goes to your parent/);
+    expect(text).toMatch(/Your reply goes to your parent/);
     expect(text).not.toMatch(/message_sub_agent|view_sub_agent|wait/);
   });
 

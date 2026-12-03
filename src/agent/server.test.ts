@@ -582,12 +582,6 @@ describe("the agent serves its conversation in pages", () => {
     expect((await page("?limit=200")).status).toBe(200);
   });
 
-  test("a note is marked as a note", async () => {
-    store.save([user("run the tests"), { type: "message", role: "assistant", text: "Running the tests.", note: true }]);
-    await serve(stalled, { wake: "w1" });
-    expect((await page()).body.items.at(-1).item).toEqual({ type: "message", role: "assistant", text: "Running the tests.", note: true });
-  });
-
   test("it needs the token", async () => {
     await serve(stalled);
     expect((await fetch(`${base}/conversation`)).status).toBe(401);

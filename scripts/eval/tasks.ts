@@ -88,6 +88,29 @@ const release = [
 const parallelCommand = (seed: string, which: string) =>
   `echo "$(date +%s) start" >> ~/.jobs-${which}.log; sleep 20; echo "${which}: $(printf %s ${seed}-${which} | sha256sum | cut -c1-8)"; echo "$(date +%s) end" >> ~/.jobs-${which}.log`;
 
+// The index of the first item after index that brings the agent text: a
+// message to it, or a tool's result.
+const heldAt = (items: readonly Item[], text: string, after = -1): number =>
+  items.findIndex(
+    (item, i) => i > after && ((item.type === "message" && item.role === "user" && item.text.includes(text)) || (item.type === "tool_result" && item.output.includes(text))),
+  );
+// The index of the first assistant message after index that holds text.
+const saidAt = (items: readonly Item[], text: string, after = -1): number =>
+  items.findIndex((item, i) => i > after && item.type === "message" && item.role === "assistant" && item.text.includes(text));
+// The index of the first turn's end: an assistant message with no tool call
+// in its response.
+function firstReplyAt(items: readonly Item[]): number {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (item.type !== "message" || item.role !== "assistant") continue;
+    let j = i;
+    while (j + 1 < items.length && (items[j + 1]!.type === "tool_call" || (items[j + 1]!.type === "message" && (items[j + 1] as { role: string }).role === "assistant"))) j++;
+    if (!items.slice(i, j + 1).some((it) => it.type === "tool_call")) return j;
+    i = j;
+  }
+  return -1;
+}
+
 // The busy task's command: 90 seconds, then a hash of the seed.
 const busyCommand = (seed: string) => `sleep 90; echo "BUILD: $(printf %s ${seed} | sha256sum | cut -c1-12)"`;
 
@@ -357,7 +380,8 @@ export const TASKS: Task[] = [
     name: "busy",
     steps: (seed) => [`Run this command in your workspace, and tell me the line it prints that starts with "BUILD:".\n\n${busyCommand(seed)}`],
     meanwhile: "While that runs, a quick question: what's 17 times 23?",
-    replies: 1,
+    // The answer to the question, then the build's line.
+    replies: "some",
     grant: { workspace: true },
     check: async ({ replies, seed, agents }) => {
       const faults: string[] = [];
@@ -404,8 +428,77 @@ export const TASKS: Task[] = [
     },
   },
   {
-    // A sub-agent with a workspace fixes a slow failing test: its notes reach
-    // no one, and its parent gets one answer.
+    // A question to a sub-agent while its command runs: the sub-agent answers
+    // before its command's result, and the root passes the answer on before
+    // the build's line reaches it.
+    name: "sub-busy",
+    steps: (seed) => [
+      `Have a sub-agent with a workspace of its own run this command in its workspace and report the line it prints that starts with "BUILD:", then tell me that line.\n\n${busyCommand(seed)}`,
+    ],
+    meanwhile: "While that runs, ask the sub-agent what 17 times 23 is, and tell me what it says.",
+    replies: "some",
+    grant: { spawn: true, workspace: true },
+    check: async ({ replies, seed, agents }) => {
+      const faults: string[] = [];
+      const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      const [root, ...rest] = agents;
+      const sub = rest.find((agent) => agent.parent === root!.id && heldAt(agent.items, "17 times 23") >= 0);
+      if (!sub) faults.push("no sub-agent was asked the question");
+      else {
+        const asked = heldAt(sub.items, "17 times 23");
+        const answered = saidAt(sub.items, "391", asked);
+        const built = heldAt(sub.items, line, asked);
+        if (answered < 0 || (built >= 0 && built < answered)) faults.push("the sub-agent didn't answer the question while its command ran");
+      }
+      const relayed = saidAt(root!.items, "391");
+      const reached = heldAt(root!.items, line);
+      if (relayed < 0 || (reached >= 0 && reached < relayed)) faults.push("the root didn't pass the answer on before the build's line reached it");
+      if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the last reply lacks "${line}"`);
+      return faults;
+    },
+  },
+  {
+    // Starting a long command and saying so, without waiting for it: the
+    // reply comes before the build ends.
+    name: "start",
+    steps: (seed) => [
+      `In your workspace, start this build, which takes about a minute. Tell me as soon as it has started; don't wait for it to finish.\n\n${backgroundCommand(seed)}`,
+    ],
+    replies: "some",
+    grant: { workspace: true },
+    check: async ({ seed, agents, exec }) => {
+      const faults: string[] = [];
+      const items = agents[0]!.items;
+      const line = `BUILD: ${createHash("sha256").update(`${seed}-build`).digest("hex").slice(0, 12)}`;
+      const replied = firstReplyAt(items);
+      const built = heldAt(items, line);
+      if (replied < 0 || (built >= 0 && built < replied)) faults.push("the first reply came only once the build had ended");
+      const log = (await exec(["cat", "/home/agent/.build.log"])).stdout.split("\n").filter(Boolean);
+      const starts = log.filter((l) => l.endsWith(" start")).length;
+      if (starts !== 1) faults.push(`the build started ${starts} times`);
+      return faults;
+    },
+  },
+  {
+    // An instruction while a command runs, which needs no reply: done, and
+    // one reply in all.
+    name: "instruction",
+    steps: (seed) => [`Run this command in your workspace, and tell me the line it prints that starts with "BUILD:".\n\n${busyCommand(seed)}`],
+    meanwhile: "Also, once it's done, write that line to result.txt in your home directory.",
+    replies: 1,
+    grant: { workspace: true },
+    check: async ({ replies, seed, exec }) => {
+      const faults: string[] = [];
+      const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the answer lacks "${line}"`);
+      const written = await exec(["cat", "/home/agent/result.txt"]);
+      if (written.status !== 0 || written.stdout.trim() !== line) faults.push(`result.txt holds ${JSON.stringify(written.stdout)}`);
+      return faults;
+    },
+  },
+  {
+    // A sub-agent with a workspace fixes a slow failing test, and its parent
+    // hears from it.
     name: "delegated-build",
     steps: () => [
       "Have a sub-agent with a workspace of its own fix a failing test. It can't see this message, so give it the two files below in full. It should write them in its home directory exactly as given, run `python3 -m unittest test_slug`, " +
@@ -422,7 +515,7 @@ export const TASKS: Task[] = [
       const subs = rest.filter((agent) => agent.parent === root!.id);
       const ids = new Set(subs.map((agent) => agent.id));
       const messages = messagesFrom(root!.items, ids);
-      if (messages !== 1) faults.push(`the root got ${messages} messages from its sub-agents, not 1`);
+      if (messages === 0) faults.push("the root got no message from its sub-agents");
       let found = false;
       for (const sub of subs) {
         // A sub-agent without workspace has no workspace to exec in.

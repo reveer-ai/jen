@@ -76,11 +76,11 @@ test("sends the whole conversation with storage off and no stored references", a
   for (const item of body.input as Record<string, unknown>[]) expect(item).not.toHaveProperty("id");
 });
 
-test("a note is sent as any assistant message, with nothing marking it", async () => {
+test("an assistant message an older store marked a note is sent as any, with nothing marking it", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
   const items: Item[] = [
     { type: "message", role: "user", from: "owner", text: "run the tests" },
-    { type: "message", role: "assistant", text: "Running the tests.", note: true },
+    { type: "message", role: "assistant", text: "Running the tests.", note: true } as Item,
   ];
   await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(items, [], "");
   expect(sent[0]!.body.input).toEqual([

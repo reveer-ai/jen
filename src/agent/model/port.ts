@@ -6,11 +6,11 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 // A user message is one the agent received, and from is its sender: an agent's
 // ID, one of the agent's job IDs, "owner" or "runtime", or empty for the
 // agent's parent as its model sees it. An assistant message is the agent's
-// own, marked as a note when its turn ended while work was outstanding; a
-// model treats a note as any assistant message.
+// own. A store saved before 2026-12-03 may mark one a note, which every
+// reader now treats as any assistant message.
 export type Item =
   | { type: "message"; role: "user"; from: string; text: string }
-  | { type: "message"; role: "assistant"; text: string; note?: true }
+  | { type: "message"; role: "assistant"; text: string }
   | { type: "tool_call"; id: string; name: string; input: Json }
   | { type: "tool_result"; callId: string; output: string };
 

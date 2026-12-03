@@ -9,7 +9,6 @@ import { openStore, type Store } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
 const call = (id: string, name: string, input: Json = {}): Item => ({ type: "tool_call", id, name, input });
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
 const plain = (text: string, from = "owner") => ({ from, text });
@@ -787,7 +786,7 @@ describe("a wait is answered from the inbox", () => {
   });
 
   test("a message from the user to a root delivered while a job runs says to answer it now", async () => {
-    store.save([user("go"), note("Running.")]);
+    store.save([user("go"), assistant("Running.")]);
     const a = agent(new ScriptedModel([[assistant("391")]]), [], { parent: "owner" });
     a.start();
     const job = store.startJob("sleep 90");
@@ -801,7 +800,7 @@ describe("a wait is answered from the inbox", () => {
 
   test("a message from anyone else gets no such line", async () => {
     store.owe("a1");
-    store.save([user("go"), note("Running.")]);
+    store.save([user("go"), assistant("Running.")]);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { parent: "owner" });
     a.start();
     const job = store.startJob("sleep 90");
@@ -911,7 +910,7 @@ describe("a command in the foreground holds its call open", () => {
       result("c1", MOVED("job-1")),
       user("17 times 23?"),
       user("Still running: job-1 (sleep 30).", "runtime"),
-      note("391"),
+      assistant("391"),
     ]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
     a.accept(plain("`sleep 30` exited with code 0.", "job-1"));
@@ -1023,7 +1022,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
 describe("a start reports lost jobs without ending a hold", () => {
   test("a held start delivers the lost job's message with the waking message", async () => {
     const job = store.startJob("npm test");
-    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), assistant("Running the tests.")]);
     const model = new ScriptedModel([[assistant("It never finished.")]]);
     const a = agent(model, [], { parent: P, wake: "w1" });
     a.start();
@@ -1040,7 +1039,7 @@ describe("a start reports lost jobs without ending a hold", () => {
 
   test("a second start before the first delivery reports the lost job once", async () => {
     const job = store.startJob("npm test");
-    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), assistant("Running the tests.")]);
     agent(new ScriptedModel([]), [], { parent: P, wake: "w1" }).start();
     agent(new ScriptedModel([]), [], { parent: P, wake: "w2" }).start();
     expect(store.inbox()).toEqual([{ from: job, text: jobEnded("npm test", LOST) }]);
@@ -1048,7 +1047,7 @@ describe("a start reports lost jobs without ending a hold", () => {
 
   test("a job that reported before the stop isn't reported lost", async () => {
     const job = store.startJob("npm test");
-    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), note("Running the tests.")]);
+    store.save([user("run the tests", P), call("c1", "run_command"), result("c1", `Started ${job}.`), assistant("Running the tests.")]);
     store.accept({ from: job, text: "`npm test` exited with code 0." });
     agent(new ScriptedModel([]), [], { parent: P, wake: "w1" }).start();
     expect(store.inbox()).toEqual([{ from: job, text: "`npm test` exited with code 0." }]);
@@ -1064,8 +1063,8 @@ describe("a start reports lost jobs without ending a hold", () => {
   });
 });
 
-describe("a turn that ends with work outstanding is a note", () => {
-  test("a sub-agent's note posts nothing, and the answer after it posts once", async () => {
+describe("every turn's final text is a reply, with work outstanding or not", () => {
+  test("a sub-agent's reply while its job runs is posted, and so is the one after the job reports", async () => {
     const { sent, post } = poster();
     const model = new ScriptedModel([[assistant("Running the tests.")], [assistant("All tests pass.")]]);
     const a = agent(model, [], { parent: P, post });
@@ -1073,16 +1072,14 @@ describe("a turn that ends with work outstanding is a note", () => {
     const job = store.startJob("npm test");
     a.accept(fromParent("run the tests"));
     await a.idle();
-    expect(store.load().at(-1)).toEqual(note("Running the tests."));
-    expect(sent).toEqual([]);
-    expect(store.replyOwed()).toBe(true);
+    expect(store.load().at(-1)).toEqual(assistant("Running the tests."));
+    expect(sent).toEqual(["Running the tests."]);
     a.accept(plain("`npm test` exited with code 0.", job));
     await a.idle();
-    expect(store.load().at(-1)).toEqual(assistant("All tests pass."));
-    expect(sent).toEqual(["All tests pass."]);
+    expect(sent).toEqual(["Running the tests.", "All tests pass."]);
   });
 
-  test("an empty answer after a note is still owed to the parent", async () => {
+  test("an empty turn end once the parent's message has its reply sends nothing", async () => {
     const { sent, post } = poster();
     const a = agent(new ScriptedModel([[assistant("Running the tests.")], [assistant("")]]), [], { parent: P, post });
     a.start();
@@ -1091,7 +1088,7 @@ describe("a turn that ends with work outstanding is a note", () => {
     await a.idle();
     a.accept(plain("`npm test` exited with code 0.", job));
     await a.idle();
-    expect(sent).toEqual([""]);
+    expect(sent).toEqual(["Running the tests."]);
   });
 
   test("a response with no message ends the turn with an empty one, and isn't run again", async () => {
@@ -1101,7 +1098,7 @@ describe("a turn that ends with work outstanding is a note", () => {
     const job = store.startJob("true");
     a.accept(plain("go"));
     await a.idle();
-    expect(store.load().at(-1)).toEqual(note("KEY: 42"));
+    expect(store.load().at(-1)).toEqual(assistant("KEY: 42"));
     a.accept(plain("`true` exited with code 0.", job));
     await a.idle();
     expect(store.load().at(-1)).toEqual(assistant(""));
@@ -1111,24 +1108,7 @@ describe("a turn that ends with work outstanding is a note", () => {
     expect(model.calls).toHaveLength(2);
   });
 
-  test("the last report after a note wakes the agent for its answer, even when it's empty", async () => {
-    const { sent, post } = poster();
-    store.owe("a1");
-    const model = new ScriptedModel([[assistant("Asked a1.")], [assistant("Done.")]]);
-    const a = agent(model, [], { parent: P, post });
-    a.start();
-    a.accept(fromParent("go"));
-    await a.idle();
-    expect(store.load().at(-1)).toEqual(note("Asked a1."));
-    a.accept(plain("", "a1"));
-    await a.idle();
-    expect(model.calls).toHaveLength(2);
-    expect(model.calls[1]!.items.at(-1)).toEqual(user("", "a1"));
-    expect(store.inbox()).toEqual([]);
-    expect(sent).toEqual(["Done."]);
-  });
-
-  test("an empty reply after a note waits, then reaches the model before the next reply", async () => {
+  test("an empty reply after the turn ended is dropped and wakes nothing, and clears its sender", async () => {
     store.owe("a1");
     store.owe("a2");
     const model = new ScriptedModel([[assistant("Asked them both.")], [assistant("Both done.")]]);
@@ -1136,14 +1116,14 @@ describe("a turn that ends with work outstanding is a note", () => {
     a.start();
     a.accept(plain("go"));
     await a.idle();
-    expect(store.load().at(-1)).toEqual(note("Asked them both."));
     a.accept(plain("", "a1"));
     await a.idle();
     expect(model.calls).toHaveLength(1);
-    expect(store.inbox()).toEqual([{ from: "a1", text: "" }]);
+    expect(store.inbox()).toEqual([]);
+    expect(store.owed()).toEqual([{ id: "a2" }]);
     a.accept(plain("done", "a2"));
     await a.idle();
-    expect(model.calls[1]!.items.slice(-2)).toEqual([user("", "a1"), user("done", "a2")]);
+    expect(model.calls[1]!.items.at(-1)).toEqual(user("done", "a2"));
     expect(store.load().at(-1)).toEqual(assistant("Both done."));
   });
 });

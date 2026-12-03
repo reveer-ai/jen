@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
-import { callOpen, endedInNote, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
+import { busy, callOpen, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
 import { promptTask, TASKS } from "./tasks.ts";
 
 // A recorded run: the root replies once, and a1, a sub-agent, replies to it.
@@ -133,23 +133,25 @@ describe("a prompt run", () => {
   });
 });
 
-describe("notes", () => {
-  const note = (agent: string, text: string) => item(agent, { type: "message", role: "assistant", text, note: true });
+describe("an agent at work", () => {
+  const items = (events: Event[]) => events.map((e) => (e as Extract<Event, { kind: "item" }>).item);
+  const all = () => true;
 
-  test("a note isn't a reply", () => {
-    const events = [user("root", "owner", "Run the tests."), note("root", "Running the tests."), user("root", "job-1", "`npm test` exited with code 0."), say("root", "They pass.")];
-    expect(kinds(observe(events, { ids: ["root"] }))).toEqual([]);
-    expect(kinds(observe(events.slice(0, 2), { ids: ["root"] }))).toEqual(["replies"]);
+  test("a reply while a job runs counts as a reply, as does the one after", () => {
+    const events = [user("root", "owner", "Run the tests."), say("root", "Running the tests."), user("root", "job-1", "`npm test` exited with code 0."), say("root", "They pass.")];
+    expect(kinds(observe(events, { ids: ["root"], task: promptTask("Run the tests.") }))).toEqual([]);
+    expect(kinds(observe(events, { ids: ["root"] }))).toEqual(["replies"]);
   });
 
-  test("an agent whose last turn ended in a note is still waiting, and one whose last ended in an answer isn't", () => {
-    const of = (events: Event[]) => endedInNote(events.map((e) => (e as Extract<Event, { kind: "item" }>).item));
-    expect(of([user("root", "owner", "go"), note("root", "Running.")])).toBe(true);
-    expect(of([user("root", "owner", "go"), note("root", "Running."), user("root", "job-1", "done"), say("root", "Done.")])).toBe(false);
-    // A turn under way after a note: the note is still the last turn's end.
-    expect(of([note("root", "Running."), user("root", "job-1", "done"), callTool("root", "c1", "read_file")])).toBe(true);
-    expect(of([user("root", "owner", "go"), say("root", "Done.")])).toBe(false);
-    expect(of([])).toBe(false);
+  test("an agent with a job running or a running sub-agent yet to reply is busy, after its reply too", () => {
+    const started = [user("root", "owner", "go"), callTool("root", "c1", "run_command", { command: "npm test", background: true }), result("root", "c1", "Started job-1 in the background."), say("root", "Running.")];
+    expect(busy(items(started), all)).toBe(true);
+    expect(busy(items([...started, user("root", "job-1", "done"), say("root", "Done.")]), all)).toBe(false);
+    const asked = [user("root", "owner", "go"), callTool("root", "c1", "message_sub_agent", { to: "a1", text: "x" }), result("root", "c1", "delivered."), say("root", "Asked a1.")];
+    expect(busy(items(asked), all)).toBe(true);
+    expect(busy(items(asked), () => false)).toBe(false);
+    expect(busy(items([...asked, user("root", "a1", "done")]), all)).toBe(false);
+    expect(busy(items([user("root", "owner", "go"), say("root", "Done.")]), all)).toBe(false);
   });
 
   test("an agent with a tool call that has no result yet is still at work", () => {
@@ -261,11 +263,13 @@ describe("running a task against a runtime", () => {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const send = (seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
         send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
-        send(2, { type: "message", role: "assistant", text: "Looking it up.", note: true });
+        send(2, { type: "tool_call", id: "c1", name: "run_command", input: { command: "grep", background: true } });
+        send(3, { type: "tool_result", callId: "c1", output: "Started job-1 in the background." });
+        send(4, { type: "message", role: "assistant", text: "" });
         // Quiet for longer than a poll and the quiet time, then the job reports.
         setTimeout(() => {
-          send(3, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
-          send(4, { type: "message", role: "assistant", text: "Canberra." });
+          send(5, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(6, { type: "message", role: "assistant", text: "Canberra." });
         }, 4_500);
         return;
       }
@@ -277,7 +281,7 @@ describe("running a task against a runtime", () => {
     expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
   }, 20_000);
 
-  test("a sub-agent deleted after a note doesn't hold the run open", async () => {
+  test("a sub-agent deleted before it replied doesn't hold the run open", async () => {
     let listed = 0;
     const api = await stub((req, res) => {
       if (req.method === "POST" && req.url === "/agents") return res.writeHead(201).end('{"id":"r1"}');
@@ -290,19 +294,16 @@ describe("running a task against a runtime", () => {
       const send = (res: http.ServerResponse, seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
       if (req.url === "/agents/c1/events") {
         res.writeHead(200, { "content-type": "text/event-stream" });
-        send(res, 1, { type: "message", role: "assistant", text: "Still looking.", note: true });
+        send(res, 1, { type: "message", role: "assistant", text: "Still looking." });
         return;
       }
       if (req.url === "/agents/r1/events") {
         res.writeHead(200, { "content-type": "text/event-stream" });
         send(res, 1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
-        // The root's note holds the run open until c1's stream opens at the
-        // first look; it answers after c1's note.
-        send(res, 2, { type: "message", role: "assistant", text: "Asked c1.", note: true });
-        setTimeout(() => {
-          send(res, 3, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
-          send(res, 4, { type: "message", role: "assistant", text: "Canberra." });
-        }, 2_500);
+        // The root waits on c1, which is deleted without replying.
+        send(res, 2, { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "c1", text: "look it up" } });
+        send(res, 3, { type: "tool_result", callId: "m1", output: "delivered." });
+        send(res, 4, { type: "message", role: "assistant", text: "Canberra." });
         return;
       }
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();

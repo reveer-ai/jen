@@ -8,7 +8,6 @@ import { openStore, type Owed } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
 // The snapshot a delivery saves while anything is outstanding.
 const status = (owed: Owed[]) => `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
 
@@ -237,22 +236,17 @@ describe("the store records whether a reply to the parent is owed", () => {
     store.close();
   });
 
-  test("ending the turn in an answer clears it", () => {
+  test("ending the turn clears it, with work outstanding or not", () => {
     const store = openStore(path);
     store.accept({ from: "p1", text: "thanks" });
     store.deliver("p1", status);
-    expect(store.endTurn([assistant("")], "")).toBe("answer");
+    store.endTurn([assistant("")], "");
     expect(store.replyOwed()).toBe(false);
-    store.close();
-  });
-
-  test("ending the turn in a note keeps it", () => {
-    const store = openStore(path);
     store.accept({ from: "p1", text: "run the tests" });
     store.deliver("p1", status);
     store.startJob("npm test");
-    expect(store.endTurn([assistant("Running the tests.")], "Running the tests.")).toBe("note");
-    expect(store.replyOwed()).toBe(true);
+    store.endTurn([assistant("Running the tests.")], "Running the tests.");
+    expect(store.replyOwed()).toBe(false);
     store.close();
   });
 });
@@ -292,27 +286,17 @@ describe("the outbox holds replies until the parent has them", () => {
   });
 });
 
-describe("a turn ended while anything is outstanding is a note", () => {
-  test("each assistant message is marked a note, the outbox is untouched, and empty messages stay", () => {
-    const store = openStore(path);
-    store.owe("a1");
-    store.accept({ from: "a2", text: "" });
-    expect(store.endTurn([assistant("Asked a1 "), assistant("for the draft.")], "Asked a1 for the draft.")).toBe("note");
-    expect(store.load()).toEqual([note("Asked a1 "), note("for the draft.")]);
-    expect(store.outbox()).toEqual([]);
-    expect(store.inbox()).toEqual([{ from: "a2", text: "" }]);
-    store.close();
-  });
-
-  test("once nothing is outstanding, the turn ends in an answer, unmarked, with its reply", () => {
+describe("every turn's final text is a reply, with work outstanding or not", () => {
+  test("a turn that ends while a job runs replies, and the one after the job's message replies again", () => {
     const store = openStore(path);
     const job = store.startJob("npm test");
     store.endTurn([assistant("Running the tests.")], "Running the tests.");
+    expect(store.outbox().map((o) => o.text)).toEqual(["Running the tests."]);
     store.accept({ from: job, text: "`npm test` exited with code 0." });
     store.deliver(undefined, status);
-    expect(store.endTurn([assistant("All tests pass.")], "All tests pass.")).toBe("answer");
+    store.endTurn([assistant("All tests pass.")], "All tests pass.");
     expect(store.load().at(-1)).toEqual(assistant("All tests pass."));
-    expect(store.outbox().map((o) => o.text)).toEqual(["All tests pass."]);
+    expect(store.outbox().map((o) => o.text)).toEqual(["Running the tests.", "All tests pass."]);
     store.close();
   });
 });
@@ -332,7 +316,7 @@ describe("the store records outstanding jobs with their commands", () => {
     store.close();
   });
 
-  test("a message accepted but not delivered keeps its sender outstanding, so the turn ends in a note; an empty one clears it at once", () => {
+  test("a message accepted but not delivered keeps its sender outstanding; an empty one clears it at once", () => {
     const store = openStore(path);
     store.owe("a1");
     store.owe("a2");
@@ -340,8 +324,6 @@ describe("the store records outstanding jobs with their commands", () => {
     store.accept({ from: "a1", text: "done" });
     store.accept({ from: "a2", text: "" });
     expect(store.owed()).toEqual([{ id: "a1" }]);
-    expect(store.endTurn([assistant("Waiting on a1.")], "Waiting on a1.")).toBe("note");
-    expect(store.outbox()).toEqual([]);
     store.close();
   });
 

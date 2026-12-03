@@ -317,7 +317,7 @@ function render(sub: string, parent: string, seq: number, item: Item): string | 
   };
   switch (item.type) {
     case "message":
-      if (item.role === "assistant") return `[${seq}] ${sub}${item.note ? " (note)" : ""}: ${cut(item.text)}`;
+      if (item.role === "assistant") return `[${seq}] ${sub}: ${cut(item.text)}`;
       return `[${seq}] ${item.from === parent ? "parent" : item.from}: ${cut(item.text)}`;
     case "tool_call":
       return `[${seq}] → ${item.name} ${cut(summary(item.input))}`.trimEnd();
@@ -345,8 +345,8 @@ export function instructions({ parent, grant }: Identity): string {
   const them = parent === "owner" ? "the user" : "your parent";
   const lines = [
     `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.`,
-    `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. End your turn when you have nothing left to do: any message wakes you again.`,
-    `If a command or sub-agent you started is still outstanding when your turn ends, your reply is a note: it stays in your conversation and reaches no one. Once nothing you started is outstanding, your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. So make that reply something for ${them}: your finished result, complete, in one reply, or a question only ${them} can answer. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
+    `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. Your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it.`,
+    `So end your turn only when you have something for ${them}: your result, complete, in one reply; the answer to a question ${them} asked; or a question only ${them} can answer.${offersWait(grant) ? " To wait for a command or sub-agent you started, don't end your turn: call wait." : ""} If more is coming after your reply, from work that's still running, say so: that work wakes you when it reports. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
     `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line${offersWait(grant) ? ", or as the result of wait" : ""}.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" report what happened to the tree of agents, and what you started that's still outstanding.`,
   ];
   if (grant.workspace) {

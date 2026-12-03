@@ -228,11 +228,11 @@ describe("the harder tasks' checks", () => {
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
     expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([]);
-    // The question in a wait's result, answered in a note before the build's.
+    // The question in a wait's result, answered by ending the turn before the build's.
     const inWait: Item[] = [
       { type: "tool_call", id: "w0", name: "wait", input: {} },
       { type: "tool_result", callId: "w0", output: `${meanwhile!}\n\n---\n\nStill working: job-1.` },
-      { type: "message", role: "assistant", text: "391", note: true },
+      { type: "message", role: "assistant", text: "391" },
     ];
     const built: Item = from("job-1", line);
     expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, ...inWait, built, say(line)]), replies: [line], seed, exec })).toEqual([]);
@@ -241,6 +241,59 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, from("owner", meanwhile!), blocked, say(`391. ${line}`)]), replies: [`391. ${line}`], seed, exec })).toEqual([
       "the root didn't answer the question while the command ran",
     ]);
+  });
+
+  test("sub-busy: the sub-agent answers mid-command and the root passes it on before the build's line, passes; otherwise fails", async () => {
+    const { check, steps, meanwhile } = task("sub-busy");
+    const seed = "d0d0d0d0";
+    const line = `BUILD: ${hash(seed, 12)}`;
+    const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+    const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+    const send: Item = { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "s", text: "What's 17 times 23?" } };
+    const rootItems = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", "391"), say("It says 391."), from("s", line), say(line)];
+    const subItems = [from("", "run it"), { type: "tool_call", id: "c1", name: "run_command", input: {} } as Item, from("", "What's 17 times 23?"), say("391"), from("job-1", line), say(line)];
+    const agents = (r: Item[], sub: Item[]): CheckInput["agents"] => [
+      { id: "r", parent: "owner", items: r, exec },
+      { id: "s", parent: "r", items: sub, exec },
+    ];
+    expect(await check!({ agents: agents(rootItems, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([]);
+    // The sub-agent answers only with the build's line.
+    const late = [from("", "run it"), from("", "What's 17 times 23?"), from("job-1", line), say(`391. ${line}`)];
+    const lateRoot = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", `391. ${line}`), say(`391. ${line}`)];
+    expect(await check!({ agents: agents(lateRoot, late), replies: [`391. ${line}`], seed, exec })).toEqual([
+      "the sub-agent didn't answer the question while its command ran",
+      "the root didn't pass the answer on before the build's line reached it",
+    ]);
+  });
+
+  test("start: a reply before the build's result, with one start, passes; a reply only after it fails", async () => {
+    const { check } = task("start");
+    const seed = "e0e0e0e0";
+    const line = `BUILD: ${hash(`${seed}-build`, 12)}`;
+    const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+    const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+    writeFileSync(join(home, ".build.log"), "1 start\n2 end\n");
+    const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x", background: true } };
+    const started: Item = { type: "tool_result", callId: "c1", output: "Started job-1 in the background." };
+    const agents = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    expect(await check!({ agents: agents([from("owner", "go"), run, started, say("Started."), from("job-1", line), say("It finished.")]), replies: [], seed, exec })).toEqual([]);
+    const blocked: Item = { type: "tool_result", callId: "c1", output: line };
+    expect(await check!({ agents: agents([from("owner", "go"), run, blocked, say("Done.")]), replies: [], seed, exec })).toEqual(["the first reply came only once the build had ended"]);
+    // Narration beside a call isn't a reply.
+    expect(await check!({ agents: agents([from("owner", "go"), say("Starting."), run, blocked, say("Done.")]), replies: [], seed, exec })).toEqual([
+      "the first reply came only once the build had ended",
+    ]);
+  });
+
+  test("instruction: result.txt written and the line in the one reply passes", async () => {
+    const { check, replies } = task("instruction");
+    expect(replies).toBe(1);
+    const seed = "f0f0f0f0";
+    const line = `BUILD: ${hash(seed, 12)}`;
+    writeFileSync(join(home, "result.txt"), `${line}\n`);
+    expect(await check!({ agents: [], replies: [line], seed, exec })).toEqual([]);
+    writeFileSync(join(home, "result.txt"), "");
+    expect(await check!({ agents: [], replies: [line], seed, exec })).toEqual(['result.txt holds ""']);
   });
 
   test("background: notes.md written while the build ran, and the build's line in the answer, passes", async () => {
@@ -269,7 +322,7 @@ describe("the harder tasks' checks", () => {
     expect(shell("python3 -m unittest test_slug").status).toBe(0);
   });
 
-  test("delegated-build: one message from a sub-agent whose workspace's test passes, unchanged, passes", async () => {
+  test("delegated-build: a message from a sub-agent whose workspace's test passes, unchanged, passes", async () => {
     const { check, steps } = task("delegated-build");
     const given = [...steps("s")[0]!.matchAll(/```python\n([\s\S]*?)\n```/g)][1]![1]!;
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
@@ -286,9 +339,9 @@ describe("the harder tasks' checks", () => {
     ];
     const one = [from("owner", "fix it"), from("s1", "Fixed: slug didn't lowercase.")];
     expect(await check!({ agents: tree(one, workspace(given, 0)), replies: ["It didn't lowercase."], seed: "s", exec: none })).toEqual([]);
-    expect(await check!({ agents: tree([...one, from("s1", "Still running.")], workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual([
-      "the root got 2 messages from its sub-agents, not 1",
-    ]);
+    // A message while the work runs, then the result, is fine; none isn't.
+    expect(await check!({ agents: tree([...one, from("s1", "Still running.")], workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual([]);
+    expect(await check!({ agents: tree([from("owner", "fix it")], workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual(["the root got no message from its sub-agents"]);
     expect(await check!({ agents: tree(one, workspace(given, 1)), replies: [], seed: "s", exec: none })).toEqual(["the test fails in s1's workspace (exit 1)"]);
     expect(await check!({ agents: tree(one, workspace(given.replace("hello-world", "Hello-World"), 0)), replies: [], seed: "s", exec: none })).toEqual([
       "test_slug.py was changed in s1's workspace",

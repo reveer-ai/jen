@@ -1,14 +1,16 @@
 // jen @<name> <query>: sends the query to a root and follows its work on the
 // root's event stream until the reply. Everything the stream sends before its
 // first synced is history, and isn't shown. Progress goes to stderr, one line
-// for each tool call, each message from a sub-agent or job, each note and each
-// error, and the reply to stdout: the text of the first answer after the
-// query's own message, a model response with no tool call that isn't a note,
-// read once a synced says every item saved with it has arrived. An answer
-// with no text ends it too, saying so on stderr. A root that gives up on its
-// model ends the wait, with its notice.
+// for each tool call, each message from a sub-agent or job and each error,
+// and the reply to stdout: the text of the first turn end after the query's
+// own message, a model response with no tool call, read once a synced says
+// every item saved with it has arrived. A reply with no text ends it too,
+// saying so on stderr. When the root still has jobs running or sub-agents
+// that haven't replied, stderr says so, since more replies may follow. A root
+// that gives up on its model ends the wait, with its notice.
 
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
+import { Pending } from "./pending.ts";
 import { READY_MS } from "./runtime.ts";
 import { Refusal } from "./settings.ts";
 
@@ -51,6 +53,8 @@ export async function follow(o: FollowOptions): Promise<number> {
   let response = { open: false, text: "", called: false };
   let reply: string | undefined;
   let gaveUp: string | undefined;
+  // What the root has started that hasn't reported, history included.
+  const pending = new Pending();
 
   const end = () => {
     if (found && response.open && !response.called) reply = response.text.trim();
@@ -62,10 +66,7 @@ export async function follow(o: FollowOptions): Promise<number> {
       found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === query;
       return;
     }
-    if (item.type === "message" && item.role === "assistant" && item.note) {
-      // A turn that ended while work was outstanding: progress, not the reply.
-      if (item.text.trim() !== "") line(`· ${item.text}`);
-    } else if (item.type === "message" && item.role === "assistant") {
+    if (item.type === "message" && item.role === "assistant") {
       response.open = true;
       response.text += item.text;
     } else if (item.type === "tool_call") {
@@ -80,6 +81,7 @@ export async function follow(o: FollowOptions): Promise<number> {
   const onEvent = (event: StreamEvent) => {
     if (event.type === "item") {
       last = event.seq;
+      pending.add(event.item);
       if (!history) onItem(event.item);
     } else if (event.type === "synced") {
       last = event.seq;
@@ -107,6 +109,8 @@ export async function follow(o: FollowOptions): Promise<number> {
       if (reply !== undefined) {
         if (reply === "") o.say(`@${root.name} answered with no text.`);
         else o.write(`${reply}\n`);
+        const still = pending.ids();
+        if (still.length > 0) o.say(`@${root.name} is still working on ${still.join(", ")}, and may reply again. To see it, run: jen @${root.name} open`);
         return 0;
       }
       // Whole, unlike a progress line: it says how to go on.

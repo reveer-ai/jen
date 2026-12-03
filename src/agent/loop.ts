@@ -2,10 +2,9 @@
 // what that work is, is read from the conversation and the inbox, so a
 // restart resumes exactly where the last saved step left off. One step
 // settles the outstanding tool calls, delivers the inbox, then calls the model.
-// A turn that ends with a job or sub-agent outstanding ends in a note, which
-// reaches no one. One that ends with nothing outstanding ends in an answer,
-// whose final text is the agent's reply to its parent, posted from the
-// store's outbox. A wait call is answered by the loop from the inbox, and
+// A turn's final text is the agent's reply to its parent, posted from the
+// store's outbox, whether or not anything it started is still outstanding:
+// what's outstanding wakes it again when it reports. A wait call is answered by the loop from the inbox, and
 // while it's open the loop holds nothing in memory. So is a command run in
 // the foreground: its call stays open until its job's result arrives, or,
 // when any other message arrives first, it's answered that the job carries on
@@ -152,10 +151,10 @@ export class Agent extends EventEmitter {
   }
 
   // Saves a message to the inbox, ending any hold. An empty one that arrives
-  // after a turn ended in an answer is dropped, since the agent has moved on.
+  // after the turn ended is dropped, since the agent has moved on.
   accept(message: Inbound) {
     const empty = message.text === "";
-    const discard = empty && answered(this.#o.store.load());
+    const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
     // A message makes a root that gave up try again.
@@ -186,14 +185,11 @@ export class Agent extends EventEmitter {
         const wait = await this.#settle();
         if (!this.#close()) return;
         if (wait !== undefined && !this.#answer(wait)) return;
-        // Once nothing is outstanding after a note, the answer is due, so
-        // even an empty report is delivered and wakes the model.
-        const due = noted(store.load()) && store.owed().length === 0;
-        if (store.deliver(this.#o.parent, (owed, messages) => this.#status(outstanding(owed), owed, messages), due) > 0) this.#saved();
+        if (store.deliver(this.#o.parent, (owed, messages) => this.#status(outstanding(owed), owed, messages)) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
-          // After a note, an empty message waits to go with the next one.
-          if (answered(items)) store.dropEmpty();
+          // An empty message never wakes the agent.
+          if (ended(items)) store.dropEmpty();
           return;
         }
 
@@ -222,13 +218,12 @@ export class Agent extends EventEmitter {
           this.#saved();
           continue;
         }
-        // The turn ends, in a note while anything is outstanding, and
-        // otherwise in an answer, whose final text is the reply. A response
-        // with no message, such as reasoning alone, ends it with an empty
-        // one, so the end is on the event stream and isn't run again.
+        // The turn ends, and its final text is the reply. A response with no
+        // message, such as reasoning alone, ends it with an empty one, so the
+        // end is on the event stream and isn't run again.
         const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
-        const ended: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
-        store.endTurn(ended, this.#o.post ? reply : undefined);
+        const turn: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
+        store.endTurn(turn, this.#o.post ? reply : undefined);
         this.#saved();
         if (!hasMessage(store)) return;
       }
@@ -405,17 +400,10 @@ function needsModel(items: readonly Item[]): boolean {
   return last !== undefined && !(last.type === "message" && last.role === "assistant");
 }
 
-// Whether the agent's last turn ended in a note.
-function noted(items: readonly Item[]): boolean {
+// Whether the agent's last turn has ended, and it has started no other.
+function ended(items: readonly Item[]): boolean {
   const last = items.at(-1);
-  return last !== undefined && last.type === "message" && last.role === "assistant" && last.note === true;
-}
-
-// Whether the agent's last turn ended in an answer, and it has started no
-// other.
-function answered(items: readonly Item[]): boolean {
-  const last = items.at(-1);
-  return last !== undefined && last.type === "message" && last.role === "assistant" && last.note !== true;
+  return last !== undefined && last.type === "message" && last.role === "assistant";
 }
 
 // Whether the inbox holds a message that isn't empty.

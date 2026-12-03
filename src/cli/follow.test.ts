@@ -7,7 +7,6 @@ import { cut, follow, summary, type FollowOptions } from "./follow.ts";
 const owner = (text: string): Item => ({ type: "message", role: "user", from: "owner", text });
 const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-const note = (text: string): Item => ({ type: "message", role: "assistant", text, note: true });
 const call = (id: string, name: string, input: any = {}): Item => ({ type: "tool_call", id, name, input });
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
 
@@ -120,43 +119,36 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
   for (const line of log) expect([...line.slice(4)].length).toBeLessThanOrEqual(40);
 });
 
-test("two notes are progress lines, and the answer after them is the reply", async () => {
+test("a reply while a job runs ends it, saying the root is still working on the job", async () => {
   const { log, run } = await setup("run the tests", (id) => {
-    runtime.save(id, [call("c1", "run_command", { command: "npm test" })]);
-    runtime.save(id, [result("c1", "Started job-1.")]);
-    runtime.save(id, [note("Running the tests.")]);
-    runtime.save(id, [owner("what are you running?")]);
-    runtime.save(id, [note("npm test, still going.")]);
+    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true })]);
+    runtime.save(id, [result("c1", "Started job-1 in the background. Its output comes to you as a message from job-1 once it ends.")]);
+    runtime.save(id, [assistant("Running the tests.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual(["err → run_command npm test true", "out Running the tests.\n", "err @home is still working on job-1, and may reply again. To see it, run: jen @home open"]);
+});
+
+test("a job that reported and a sub-agent that replied aren't named; one still to reply is", async () => {
+  const { log, run } = await setup("go", (id) => {
+    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true }), call("c2", "message_sub_agent", { to: "a1", text: "x" }), call("c3", "message_sub_agent", { to: "a2", text: "y" })]);
+    runtime.save(id, [result("c1", "Started job-1 in the background."), result("c2", "delivered."), result("c3", "delivered.")]);
     runtime.save(id, [from("job-1", "`npm test` exited with code 0.")]);
-    runtime.save(id, [assistant("All tests pass.")]);
+    runtime.save(id, [call("w1", "wait")]);
+    runtime.save(id, [result("w1", "From: a1\n\ndone\n\n---\n\nStill working: a2.")]);
+    runtime.save(id, [assistant("Tests pass; a1 is done.")]);
   });
   expect(await run()).toBe(0);
-  expect(log).toEqual([
-    "err → run_command npm test",
-    "err · Running the tests.",
-    "err · npm test, still going.",
-    "err ← job-1: `npm test` exited with code 0.",
-    "out All tests pass.\n",
-  ]);
+  expect(log.at(-1)).toBe("err @home is still working on a2, and may reply again. To see it, run: jen @home open");
 });
 
-test("an empty note writes nothing", async () => {
-  const { log, run } = await setup("wait", (id) => {
-    runtime.save(id, [note("")]);
-    runtime.save(id, [assistant("done")]);
-  });
-  expect(await run()).toBe(0);
-  expect(log).toEqual(["out done\n"]);
-});
-
-test("an empty answer after a note ends it, saying so, with nothing on stdout", async () => {
+test("an empty reply ends it, saying so, with nothing on stdout", async () => {
   const { log, run } = await setup("run it", (id) => {
-    runtime.save(id, [note("KEY: 42")]);
     runtime.save(id, [from("job-1", "`true` exited with code 0.")]);
     runtime.save(id, [assistant("")]);
   });
   expect(await run()).toBe(0);
-  expect(log).toEqual(["err · KEY: 42", "err ← job-1: `true` exited with code 0.", "err @home answered with no text."]);
+  expect(log).toEqual(["err ← job-1: `true` exited with code 0.", "err @home answered with no text."]);
 });
 
 test("a stream cut mid-turn resumes after the last item, repeating no line", async () => {

@@ -3,10 +3,10 @@
 // at a time, each once the run has settled, the task's answer once the root
 // first replies, and its meanwhile message once the root first ends a turn or
 // waits on a tool call. A run settles after 30 seconds with no new event on
-// any of its tree's streams, once no agent in its tree last ended a turn in a
-// note or has a tool call open (it's still waiting on a job or sub-agent, or
-// a command), and fails with a settle fault if it hasn't
-// within its task's limit. Only answers count as replies. Once settled, the
+// any of its tree's streams, once no running agent in its tree has a tool
+// call open, a job running or a sub-agent it's waiting to hear from, and
+// fails with a settle fault if it hasn't within its task's limit. A reply is
+// a turn's final text. Once settled, the
 // task's check runs, the root's usage is read and the root is deleted.
 //
 // A run that the harness can't carry out, such as an API call the runtime
@@ -18,6 +18,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Item } from "../../src/agent/model/port.ts";
 import { replies as repliesIn } from "../../src/agent/model/replies.ts";
+import { pendingIn } from "../../src/cli/pending.ts";
 import type { CheckInput, Task } from "./tasks.ts";
 
 export const QUIET_MS = 30_000;
@@ -152,10 +153,6 @@ export function repliesOf(events: Event[], agent: string): string[] {
 
 const itemsOf = (events: Event[], agent: string): Item[] => events.flatMap((e) => (e.agent === agent && e.kind === "item" ? [e.item] : []));
 
-// Whether the agent's last turn so far ended in a note: it's waiting on a job
-// or sub-agent, and will wake when that reports.
-export const endedInNote = (items: readonly Item[]): boolean => turnEnds(items).at(-1) ?? false;
-
 // Whether the agent has a tool call with no result yet: a command it's
 // running, or a wait.
 export function callOpen(items: readonly Item[]): boolean {
@@ -167,28 +164,26 @@ export function callOpen(items: readonly Item[]): boolean {
   return open.size > 0;
 }
 
-// Whether the agent is still at work on something it started.
-const busy = (items: readonly Item[]): boolean => endedInNote(items) || callOpen(items);
+// Whether the agent is still at work on something it started, and so will
+// wake again: a call open, a job running, or a sub-agent yet to reply that's
+// still running.
+export const busy = (items: readonly Item[], running: (id: string) => boolean): boolean =>
+  callOpen(items) || pendingIn(items).some((id) => id.startsWith("job-") || running(id));
 
-// Each turn the agent has ended, in order: true for a note, false for an
-// answer. A turn ends with a response that calls no tool.
-export function turnEnds(items: readonly Item[]): boolean[] {
-  const ends: boolean[] = [];
-  let noted = false;
+// How many turns the agent has ended. A turn ends with a response that calls
+// no tool.
+export function turnEnds(items: readonly Item[]): number {
+  let ends = 0;
   let called = false;
   let open = false;
   const end = () => {
-    if (open && !called) ends.push(noted);
-    noted = called = open = false;
+    if (open && !called) ends++;
+    called = open = false;
   };
   for (const item of items) {
-    if (item.type === "message" && item.role === "assistant") {
-      open = true;
-      if (item.note) noted = true;
-    } else if (item.type === "tool_call") {
-      open = true;
-      called = true;
-    } else end();
+    if (item.type === "message" && item.role === "assistant") open = true;
+    else if (item.type === "tool_call") open = called = true;
+    else end();
   }
   end();
   return ends;
@@ -360,13 +355,13 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.answer }, signal);
         }
-        if (task.meanwhile && !interjected && Date.now() - last > POLL_MS && (turnEnds(itemsOf(events, root)).length > 0 || callOpen(itemsOf(events, root)))) {
+        if (task.meanwhile && !interjected && Date.now() - last > POLL_MS && (turnEnds(itemsOf(events, root)) > 0 || callOpen(itemsOf(events, root)))) {
           interjected = true;
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.meanwhile }, signal);
         }
-        // An agent stopped or deleted can't go on from its note, so it holds nothing open.
-        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id)))) break;
+        // An agent stopped or deleted can't go on, so it holds nothing open.
+        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id), (other) => states.get(other) === "running"))) break;
         if (Date.now() - start > limitMs) {
           unsettledAt = i + 1;
           break;

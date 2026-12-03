@@ -28,10 +28,6 @@ export interface Ui {
   document: string;
 }
 
-// How a turn ended: in a note, while something was outstanding, or in an
-// answer, with nothing outstanding.
-export type TurnEnd = "note" | "answer";
-
 // The most of a job's command the store keeps as its label.
 export const JOB_LABEL = 80;
 
@@ -56,13 +52,10 @@ export interface Store {
   // or not at all.
   save(items: readonly Item[]): void;
   // Saves a response with no tool calls, which ends the turn, in one
-  // transaction with what ending a turn changes, and returns how it ended.
-  // With anything outstanding it's a note: each assistant message is marked
-  // a note, and nothing else changes. Otherwise it's an answer: the owed
-  // reply is cleared, empty messages are dropped, and reply goes into the
-  // outbox unless it's empty and no reply was owed. A root has no outbox and
-  // gives no reply.
-  endTurn(items: readonly Item[], reply?: string): TurnEnd;
+  // transaction with what ending a turn changes: reply goes into the outbox
+  // unless it's empty and no reply was owed, the owed reply is cleared, and
+  // empty messages are dropped. A root has no outbox and gives no reply.
+  endTurn(items: readonly Item[], reply?: string): void;
   // Saves a message to the inbox, and with it wake, the ID of the hold it
   // ends. An empty message clears its sender's row at once, since it may
   // never be delivered; any other clears it when it's delivered, so what the
@@ -71,15 +64,15 @@ export interface Store {
   accept(message: Inbound, wake?: string, discard?: boolean): void;
   // The inbox, in arrival order.
   inbox(): Inbound[];
-  // When the inbox holds a non-empty message, or any message with all, moves
-  // every inbox message into the conversation, in arrival order, then, when
+  // When the inbox holds a non-empty message, moves every inbox message into
+  // the conversation, in arrival order, then, when
   // anything is still outstanding, the message from "runtime" that status
   // renders from what's outstanding and the messages delivered, all in one
   // transaction. Returns how many
   // items it saved. Otherwise empty messages stay until a wait shows them or
   // they're dropped. A message from parent records a reply owed, in the same
   // transaction.
-  deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string, all?: boolean): number;
+  deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string): number;
   // Saves the result of the wait call callId, rendered from every inbox
   // message, and clears the inbox, in one transaction. A message from parent
   // records a reply owed, in the same transaction.
@@ -213,16 +206,11 @@ export function openStore(path: string): Store {
       transaction(() => items.forEach(saveItem));
     },
     endTurn(items, reply) {
-      return transaction(() => {
-        if (owed().length > 0) {
-          for (const item of items) saveItem(item.type === "message" && item.role === "assistant" ? { ...item, note: true } : item);
-          return "note";
-        }
+      transaction(() => {
         items.forEach(saveItem);
         if (reply !== undefined && (reply !== "" || selectReplyOwed.get() !== undefined)) insertOutbox.run(reply);
         clearReplyOwed.run();
         clearEmpty.run();
-        return "answer";
       });
     },
     accept({ from, text }, wake, discard = false) {
@@ -233,10 +221,10 @@ export function openStore(path: string): Store {
       });
     },
     inbox,
-    deliver(parent, status, all = false) {
+    deliver(parent, status) {
       return transaction(() => {
         const messages = inbox();
-        if (messages.length === 0 || (!all && !messages.some((m) => m.text !== ""))) return 0;
+        if (!messages.some((m) => m.text !== "")) return 0;
         for (const { from, text } of messages) {
           saveItem({ type: "message", role: "user", from, text });
           deleteOwed.run(from);

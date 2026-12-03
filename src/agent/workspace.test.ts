@@ -196,7 +196,7 @@ describe("a job's message", () => {
     ]);
   });
 
-  test("in the background, reaches the model after the turn that started it, which ended in a note", async () => {
+  test("in the background, reaches the model after the turn that started it ended", async () => {
     answer = () => ({ status: 403, body: { error: "the caller has no workspace" } });
     const turn: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: { command: "ls", background: true } }];
     const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "Listing." }], [{ type: "message", role: "assistant", text: "No workspace." }]]);
@@ -207,7 +207,7 @@ describe("a job's message", () => {
     await agent.idle();
     expect(store.load().slice(2, 5)).toEqual([
       { type: "tool_result", callId: "c1", output: expect.stringMatching(/^Started job-1 in the background\./) },
-      { type: "message", role: "assistant", text: "Listing.", note: true },
+      { type: "message", role: "assistant", text: "Listing." },
       { type: "message", role: "user", from: "job-1", text: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
     ]);
     expect(store.load().at(-1)).toEqual({ type: "message", role: "assistant", text: "No workspace." });
