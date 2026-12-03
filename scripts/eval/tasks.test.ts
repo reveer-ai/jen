@@ -228,6 +228,14 @@ describe("the harder tasks' checks", () => {
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
     expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([]);
+    // The question in a wait's result, answered in a note before the build's.
+    const inWait: Item[] = [
+      { type: "tool_call", id: "w0", name: "wait", input: {} },
+      { type: "tool_result", callId: "w0", output: `${meanwhile!}\n\n---\n\nStill working: job-1.` },
+      { type: "message", role: "assistant", text: "391", note: true },
+    ];
+    const built: Item = from("job-1", line);
+    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, ...inWait, built, say(line)]), replies: [line], seed, exec })).toEqual([]);
     // A blocking command: the question reaches the root with the result.
     const blocked: Item = { type: "tool_result", callId: "c1", output: line };
     expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, from("owner", meanwhile!), blocked, say(`391. ${line}`)]), replies: [`391. ${line}`], seed, exec })).toEqual([

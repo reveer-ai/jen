@@ -74,11 +74,12 @@ export interface Store {
   // When the inbox holds a non-empty message, or any message with all, moves
   // every inbox message into the conversation, in arrival order, then, when
   // anything is still outstanding, the message from "runtime" that status
-  // renders from what's outstanding, all in one transaction. Returns how many
+  // renders from what's outstanding and the messages delivered, all in one
+  // transaction. Returns how many
   // items it saved. Otherwise empty messages stay until a wait shows them or
   // they're dropped. A message from parent records a reply owed, in the same
   // transaction.
-  deliver(parent: string | undefined, status: (owed: Owed[]) => string, all?: boolean): number;
+  deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string, all?: boolean): number;
   // Saves the result of the wait call callId, rendered from every inbox
   // message, and clears the inbox, in one transaction. A message from parent
   // records a reply owed, in the same transaction.
@@ -244,7 +245,7 @@ export function openStore(path: string): Store {
         clearInbox.run();
         const outstanding = owed();
         if (outstanding.length === 0) return messages.length;
-        saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding) });
+        saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
         return messages.length + 1;
       });
     },

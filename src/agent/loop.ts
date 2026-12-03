@@ -58,6 +58,15 @@ export function outstanding(owed: readonly Owed[]): string {
   if (agents.length > 0) parts.push(STILL_WORKING(agents.map((a) => a.id)));
   return parts.join(" ");
 }
+// The line that follows a message from the parent while anything is
+// outstanding: answer it now rather than wait. who is "the user" for a root
+// and "your parent" otherwise.
+export function answerNow(who: string, owed: readonly Owed[]): string {
+  const ids = owed.map((o) => o.id);
+  const wakes = ids.length === 1 ? `${ids[0]} still wakes you when it ends` : `${ids.join(", ")} still wake you as each ends`;
+  return `If the message from ${who} needs an answer, give it now, by ending your turn with it, rather than waiting: ${wakes}.`;
+}
+
 // How long to wait before each retry of a failed model call.
 export const RETRY_DELAYS_MS = [1_000, 5_000, 25_000];
 
@@ -180,7 +189,7 @@ export class Agent extends EventEmitter {
         // Once nothing is outstanding after a note, the answer is due, so
         // even an empty report is delivered and wakes the model.
         const due = noted(store.load()) && store.owed().length === 0;
-        if (store.deliver(this.#o.parent, outstanding, due) > 0) this.#saved();
+        if (store.deliver(this.#o.parent, (owed, messages) => this.#status(outstanding(owed), owed, messages), due) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
           // After a note, an empty message waits to go with the next one.
@@ -271,12 +280,20 @@ export class Agent extends EventEmitter {
     if (store.owed().length > 0 && !hasMessage(store)) return false;
     store.answerWait(call.id, parent, (messages) => {
       const owed = store.owed().map((o) => o.id);
-      const status = owed.length > 0 ? STILL_WORKING(owed) : messages.length > 0 ? ALL_REPLIED : NOTHING_TO_WAIT_FOR;
+      const status = owed.length > 0 ? this.#status(STILL_WORKING(owed), store.owed(), messages) : messages.length > 0 ? ALL_REPLIED : NOTHING_TO_WAIT_FOR;
       const shown = messages.map(({ from, text }) => (from === parent ? text : text === "" ? `From: ${from}` : `From: ${from}\n\n${text}`));
       return [...shown, status].join("\n\n---\n\n");
     });
     this.#saved();
     return true;
+  }
+
+  // A status line, followed, when messages hold one from the parent, by the
+  // line that says to answer it now.
+  #status(line: string, owed: readonly Owed[], messages: readonly Inbound[]): string {
+    const { parent } = this.#o;
+    if (parent === undefined || !messages.some((m) => m.from === parent && m.text !== "")) return line;
+    return `${line} ${answerNow(parent === "owner" ? "the user" : "your parent", owed)}`;
   }
 
   // The order the loop runs a batch's calls in: its waits after the rest.

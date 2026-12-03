@@ -363,7 +363,10 @@ export const TASKS: Task[] = [
       const faults: string[] = [];
       const items = agents[0]!.items;
       const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
-      const asked = items.findIndex((item) => item.type === "message" && item.role === "user" && item.text.includes("17 times 23"));
+      // The question reaches the root as a message, or in a wait's result.
+      const asked = items.findIndex(
+        (item) => (item.type === "message" && item.role === "user" && item.text.includes("17 times 23")) || (item.type === "tool_result" && item.output.includes("17 times 23")),
+      );
       const answered = items.findIndex((item, i) => i > asked && item.type === "message" && item.role === "assistant" && item.text.includes("391"));
       const built = items.findIndex(
         (item, i) => i > asked && ((item.type === "message" && item.role === "user" && item.text.includes(line)) || (item.type === "tool_result" && item.output.includes(line))),
