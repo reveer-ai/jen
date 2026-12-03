@@ -14,10 +14,12 @@ export interface Outgoing {
 }
 
 // Something the agent waits on: a sub-agent that owes it a reply, or a job,
-// whose label is its command, cut to JOB_LABEL characters.
+// whose label is its command, cut to JOB_LABEL characters. A job run in the
+// foreground has call, the ID of the run_command call its result answers.
 export interface Owed {
   id: string;
   label?: string;
+  call?: string;
 }
 
 // A published UI: its version, from 1, and its document as published.
@@ -98,6 +100,14 @@ export interface Store {
   // Records a new job running command, numbered from 1 for this agent and
   // never reused, as outstanding, and returns its ID, job-<n>.
   startJob(command: string): string;
+  // Records that the result of job answers the run_command call callId.
+  hold(job: string, callId: string): void;
+  // Saves the result of a held job's call from the job's message in the
+  // inbox, and clears the job, in one transaction.
+  answerCall(job: string): void;
+  // Saves output as the result of a held job's call, and leaves the job
+  // outstanding, now in the background, in one transaction.
+  release(job: string, output: string): void;
   // Records that id is no longer outstanding.
   clear(id: string): void;
   // What's outstanding, in the order it came to be.
@@ -130,6 +140,7 @@ export function openStore(path: string): Store {
   const columns = (table: string) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name as string);
   if (columns("inbox").includes("urgent")) db.exec("ALTER TABLE inbox DROP COLUMN urgent");
   if (!columns("owed").includes("label")) db.exec("ALTER TABLE owed ADD COLUMN label TEXT");
+  if (!columns("owed").includes("call")) db.exec("ALTER TABLE owed ADD COLUMN call TEXT");
 
   const select = db.prepare("SELECT item FROM items ORDER BY seq");
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
@@ -144,7 +155,11 @@ export function openStore(path: string): Store {
   const deleteOutbox = db.prepare("DELETE FROM outbox WHERE seq = ?");
   const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
-  const selectOwed = db.prepare("SELECT id, label FROM owed ORDER BY seq");
+  const selectOwed = db.prepare("SELECT id, label, call FROM owed ORDER BY seq");
+  const setCall = db.prepare("UPDATE owed SET call = ? WHERE id = ?");
+  const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
+  const selectFrom = db.prepare("SELECT text FROM inbox WHERE sender = ? ORDER BY seq");
+  const deleteFrom = db.prepare("DELETE FROM inbox WHERE sender = ?");
   const nextJob = db.prepare("INSERT INTO jobs (one, last) VALUES (1, 1) ON CONFLICT (one) DO UPDATE SET last = last + 1 RETURNING last");
   const setReplyOwed = db.prepare("INSERT OR IGNORE INTO reply_owed (one) VALUES (1)");
   const clearReplyOwed = db.prepare("DELETE FROM reply_owed");
@@ -170,7 +185,17 @@ export function openStore(path: string): Store {
 
   const inbox = () => selectInbox.all().map((row) => ({ from: row.sender as string, text: row.text as string }));
   const owed = () =>
-    selectOwed.all().map((row) => (row.label === null ? { id: row.id as string } : { id: row.id as string, label: row.label as string }));
+    selectOwed.all().map((row) => {
+      const o: Owed = { id: row.id as string };
+      if (row.label !== null) o.label = row.label as string;
+      if (row.call !== null) o.call = row.call as string;
+      return o;
+    });
+  const callOf = (job: string) => {
+    const call = selectCall.get(job)?.call;
+    if (typeof call !== "string") throw new Error(`${job} answers no call`);
+    return call;
+  };
   const saveItem = (item: Item) => insert.run(JSON.stringify(item));
   const withSeq = (row: Record<string, unknown>) => ({ seq: row.seq as number, item: JSON.parse(row.item as string) as Item });
   // Records a reply owed when messages hold a non-empty one from the parent.
@@ -243,6 +268,22 @@ export function openStore(path: string): Store {
         const id = `job-${(nextJob.get() as { last: number }).last}`;
         insertOwed.run(id, command.slice(0, JOB_LABEL));
         return id;
+      });
+    },
+    hold: (job, callId) => void setCall.run(callId, job),
+    answerCall(job) {
+      transaction(() => {
+        const callId = callOf(job);
+        const output = selectFrom.all(job).map((row) => row.text as string).join("\n\n");
+        saveItem({ type: "tool_result", callId, output });
+        deleteFrom.run(job);
+        deleteOwed.run(job);
+      });
+    },
+    release(job, output) {
+      transaction(() => {
+        saveItem({ type: "tool_result", callId: callOf(job), output });
+        setCall.run(null, job);
       });
     },
     clear: (id) => void deleteOwed.run(id),

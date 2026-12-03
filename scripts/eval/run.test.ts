@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
-import { endedInNote, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
+import { callOpen, endedInNote, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
 import { promptTask, TASKS } from "./tasks.ts";
 
 // A recorded run: the root replies once, and a1, a sub-agent, replies to it.
@@ -150,6 +150,12 @@ describe("notes", () => {
     expect(of([note("root", "Running."), user("root", "job-1", "done"), callTool("root", "c1", "read_file")])).toBe(true);
     expect(of([user("root", "owner", "go"), say("root", "Done.")])).toBe(false);
     expect(of([])).toBe(false);
+  });
+
+  test("an agent with a tool call that has no result yet is still at work", () => {
+    expect(callOpen([{ type: "tool_call", id: "c1", name: "run_command", input: {} }])).toBe(true);
+    expect(callOpen([{ type: "tool_call", id: "c1", name: "run_command", input: {} }, { type: "tool_result", callId: "c1", output: "ok" }])).toBe(false);
+    expect(callOpen([])).toBe(false);
   });
 });
 

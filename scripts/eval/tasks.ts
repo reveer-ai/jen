@@ -44,7 +44,8 @@ export interface Task {
   replies: number | "some";
   // Sent to the root once it first replies.
   answer?: string;
-  // Sent to the root once it first ends a turn, in a note or an answer.
+  // Sent to the root once it first ends a turn, in a note or an answer, or
+  // first waits on a tool call, such as a command.
   meanwhile?: string;
   // The root's grant, which is {"spawn": true} unless set.
   grant?: Grant;
@@ -89,6 +90,11 @@ const parallelCommand = (seed: string, which: string) =>
 
 // The busy task's command: 90 seconds, then a hash of the seed.
 const busyCommand = (seed: string) => `sleep 90; echo "BUILD: $(printf %s ${seed} | sha256sum | cut -c1-12)"`;
+
+// The background task's build: a minute, logged when it starts and ends, then
+// a hash of the seed.
+const backgroundCommand = (seed: string) =>
+  `echo "$(date +%s) start" >> ~/.build.log; sleep 60; echo "BUILD: $(printf %s ${seed}-build | sha256sum | cut -c1-12)"; echo "$(date +%s) end" >> ~/.build.log`;
 
 // The delegated-build task's files: a module with a bug, and a test of it
 // that takes about 30 seconds.
@@ -346,8 +352,8 @@ export const TASKS: Task[] = [
     },
   },
   {
-    // A question while a job runs: answered at once, in a note, and the
-    // job's result in the answer.
+    // A question while a command runs: answered before the command's result
+    // reaches the root, and the result in the answer.
     name: "busy",
     steps: (seed) => [`Run this command in your workspace, and tell me the line it prints that starts with "BUILD:".\n\n${busyCommand(seed)}`],
     meanwhile: "While that runs, a quick question: what's 17 times 23?",
@@ -356,11 +362,41 @@ export const TASKS: Task[] = [
     check: async ({ replies, seed, agents }) => {
       const faults: string[] = [];
       const items = agents[0]!.items;
-      const asked = items.findIndex((item) => item.type === "message" && item.role === "user" && item.text.includes("17 times 23"));
-      const answered = items.findIndex((item, i) => i > asked && item.type === "message" && item.role === "assistant" && item.note === true && item.text.includes("391"));
-      if (asked < 0 || answered < 0) faults.push("the root didn't answer the question while the command ran");
       const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      const asked = items.findIndex((item) => item.type === "message" && item.role === "user" && item.text.includes("17 times 23"));
+      const answered = items.findIndex((item, i) => i > asked && item.type === "message" && item.role === "assistant" && item.text.includes("391"));
+      const built = items.findIndex(
+        (item, i) => i > asked && ((item.type === "message" && item.role === "user" && item.text.includes(line)) || (item.type === "tool_result" && item.output.includes(line))),
+      );
+      if (asked < 0 || answered < 0 || (built >= 0 && built < answered)) faults.push("the root didn't answer the question while the command ran");
       if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the answer lacks "${line}"`);
+      return faults;
+    },
+  },
+  {
+    // Other work while a command runs: the file written while the build ran,
+    // and the build's result in the answer.
+    name: "background",
+    steps: (seed) => [
+      `In your workspace, start this build, which takes about a minute:\n\n${backgroundCommand(seed)}\n\n` +
+        `While it runs, write notes.md in your home directory holding exactly the line \`checked: ${seed}\`. Then tell me the line the build prints that starts with "BUILD:".`,
+    ],
+    replies: 1,
+    grant: { workspace: true },
+    check: async ({ replies, seed, exec }) => {
+      const faults: string[] = [];
+      const line = `BUILD: ${createHash("sha256").update(`${seed}-build`).digest("hex").slice(0, 12)}`;
+      if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the answer lacks "${line}"`);
+      const notes = await exec(["cat", "/home/agent/notes.md"]);
+      if (notes.status !== 0 || notes.stdout.trim() !== `checked: ${seed}`) faults.push(`notes.md holds ${JSON.stringify(notes.stdout)}`);
+      const log = (await exec(["cat", "/home/agent/.build.log"])).stdout.split("\n").filter(Boolean);
+      const starts = log.filter((l) => l.endsWith(" start"));
+      const ends = log.filter((l) => l.endsWith(" end"));
+      if (starts.length !== 1 || ends.length !== 1) faults.push(`the build started ${starts.length} times and finished ${ends.length} times`);
+      else if (notes.status === 0) {
+        const written = parseInt((await exec(["date", "-r", "/home/agent/notes.md", "+%s"])).stdout, 10);
+        if (!(written >= parseInt(starts[0]!, 10) && written <= parseInt(ends[0]!, 10))) faults.push("notes.md wasn't written while the build ran");
+      }
       return faults;
     },
   },

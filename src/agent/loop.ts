@@ -6,16 +6,29 @@
 // reaches no one. One that ends with nothing outstanding ends in an answer,
 // whose final text is the agent's reply to its parent, posted from the
 // store's outbox. A wait call is answered by the loop from the inbox, and
-// while it's open the loop holds nothing in memory.
+// while it's open the loop holds nothing in memory. So is a command run in
+// the foreground: its call stays open until its job's result arrives, or,
+// when any other message arrives first, it's answered that the job carries on
+// in the background.
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { isJob, type Inbound, type Owed, type Store } from "./store.ts";
 
 export interface Tool extends ToolSpec {
-  // Runs the tool. Once signal fires, its result is no longer wanted.
-  run(input: Json, signal: AbortSignal): Promise<string>;
+  // Runs the tool. Once signal fires, its result is no longer wanted. A
+  // result that's a job leaves the call open until the job ends.
+  run(input: Json, signal: AbortSignal): Promise<string | Held>;
 }
+
+// A tool's result that's still to come: the job whose message answers it.
+export interface Held {
+  job: string;
+}
+
+// A held call's result when a message arrives before its job ends.
+export const MOVED = (job: string) =>
+  `${job} is still running, now in the background, since a message arrived for you. Its output comes to you as a message from ${job} once it ends. Don't run it again.`;
 
 export const WAIT: ToolSpec = {
   name: "wait",
@@ -115,7 +128,9 @@ export class Agent extends EventEmitter {
   start() {
     const { store } = this.#o;
     this.#post();
-    const calls = this.#order(outstandingCalls(store.load()));
+    // A held call stays open, and its job's lost message answers it.
+    const held = new Set(store.owed().flatMap((o) => (o.call === undefined ? [] : [o.call])));
+    const calls = this.#order(outstandingCalls(store.load())).filter((call) => !held.has(call.id));
     if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
       calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
     }
@@ -160,6 +175,7 @@ export class Agent extends EventEmitter {
         // The open wait is checked with no await before the return, so a
         // message accepted after the check starts the loop again.
         const wait = await this.#settle();
+        if (!this.#close()) return;
         if (wait !== undefined && !this.#answer(wait)) return;
         // Once nothing is outstanding after a note, the answer is due, so
         // even an empty report is delivered and wakes the model.
@@ -213,15 +229,39 @@ export class Agent extends EventEmitter {
   }
 
   // Runs the outstanding calls in order, saving each result before the next
-  // starts, and returns the batch's wait for the caller to answer.
+  // starts, or holding the call open on its job, and returns the batch's wait
+  // for the caller to answer.
   async #settle(): Promise<ToolCall | undefined> {
-    const calls = this.#order(outstandingCalls(this.#o.store.load()));
+    const { store } = this.#o;
+    const held = new Set(store.owed().flatMap((o) => (o.call === undefined ? [] : [o.call])));
+    const calls = this.#order(outstandingCalls(store.load())).filter((call) => !held.has(call.id));
     const waits = calls.filter((call) => this.#isWait(call));
     for (const call of calls.filter((call) => !this.#isWait(call))) {
-      this.#result(call, await runTool(this.#o.tools, call));
+      const result = await runTool(this.#o.tools, call);
+      if (typeof result === "string") this.#result(call, result);
+      else store.hold(result.job, call.id);
     }
     for (const extra of waits.slice(1)) this.#result(extra, WAITED);
     return waits[0];
+  }
+
+  // Answers each held call whose job has ended from the job's message. Once
+  // any other message that isn't empty arrives, answers the rest that their
+  // jobs carry on in the background. Returns whether no call is still held.
+  #close(): boolean {
+    const { store } = this.#o;
+    const held = store.owed().filter((o) => o.call !== undefined);
+    if (held.length === 0) return true;
+    const ended = new Set(store.inbox().map((m) => m.from));
+    const open = held.filter((o) => !ended.has(o.id));
+    for (const o of held) if (ended.has(o.id)) store.answerCall(o.id);
+    if (open.length > 0 && hasMessage(store)) for (const o of open) store.release(o.id, MOVED(o.id));
+    else if (open.length > 0) {
+      if (open.length < held.length) this.#saved();
+      return false;
+    }
+    this.#saved();
+    return true;
   }
 
   // Answers a wait from the inbox once it holds a non-empty message, or once
@@ -366,7 +406,7 @@ function hasMessage(store: Store): boolean {
   return store.inbox().some((m) => m.text !== "");
 }
 
-async function runTool(tools: readonly Tool[], call: ToolCall): Promise<string> {
+async function runTool(tools: readonly Tool[], call: ToolCall): Promise<string | Held> {
   const tool = tools.find((t) => t.name === call.name);
   if (tool === undefined) return `Error: unknown tool "${call.name}"`;
   try {

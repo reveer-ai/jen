@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { DELIVERED, delegationTools, instructions, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
-import { Agent, INTERRUPTED } from "./loop.ts";
+import { Agent, INTERRUPTED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
@@ -102,10 +102,11 @@ function ledger() {
 let debts: ReturnType<typeof ledger>;
 beforeEach(() => (debts = ledger()));
 
-function toolOf(identity: Identity, name: string) {
+// The delegation tools always answer at once, with text.
+function toolOf(identity: Identity, name: string): Omit<Tool, "run"> & { run: (input: Json, signal: AbortSignal) => Promise<string> } {
   const found = delegationTools(identity, client, debts).find((t) => t.name === name);
   if (!found) throw new Error(`no tool ${name}`);
-  return found;
+  return found as Omit<Tool, "run"> & { run: (input: Json, signal: AbortSignal) => Promise<string> };
 }
 
 describe("an agent messages only its own sub-agents", () => {

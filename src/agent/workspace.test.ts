@@ -97,11 +97,16 @@ describe("run_command starts a job", () => {
     ]);
   });
 
-  test("the result names the job at once, before the runtime answers, and the job is outstanding with its command", async () => {
+  test("in the foreground, the result is the job, which its message answers (loop.ts)", async () => {
+    expect(await run({ command: "echo hi" })).toEqual({ job: "job-1" });
+    expect(await received(1)).toEqual([{ from: "job-1", text: "`echo hi` exited with code 0.\nhi\n" }]);
+  });
+
+  test("in the background, the result names the job at once, before the runtime answers, and the job is outstanding with its command", async () => {
     const gate = deferred();
     answer = async () => (await gate.promise, { status: 200, body: { exitCode: 0, output: "", timedOut: false } });
-    const result = await run({ command: "sleep 30" });
-    expect(result).toBe("Started job-1. It runs in the background, and its output comes to you as a message from job-1 once it ends, waking you if your turn has ended. Don't run it again, and don't run anything to wait for it. If nothing else needs doing first, end your turn now.");
+    const result = await run({ command: "sleep 30", background: true });
+    expect(result).toBe("Started job-1 in the background. Its output comes to you as a message from job-1 once it ends. Don't run it again.");
     expect(messages).toEqual([]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
     gate.resolve();
@@ -176,9 +181,24 @@ describe("a job's message", () => {
     expect(message!.text).toMatch(/^`npm test` ended without a result: the runtime couldn't be reached \(.+\), so whether it finished is unknown\.$/);
   });
 
-  test("reaches the model after the turn that started it, which ended in a note", async () => {
+  test("in the foreground, is the call's result, which reaches the model in the same turn", async () => {
     answer = () => ({ status: 403, body: { error: "the caller has no workspace" } });
     const turn: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: { command: "ls" } }];
+    const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "No workspace." }]]);
+    const agent: Agent = new Agent({ store, model, tools: workspaceTools(worker, client, { record: store, accept: (m) => agent.accept(m) }), instructions: "", parent: "owner" });
+    agent.start();
+    agent.accept({ from: "owner", text: "list" });
+    await vi.waitFor(() => expect(model.calls).toHaveLength(2));
+    await agent.idle();
+    expect(store.load().slice(2)).toEqual([
+      { type: "tool_result", callId: "c1", output: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
+      { type: "message", role: "assistant", text: "No workspace." },
+    ]);
+  });
+
+  test("in the background, reaches the model after the turn that started it, which ended in a note", async () => {
+    answer = () => ({ status: 403, body: { error: "the caller has no workspace" } });
+    const turn: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: { command: "ls", background: true } }];
     const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "Listing." }], [{ type: "message", role: "assistant", text: "No workspace." }]]);
     const agent: Agent = new Agent({ store, model, tools: workspaceTools(worker, client, { record: store, accept: (m) => agent.accept(m) }), instructions: "", parent: "owner" });
     agent.start();
@@ -186,7 +206,7 @@ describe("a job's message", () => {
     await vi.waitFor(() => expect(model.calls).toHaveLength(3));
     await agent.idle();
     expect(store.load().slice(2, 5)).toEqual([
-      { type: "tool_result", callId: "c1", output: expect.stringMatching(/^Started job-1\./) },
+      { type: "tool_result", callId: "c1", output: expect.stringMatching(/^Started job-1 in the background\./) },
       { type: "message", role: "assistant", text: "Listing.", note: true },
       { type: "message", role: "user", from: "job-1", text: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
     ]);
@@ -273,12 +293,14 @@ describe("the job tools' descriptions say how the workspace works", () => {
     expect(description).toMatch(/home directory/);
     expect(description).toMatch(/no network/);
     expect(description).toMatch(/no way to install anything/);
-    expect(description).toMatch(/come to you as a message from the job/);
+    expect(description).toMatch(/once it ends/);
+    expect(description).toMatch(/If a message arrives for you before the command ends/);
+    expect(description).toMatch(/Set background to true/);
     expect(description).toMatch(/at the same time/);
     expect(description).toMatch(/&&/);
     expect(description).toMatch(/10 minutes/);
     expect(description).toMatch(/60 minutes/);
-    expect(description).toMatch(/background with its output redirected/);
+    expect(description).toMatch(/detached with & and its output redirected/);
     expect(description).toMatch(/about 8 KB/);
     expect(description).toMatch(/saved to a file/);
     expect(description).toMatch(/64 KB as sent/);
@@ -318,7 +340,8 @@ describe("the file tools", () => {
       },
     };
     const tools = workspaceTools(worker, client as unknown as RuntimeClient, jobs);
-    const use = (name: string) => (input: Json) => tools.find((t) => t.name === name)!.run(input, signal);
+    // The file tools always answer at once, with text.
+    const use = (name: string) => (input: Json) => tools.find((t) => t.name === name)!.run(input, signal) as Promise<string>;
     return {
       files,
       calls,

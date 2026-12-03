@@ -4,7 +4,7 @@
 import { openStore } from "./store.ts";
 import { OpenAIResponsesModel } from "./model/openai-responses.ts";
 import { Agent } from "./loop.ts";
-import { instructions, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
+import { instructions, offersWait, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
 import { createServer } from "./server.ts";
 
 // Node is PID 1 in the container, which gets no default signal handling.
@@ -36,7 +36,7 @@ const agent = new Agent({
   instructions: instructions(identity),
   wake: identity.wake,
   parent: identity.parent,
-  wait: identity.grant.spawn,
+  wait: offersWait(identity.grant),
   // A root's parent is the owner, who reads its replies on its event stream.
   post:
     identity.parent === "owner"

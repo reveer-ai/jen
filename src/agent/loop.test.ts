@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
-import { Agent, ALL_REPLIED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, type AgentOptions, type Tool } from "./loop.ts";
+import { Agent, ALL_REPLIED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
@@ -14,7 +14,7 @@ const call = (id: string, name: string, input: Json = {}): Item => ({ type: "too
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
 const plain = (text: string, from = "owner") => ({ from, text });
 
-function tool(name: string, run: (input: Json, signal: AbortSignal) => Promise<string> = async () => name.toUpperCase()): Tool {
+function tool(name: string, run: (input: Json, signal: AbortSignal) => Promise<string | Held> = async () => name.toUpperCase()): Tool {
   return { name, description: `The ${name} tool.`, inputSchema: { type: "object" }, run };
 }
 
@@ -851,6 +851,115 @@ describe("an open wait survives a restart", () => {
 // A run_command that only records its job, as the real one does before it
 // posts the command.
 const starter = (command: string) => tool("run_command", async () => `Started ${store.startJob(command)}.`);
+
+// A run_command in the foreground: its job, outstanding, holds the call.
+const holder = () => tool("run_command", async (input) => ({ job: store.startJob(String((input as { command: string }).command)) }));
+const run1 = (id: string, command: string) => call(id, "run_command", { command });
+
+describe("a command in the foreground holds its call open", () => {
+  test("its job's message answers the call, and never reaches the model as a message", async () => {
+    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("slept")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30", call: "c1" }]);
+    a.accept(plain("`sleep 30` exited with code 0.", "job-1"));
+    await a.idle();
+    expect(store.load().slice(1)).toEqual([run1("c1", "sleep 30"), result("c1", "`sleep 30` exited with code 0."), assistant("slept")]);
+    expect(store.owed()).toEqual([]);
+    expect(store.inbox()).toEqual([]);
+  });
+
+  test("a message that arrives first moves the job to the background, and is delivered after the result", async () => {
+    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("391")], [assistant("slept")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("17 times 23?"));
+    await a.idle();
+    expect(store.load().slice(1, 6)).toEqual([
+      run1("c1", "sleep 30"),
+      result("c1", MOVED("job-1")),
+      user("17 times 23?"),
+      user("Still running: job-1 (sleep 30).", "runtime"),
+      note("391"),
+    ]);
+    expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
+    a.accept(plain("`sleep 30` exited with code 0.", "job-1"));
+    await a.idle();
+    expect(store.load().slice(6)).toEqual([user("`sleep 30` exited with code 0.", "job-1"), assistant("slept")]);
+  });
+
+  test("commands in one response are answered together, each by its own job", async () => {
+    const model = new ScriptedModel([[run1("c1", "a"), run1("c2", "b")], [assistant("both")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("b done", "job-2"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    a.accept(plain("a done", "job-1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(2);
+    expect(store.load().slice(1)).toEqual([run1("c1", "a"), run1("c2", "b"), result("c2", "b done"), result("c1", "a done"), assistant("both")]);
+  });
+
+  test("a message that arrives once one has ended moves only the other", async () => {
+    const model = new ScriptedModel([[run1("c1", "a"), run1("c2", "b")], [assistant("ok")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    store.accept(plain("a done", "job-1"));
+    a.accept(plain("status?"));
+    await a.idle();
+    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b).", "runtime")]);
+  });
+
+  test("an empty message leaves it held", async () => {
+    store.owe("a1");
+    const model = new ScriptedModel([[run1("c1", "sleep 30")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("", "a1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30", call: "c1" }]);
+  });
+
+  test("a held call stays open across a start, and its lost job answers it", async () => {
+    const job = store.startJob("npm test");
+    store.save([user("go"), run1("c1", "npm test")]);
+    store.hold(job, "c1");
+    const model = new ScriptedModel([[assistant("lost")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    await a.idle();
+    expect(store.load().slice(1)).toEqual([run1("c1", "npm test"), result("c1", jobEnded("npm test", LOST)), assistant("lost")]);
+    expect(store.owed()).toEqual([]);
+  });
+
+  test("a wait in its batch is answered once the held call is", async () => {
+    store.owe("a1");
+    const model = new ScriptedModel([[run1("c1", "a"), waitCall("w1")], [assistant("ok")]]);
+    const a = agent(model, [holder()], { wait: true });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("a done", "job-1"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    a.accept(plain("done", "a1"));
+    await a.idle();
+    expect(store.load().slice(4)).toEqual([result("c1", "a done"), result("w1", `From: a1\n\ndone\n\n---\n\n${ALL_REPLIED}`), assistant("ok")]);
+  });
+});
 
 describe("jobs and sub-agents share the record a wait reads", () => {
   test("a wait on a job alone is answered by the job's message", async () => {

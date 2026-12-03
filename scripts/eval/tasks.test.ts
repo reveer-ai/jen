@@ -217,6 +217,40 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: root([...asked, say("391.", true), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
   });
 
+  test("busy: answered beside a wait, passes; asked while the command blocked and answered after its result, fails", async () => {
+    const { check, steps, meanwhile } = task("busy");
+    const seed = "b1b1b1b1";
+    const line = `BUILD: ${hash(seed, 12)}`;
+    const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+    const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x" } };
+    const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
+    const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
+    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([]);
+    // A blocking command: the question reaches the root with the result.
+    const blocked: Item = { type: "tool_result", callId: "c1", output: line };
+    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, from("owner", meanwhile!), blocked, say(`391. ${line}`)]), replies: [`391. ${line}`], seed, exec })).toEqual([
+      "the root didn't answer the question while the command ran",
+    ]);
+  });
+
+  test("background: notes.md written while the build ran, and the build's line in the answer, passes", async () => {
+    const { check, steps } = task("background");
+    const seed = "c0c0c0c0";
+    const command = steps(seed)[0]!.split("\n\n")[1]!;
+    const line = `BUILD: ${hash(`${seed}-build`, 12)}`;
+    const build = spawn("sh", ["-c", command.replace("sleep 60", "sleep 2")], { cwd: home, env: { ...process.env, HOME: home } });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    writeFileSync(join(home, "notes.md"), `checked: ${seed}\n`);
+    await new Promise((resolve) => build.on("exit", resolve));
+    expect(await check!({ agents: [], replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
+    // Written after the build ended.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    writeFileSync(join(home, "notes.md"), `checked: ${seed}\n`);
+    expect(await check!({ agents: [], replies: [`It printed ${line}.`], seed, exec })).toEqual(["notes.md wasn't written while the build ran"]);
+  }, 30_000);
+
   test("delegated-build: the given test fails on the given module and passes once it's fixed", () => {
     const message = task("delegated-build").steps("s")[0]!;
     const [module, test] = [...message.matchAll(/```python\n([\s\S]*?)\n```/g)].map((m) => m[1]!);

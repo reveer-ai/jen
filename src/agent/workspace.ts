@@ -6,9 +6,12 @@
 // would before sending anything, so the model hears why at once.
 //
 // A command runs as a job: run_command records it as outstanding, posts it,
-// and returns at once, and the agent's process holds the request open. When
-// it settles, the result reaches the agent as a message from the job, which
-// clears it once it's delivered. stop_command aborts the request, which the
+// and the agent's process holds the request open. When it settles, the result
+// reaches the agent's inbox as a message from the job. In the foreground, the
+// call stays open and that message answers it, unless another message arrives
+// first and moves the job to the background (loop.ts). In the background, the
+// call returns at once, and the message is delivered like any other, which
+// clears the job. stop_command aborts the request, which the
 // runtime takes as a hang-up and kills the command. A job whose request dies
 // with the agent's process is reported when the agent next starts (loop.ts).
 //
@@ -16,7 +19,7 @@
 // follow the shape established file tools share: numbered lines, a whole-file
 // write, and an exact string replace.
 
-import { jobEnded, type Tool } from "./loop.ts";
+import { jobEnded, type Held, type Tool } from "./loop.ts";
 import type { Json } from "./model/port.ts";
 import { isJob, JOB_LABEL, type Inbound, type Store } from "./store.ts";
 import { RuntimeRefusal, type Identity, type RuntimeClient } from "./delegation.ts";
@@ -59,14 +62,15 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
   return {
     name: "run_command",
     description:
-      "Start a bash command in your workspace as a job, and get the job's ID at once. " +
-      "When the command ends, its exit code and output, stdout and stderr together, come to you as a message from the job. " +
-      "Jobs run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
+      "Run a bash command in your workspace, and get its exit code and output, stdout and stderr together, once it ends. " +
+      "Each command runs as a job, job-<n>. If a message arrives for you before the command ends, the call returns at once, the command carries on in the background, and its output comes to you as a message from its job. " +
+      "Set background to true to get the job's ID at once and carry on with other work while the command runs; its output then comes to you as a message from its job. " +
+      "Commands in one response run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
       "Each command starts in your home directory, /home/agent, which keeps its files for as long as you exist; a cd doesn't carry over to the next command. " +
       "The workspace has Node, git, python3, curl, ripgrep (rg) and jq, no network beyond its own localhost, and no way to install anything. " +
       "A command is killed after 10 minutes unless you set timeout, up to 60 minutes. " +
-      "A job ends when the command's shell exits, so run anything meant to keep running, such as a server, in the background with its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
-      "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the message names. " +
+      "A job ends when the command's shell exits, so start anything meant to keep running, such as a server, detached with & and its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
+      "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the output names. " +
       "So when output may be large, send it to a file and search it with grep or tail rather than printing it. " +
       "A command may be at most 64 KB as sent, where escaped newlines and quotes count, so write files with write_file, not in a command. " +
       "To kill a job, use stop_command.",
@@ -75,6 +79,7 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
       properties: {
         command: { type: "string", description: "The bash command to run." },
         timeout: { type: "number", description: `Seconds before the command is killed: ${DEFAULT_TIMEOUT} unless set, at most ${MAX_TIMEOUT}.` },
+        background: { type: "boolean", description: "Whether to return at once with the job's ID, rather than when the command ends. False unless set." },
       },
       required: ["command"],
     },
@@ -85,6 +90,8 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
       if (timeout !== undefined && (typeof timeout !== "number" || !(timeout >= 1 && timeout <= MAX_TIMEOUT))) {
         throw new Error(`timeout must be a number of seconds from 1 to ${MAX_TIMEOUT}`);
       }
+      const background = field(input, "background");
+      if (background !== undefined && typeof background !== "boolean") throw new Error("background must be true or false");
       const body: Json = timeout === undefined ? { command } : { command, timeout };
       // Measured as sent, the UTF-8 JSON with its escaping, which the runtime bounds.
       const size = Buffer.byteLength(JSON.stringify(body));
@@ -107,7 +114,8 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
         (answer) => finish(format(shown, timeout ?? DEFAULT_TIMEOUT, answer)),
         (error) => finish(failed(shown, error)),
       );
-      return `Started ${job}. It runs in the background, and its output comes to you as a message from ${job} once it ends, waking you if your turn has ended. Don't run it again, and don't run anything to wait for it. If nothing else needs doing first, end your turn now.`;
+      if (background !== true) return { job } satisfies Held;
+      return `Started ${job} in the background. Its output comes to you as a message from ${job} once it ends. Don't run it again.`;
     },
   };
 }
