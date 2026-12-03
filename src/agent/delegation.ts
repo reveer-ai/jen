@@ -334,9 +334,9 @@ function summary(input: Json): string {
     .join(" ");
 }
 
-// Whether the agent is offered wait: with anything it can start that answers
-// later, a sub-agent or a job.
-export const offersWait = (grant: Grant): boolean => grant.spawn === true || grant.workspace === true;
+// Whether the agent is offered wait: only with sub-agents. An agent with
+// workspace alone ends its turn to wait for a job in the background.
+export const offersWait = (grant: Grant): boolean => grant.spawn === true;
 
 // The system instructions: how agents work together. They name no agent ID,
 // so the only IDs the model knows are its sub-agents'. They say nothing of a
