@@ -151,8 +151,22 @@ describe("delivery takes empty messages only with a non-empty one", () => {
     expect(store.deliver(undefined, status)).toBe(0);
     expect(store.load()).toEqual([]);
     expect(store.inbox()).toEqual([{ from: "a1", text: "" }]);
-    store.dropEmpty();
+    expect(store.dropEmpty()).toBe(false);
     expect(store.inbox()).toEqual([]);
+    store.close();
+  });
+
+  test("dropping the empty message that ends the last of the work tells a parent told it was working, once", () => {
+    const store = openStore(path);
+    store.owe("a2");
+    store.endTurn([assistant("Drafting.")], "Drafting.");
+    store.accept({ from: "a2", text: "" });
+    expect(store.dropEmpty()).toBe(true);
+    expect(store.outbox().map(({ text, working }) => ({ text, working }))).toEqual([
+      { text: "Drafting.", working: true },
+      { text: "", working: undefined },
+    ]);
+    expect(store.dropEmpty()).toBe(false);
     store.close();
   });
 });

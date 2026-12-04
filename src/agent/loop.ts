@@ -198,8 +198,9 @@ export class Agent extends EventEmitter {
         if (store.deliver(this.#o.parent, (owed, messages) => this.#status(outstanding(owed), owed, messages)) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
-          // An empty message never wakes the agent.
-          if (ended(items)) store.dropEmpty();
+          // An empty message never wakes the agent, though one that ends
+          // what it was working on is passed on to its parent.
+          if (ended(items) && store.dropEmpty()) this.#saved();
           return;
         }
 

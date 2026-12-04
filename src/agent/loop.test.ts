@@ -1122,6 +1122,22 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
     expect(flags).toEqual([true, false]);
   });
 
+  test("an empty message that ends the last of its work tells a parent that was told it was working that it no longer is", async () => {
+    const { sent, flags, post } = poster();
+    const model = new ScriptedModel([[assistant("Here's the draft.")]]);
+    const a = agent(model, [], { parent: P, post });
+    a.start();
+    store.owe("a2");
+    a.accept(fromParent("go"));
+    await a.idle();
+    a.accept(plain("", "a2"));
+    await a.idle();
+    expect(model.calls).toHaveLength(1);
+    expect(sent).toEqual(["Here's the draft.", ""]);
+    expect(flags).toEqual([true, false]);
+    expect(a.working).toBe(false);
+  });
+
   test("an empty turn end sends nothing when no reply is owed and the parent wasn't told the agent was working", async () => {
     const { sent, post } = poster();
     const a = agent(new ScriptedModel([[assistant("Done.")], [assistant("")]]), [], { parent: P, post });

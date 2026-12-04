@@ -85,8 +85,10 @@ export interface Store {
   // message, and clears the inbox, in one transaction. A message from parent
   // records a reply owed, in the same transaction.
   answerWait(callId: string, parent: string | undefined, render: (messages: Inbound[]) => string): void;
-  // Removes every empty message from the inbox.
-  dropEmpty(): void;
+  // Removes every empty message from the inbox. When nothing is outstanding
+  // any more and the parent was told this agent is working, also queues an
+  // empty reply that says it no longer is, and returns true.
+  dropEmpty(): boolean;
   // Whether a non-empty message from the parent was delivered since the last
   // turn that ended in an answer.
   replyOwed(): boolean;
@@ -278,7 +280,13 @@ export function openStore(path: string): Store {
         clearInbox.run();
       });
     },
-    dropEmpty: () => void clearEmpty.run(),
+    dropEmpty: () =>
+      transaction(() => {
+        clearEmpty.run();
+        const done = owed().length === 0 && selectReported.get() !== undefined;
+        if (done) queueReply("", false);
+        return done;
+      }),
     replyOwed: () => selectReplyOwed.get() !== undefined,
     queue: (text) => queueReply(text, false),
     outbox: () =>
