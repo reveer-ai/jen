@@ -39,7 +39,7 @@ Each step SHALL first settle the outstanding tool calls of the most recent model
 - **THEN** both commands run at the same time, and the model is called once both have answered
 
 ### Requirement: An agent that gives up tells its parent
-When an agent stops its loop after its model kept failing, an agent with a parent agent SHALL put `My model is failing, so I've stopped working. Error: <error>. Message me to try again.` in its outbox, marked working when a job or sub-agent it started is outstanding, since that one's message starts it again. A root SHALL instead show that notice on its own event stream.
+When an agent stops its loop after its model kept failing, an agent with a parent agent SHALL put `My model is failing, so I've stopped working. Error: <error>. Message me to try again.` in its outbox, marked working when a job or sub-agent it started is outstanding, since that one's reply, empty or not, ends the agent's work or starts it again. A root SHALL instead show that notice on its own event stream.
 
 #### Scenario: Sub-agent gives up
 - **WHEN** a sub-agent's model fails on every retry
@@ -245,7 +245,7 @@ When the agent starts, each job still outstanding SHALL get its message saying i
 - **THEN** the `wait` is answered with `job-1`'s message saying it ended without a result
 
 ### Requirement: The agent says whether it's working
-The agent SHALL be working while anything is outstanding, its inbox holds a non-empty message, or its conversation is non-empty and doesn't end with an assistant message, unless its start is held until a message arrives or it gave up on its model and no message has arrived since.
+The agent SHALL be working while anything is outstanding, its inbox holds a non-empty message, or its conversation is non-empty and doesn't end with an assistant message, unless its start is held until a message arrives or it gave up on its model and no non-empty message has arrived since.
 
 #### Scenario: A job running after the reply
 - **WHEN** a root replies while `job-1` runs
@@ -257,7 +257,7 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 
 #### Scenario: Gave up
 - **WHEN** a root's model fails on every retry
-- **THEN** it isn't working, until a message arrives
+- **THEN** it isn't working, until a non-empty message arrives
 
 #### Scenario: Started held
 - **WHEN** an agent stopped while `job-1` ran is started held

@@ -105,7 +105,7 @@ export class Agent extends EventEmitter {
   #running = false;
   #loop: Promise<void> = Promise.resolve();
   #gaveUp?: string;
-  // Whether the agent gave up on its model, until a message arrives.
+  // Whether the agent gave up on its model, until a non-empty message arrives.
   #stalled = false;
   #unsent?: string;
   #posting = false;
