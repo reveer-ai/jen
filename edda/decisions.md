@@ -11,6 +11,7 @@ Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), after
 - **`wait` is offered to an agent with `workspace` too.** *Why:* without it, Luna padded a background job's wait with filler commands, 71 in one evaluation against none with it.
 - **The line that says to answer a message now, rather than wait, reads the same whoever sent the message.** *Why:* the maintainer doesn't want instructions that name the parent or the user conditionally. Without the line, `busy` passed 0 of 10 runs on Luna; with it, 10 of 10.
 - **Every agent says whether it's working, on its event stream.** *Why:* the maintainer wants jen to show a working agent, such as with a loading icon, and the evaluation and `jen` need the same fact.
+- **A background job's own message moves a held foreground command to the background, as any other message does.** Confirmed by the maintainer after the review asked. *Why:* the agent reads the job's output instead of sitting on the command, for one model call, and the rule stays one rule.
 
 ## 2026-12-02
 
