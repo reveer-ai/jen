@@ -464,6 +464,22 @@ describe("an agent that gives up tells its parent", () => {
     expect(a.working).toBe(false);
   });
 
+  test("an empty message after it gave up doesn't call its model, and one that ends its last work tells its parent", async () => {
+    const { sent, flags, post } = poster();
+    const model = failing(4, [[assistant("unexpected")]], "rate limited");
+    const a = agent(model, [], { parent: P, post });
+    a.start();
+    store.owe("a2");
+    a.accept(fromParent("go"));
+    await a.idle();
+    a.accept(plain("", "a2"));
+    await a.idle();
+    expect(model.calls).toBe(4);
+    expect(sent).toEqual([notice, ""]);
+    expect(flags).toEqual([true, false]);
+    expect(a.working).toBe(false);
+  });
+
   test("a sub-agent with a job outstanding marks its notice working", async () => {
     const { flags, post } = poster();
     const a = agent(failing(4, [], "rate limited"), [], { parent: P, post });

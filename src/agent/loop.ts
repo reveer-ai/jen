@@ -169,11 +169,12 @@ export class Agent extends EventEmitter {
     const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
-    // A message makes an agent that gave up try again.
+    // A message makes an agent that gave up try again. An empty one doesn't,
+    // but one that ends the last of its work tells its parent so.
     if (!empty) {
       this.#gaveUp = undefined;
       this.#stalled = false;
-    }
+    } else if (this.#stalled && this.#o.store.dropEmpty()) this.#post();
     // Watchers see the change in whether the agent is working.
     this.emit("saved");
     this.#kick();
@@ -187,7 +188,7 @@ export class Agent extends EventEmitter {
   }
 
   #kick() {
-    if (!this.#started || this.#held || this.#running) return;
+    if (!this.#started || this.#held || this.#running || this.#stalled) return;
     this.#loop = this.#run().catch((error) => void this.emit("failure", message(error)));
   }
 

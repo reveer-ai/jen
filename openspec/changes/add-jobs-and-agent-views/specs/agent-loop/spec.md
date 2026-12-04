@@ -45,6 +45,10 @@ When an agent stops its loop after its model kept failing, an agent with a paren
 - **WHEN** a sub-agent's model fails on every retry
 - **THEN** its parent receives the notice as a message from the sub-agent's ID, holding the provider's error
 
+#### Scenario: An empty message after giving up
+- **WHEN** a sub-agent gave up while `a2` was outstanding, so its notice was marked working, and `a2` then sends an empty message
+- **THEN** its model isn't called, and its parent receives a message with empty text, not marked working
+
 #### Scenario: Gives up with a job running
 - **WHEN** a sub-agent's model fails on every retry while `job-1` runs
 - **THEN** its parent receives the notice marked working
@@ -77,7 +81,7 @@ When the agent saves a model response with no tool calls, the turn ends, and its
 - **THEN** nothing is posted, and its event stream holds the assistant message "Canberra"
 
 ### Requirement: An empty message never wakes the agent
-An accepted message with empty text SHALL NOT cause a model call by itself. One not marked working SHALL clear its sender's row when it's accepted, since it may never be delivered. It SHALL be shown in a `wait` result, or delivered together with the next non-empty message. One still in the inbox when the agent saves a response with no tool calls, or accepted while the agent's conversation ends with an assistant message and has no outstanding call, SHALL be dropped. When dropping it leaves nothing outstanding, and the last reply the parent got was marked working, the agent SHALL send its parent an empty reply not marked working.
+An accepted message with empty text SHALL NOT cause a model call by itself. One not marked working SHALL clear its sender's row when it's accepted, since it may never be delivered. It SHALL be shown in a `wait` result, or delivered together with the next non-empty message. One still in the inbox when the agent saves a response with no tool calls, or accepted while the agent's conversation ends with an assistant message and has no outstanding call, or after it gave up on its model, SHALL be dropped. When dropping it leaves nothing outstanding, and the last reply the parent got was marked working, the agent SHALL send its parent an empty reply not marked working.
 
 #### Scenario: An empty reply after a thank-you
 - **WHEN** a root has ended its turn and its sub-agent sends it an empty message
