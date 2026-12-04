@@ -918,6 +918,32 @@ describe("a command in the foreground holds its call open", () => {
     expect(store.load().slice(6)).toEqual([user("`sleep 30` exited with code 0.", "job-1"), assistant("slept")]);
   });
 
+  test("a message from the parent that moves the job says to answer it now, naming the parent", async () => {
+    const { post } = poster();
+    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("391")]]);
+    const a = agent(model, [holder()], { parent: P, post });
+    a.start();
+    a.accept(fromParent("go"));
+    await a.idle();
+    a.accept(fromParent("17 times 23?"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("c1", MOVED("job-1", "your parent")));
+    expect(MOVED("job-1", "your parent")).toBe(
+      "job-1 is still running, now in the background, since your parent sent you a message. If it asks you something, answer now, by ending your turn with your answer, rather than waiting: job-1 still wakes you when it ends, and its output comes to you as a message from job-1. Don't run it again.",
+    );
+  });
+
+  test("for a root, the user's message names the user", async () => {
+    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("391")]]);
+    const a = agent(model, [holder()], { parent: "owner" });
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("17 times 23?"));
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("c1", MOVED("job-1", "the user")));
+  });
+
   test("commands in one response are answered together, each by its own job", async () => {
     const model = new ScriptedModel([[run1("c1", "a"), run1("c2", "b")], [assistant("both")]]);
     const a = agent(model, [holder()]);

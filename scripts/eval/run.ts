@@ -1,8 +1,8 @@
 // Runs one task against a side's runtime, as the owner: a root of its own,
 // a stream open on every running agent in its tree, the owner's messages one
 // at a time, each once the run has settled, the task's answer once the root
-// first replies, and its meanwhile message once the root first ends a turn or
-// waits on a tool call. A run settles after 30 seconds with no new event on
+// first replies, and its meanwhile message once an agent in its tree has
+// started a command. A run settles after 30 seconds with no new event on
 // any of its tree's streams, once no running agent in its tree has a tool
 // call open, a job running or a sub-agent it's waiting to hear from, and
 // fails with a settle fault if it hasn't within its task's limit. A reply is
@@ -170,24 +170,8 @@ export function callOpen(items: readonly Item[]): boolean {
 export const busy = (items: readonly Item[], running: (id: string) => boolean): boolean =>
   callOpen(items) || pendingIn(items).some((id) => id.startsWith("job-") || running(id));
 
-// How many turns the agent has ended. A turn ends with a response that calls
-// no tool.
-export function turnEnds(items: readonly Item[]): number {
-  let ends = 0;
-  let called = false;
-  let open = false;
-  const end = () => {
-    if (open && !called) ends++;
-    called = open = false;
-  };
-  for (const item of items) {
-    if (item.type === "message" && item.role === "assistant") open = true;
-    else if (item.type === "tool_call") open = called = true;
-    else end();
-  }
-  end();
-  return ends;
-}
+// Whether the agent has started a command.
+export const startedCommand = (items: readonly Item[]): boolean => items.some((item) => item.type === "tool_call" && item.name === "run_command");
 
 // The owner's client of a side's runtime. Any answer but a success is a
 // HarnessError naming the call.
@@ -355,7 +339,7 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.answer }, signal);
         }
-        if (task.meanwhile && !interjected && Date.now() - last > POLL_MS && (turnEnds(itemsOf(events, root)) > 0 || callOpen(itemsOf(events, root)))) {
+        if (task.meanwhile && !interjected && Date.now() - last > POLL_MS && ids.some((id) => startedCommand(itemsOf(events, id)))) {
           interjected = true;
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.meanwhile }, signal);

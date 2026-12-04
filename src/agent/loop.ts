@@ -25,9 +25,13 @@ export interface Held {
   job: string;
 }
 
-// A held call's result when a message arrives before its job ends.
-export const MOVED = (job: string) =>
-  `${job} is still running, now in the background, since a message arrived for you. Its output comes to you as a message from ${job} once it ends. Don't run it again.`;
+// A held call's result when a message arrives before its job ends. One from
+// the parent, who is "the user" for a root and "your parent" otherwise, says
+// to answer it now, where the model looks first.
+export const MOVED = (job: string, parent?: string) =>
+  parent === undefined
+    ? `${job} is still running, now in the background, since a message arrived for you. Its output comes to you as a message from ${job} once it ends. Don't run it again.`
+    : `${job} is still running, now in the background, since ${parent} sent you a message. If it asks you something, answer now, by ending your turn with your answer, rather than waiting: ${job} still wakes you when it ends, and its output comes to you as a message from ${job}. Don't run it again.`;
 
 export const WAIT: ToolSpec = {
   name: "wait",
@@ -259,7 +263,12 @@ export class Agent extends EventEmitter {
     const ended = new Set(store.inbox().map((m) => m.from));
     const open = held.filter((o) => !ended.has(o.id));
     for (const o of held) if (ended.has(o.id)) store.answerCall(o.id);
-    if (open.length > 0 && hasMessage(store)) for (const o of open) store.release(o.id, MOVED(o.id));
+    if (open.length > 0 && hasMessage(store)) {
+      const { parent } = this.#o;
+      const fromParent = parent !== undefined && store.inbox().some((m) => m.from === parent && m.text !== "");
+      const who = fromParent ? (parent === "owner" ? "the user" : "your parent") : undefined;
+      for (const o of open) store.release(o.id, MOVED(o.id, who));
+    }
     else if (open.length > 0) {
       if (open.length < held.length) this.#saved();
       return false;

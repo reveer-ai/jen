@@ -44,8 +44,7 @@ export interface Task {
   replies: number | "some";
   // Sent to the root once it first replies.
   answer?: string;
-  // Sent to the root once it first ends a turn, in a note or an answer, or
-  // first waits on a tool call, such as a command.
+  // Sent to the root once an agent in its tree has started a command.
   meanwhile?: string;
   // The root's grant, which is {"spawn": true} unless set.
   grant?: Grant;
