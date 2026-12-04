@@ -76,6 +76,33 @@ test("sends the whole conversation with storage off and no stored references", a
   for (const item of body.input as Record<string, unknown>[]) expect(item).not.toHaveProperty("id");
 });
 
+test("an assistant message an older store marked a note is sent as any, with nothing marking it", async () => {
+  const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
+  const items: Item[] = [
+    { type: "message", role: "user", from: "owner", text: "run the tests" },
+    { type: "message", role: "assistant", text: "Running the tests.", note: true } as Item,
+  ];
+  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(items, [], "");
+  expect(sent[0]!.body.input).toEqual([
+    { role: "user", content: "From: owner\n\nrun the tests" },
+    { role: "assistant", content: "Running the tests." },
+  ]);
+});
+
+test("an empty assistant message, which only marks a turn's end, isn't sent", async () => {
+  const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
+  const items: Item[] = [
+    { type: "message", role: "user", from: "", text: "thanks" },
+    { type: "message", role: "assistant", text: "" },
+    { type: "message", role: "user", from: "", text: "one more thing" },
+  ];
+  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(items, [], "");
+  expect(sent[0]!.body.input).toEqual([
+    { role: "user", content: "thanks" },
+    { role: "user", content: "one more thing" },
+  ]);
+});
+
 test("offers each tool as a non-strict function tool", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
   await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(exchange, [lookup], "");

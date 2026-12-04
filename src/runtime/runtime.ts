@@ -25,6 +25,7 @@ import {
   GRACE_MS,
   HOME,
   MAX_FILE,
+  MAX_COMMANDS,
   MAX_TIMEOUT,
   parseHead,
   parseReport,
@@ -132,6 +133,8 @@ export class Runtime {
   readonly #o: Required<RuntimeOptions>;
   // Tree operations run one at a time, in order.
   #queue: Promise<unknown> = Promise.resolve();
+  // How many commands each workspace container is running, by its name.
+  readonly #commands = new Map<string, number>();
 
   constructor(options: RuntimeOptions) {
     this.#o = {
@@ -329,7 +332,9 @@ export class Runtime {
 
   // Runs command in the caller's own workspace, with timeout in seconds, and
   // answers once its shell exits. It runs outside the queue, since it can take
-  // minutes. signal is the caller hanging up, which kills the command.
+  // up to an hour. signal is the caller hanging up, which kills the command.
+  // A workspace runs at most MAX_COMMANDS at once, counted here, in memory,
+  // from the check to the answer; a further one is refused with 429.
   //
   // The wrapper and the command run as the same user, so the command can write
   // to the exec's stream directly, forge the wrapper's report, stop the
@@ -340,6 +345,21 @@ export class Runtime {
     const { container, stopped } = await this.#callerWorkspace(caller, () => {
       if (!(timeout >= 1 && timeout <= MAX_TIMEOUT)) throw new RuntimeError(400, `timeout must be from 1 to ${MAX_TIMEOUT} seconds`);
     });
+    const running = this.#commands.get(container) ?? 0;
+    if (running >= MAX_COMMANDS) {
+      throw new RuntimeError(429, `${MAX_COMMANDS} commands are already running in this workspace, the most it runs at once. Wait for one to end, or stop one.`);
+    }
+    this.#commands.set(container, running + 1);
+    try {
+      return await this.#runCommand(container, stopped, command, timeout, signal);
+    } finally {
+      const left = this.#commands.get(container)! - 1;
+      if (left === 0) this.#commands.delete(container);
+      else this.#commands.set(container, left);
+    }
+  }
+
+  async #runCommand(container: string, stopped: () => Promise<boolean>, command: string, timeout: number, signal: AbortSignal): Promise<CommandResult> {
     const file = `${HOME}/.jen/output/${randomBytes(8).toString("hex")}.log`;
     const { docker } = this.#o;
     // Kills the given processes, or process groups by their negated ID, and
@@ -609,6 +629,20 @@ export class Runtime {
       if (running(target)) return this.#address(id);
       await this.#start(target, true);
       return { ...(await this.#address(id)), notice: stoppedChildren(nodes, id) };
+    });
+  }
+
+  // Where to relay a read of the conversation of an agent the caller can
+  // reach. A stopped one is started first, holding its loop until a message
+  // arrives, so reading it calls no model; its sub-agents stay stopped.
+  async conversationTarget(caller: Caller, id: string): Promise<Address> {
+    const { nodes } = await this.#read();
+    if (running(reach(nodes, caller, id))) return this.#address(id);
+    return this.#serial(async () => {
+      const { nodes } = await this.#read();
+      const target = reach(nodes, caller, id);
+      if (!running(target)) await this.#start(target, true);
+      return this.#address(id);
     });
   }
 

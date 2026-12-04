@@ -1,0 +1,52 @@
+## MODIFIED Requirements
+
+### Requirement: Requests to an agent are relayed
+`POST /agents/:id/messages`, `GET /agents/:id/events`, `GET /agents/:id/conversation` and `GET /agents/:id/ui` SHALL be relayed to that agent's `agent-protocol` `/messages`, `/events`, `/conversation` and `/ui`, passing the body, the query and `Last-Event-ID` through and streaming the agent's response back unchanged. The caller SHALL NOT need, or ever receive, the agent's token. If the agent's response breaks off, the caller's response SHALL end too. `GET /agents/:id/ui` SHALL be refused with `403` unless the agent is a root whose grant has `workspace`.
+
+#### Scenario: The owner talks to a root agent
+- **WHEN** the owner posts a message to `/agents/:id/messages` for a running root agent
+- **THEN** it gets `202` once the message is saved, and `/agents/:id/events` streams the conversation, including the agent's reply
+
+#### Scenario: A stopped agent
+- **WHEN** the owner posts a message to a stopped agent
+- **THEN** the agent is started and the message relayed to it
+
+#### Scenario: An agent stops while its events stream
+- **WHEN** a caller is reading `/agents/:id/events` and the agent stops or crashes
+- **THEN** the caller's stream ends, so it can reconnect
+
+#### Scenario: A parent reads a sub-agent's conversation
+- **WHEN** an agent requests `/agents/<sub-agent>/conversation?limit=10` with its own token
+- **THEN** it gets the sub-agent's latest 10 items
+
+#### Scenario: A sub-agent's UI
+- **WHEN** the owner requests `/agents/:id/ui` for a sub-agent
+- **THEN** it gets `403`
+
+#### Scenario: The UI of a root without workspace
+- **WHEN** the owner requests `/agents/:id/ui` for a root whose grant has no `workspace`
+- **THEN** it gets `403`
+
+### Requirement: Every relayed message carries its true sender
+The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/messages`, where the caller is the agent the token belongs to or `owner`. A `Jen-From` header sent by the caller SHALL NOT reach the agent. The message body SHALL pass through unchanged.
+
+#### Scenario: A forged sender
+- **WHEN** an agent posts a message to its child with the header `Jen-From: owner`
+- **THEN** the child receives the message from the agent's own ID
+
+#### Scenario: Urgent passes through
+- **WHEN** the owner posts `{"text": "stop", "urgent": true}`, a field no agent reads any more, to a running root agent
+- **THEN** the agent receives the body unchanged, from `owner`
+
+## ADDED Requirements
+
+### Requirement: Reading a stopped agent's conversation starts it held
+When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL start it, in the same order as every other tree operation, with a new `JEN_WAKE`, so its loop holds until a message arrives, and then relay the request. Its sub-agents SHALL stay stopped. If the start fails, the request SHALL fail as a failed start does.
+
+#### Scenario: A parent reads a stopped sub-agent
+- **WHEN** an agent requests the conversation of its stopped sub-agent
+- **THEN** it gets the items, and the sub-agent is running with its loop held and no model call made
+
+#### Scenario: A message after the read
+- **WHEN** a sub-agent started by a read is then sent a message
+- **THEN** its loop runs, and the message reaches its model

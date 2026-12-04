@@ -4,7 +4,7 @@
 import { openStore } from "./store.ts";
 import { OpenAIResponsesModel } from "./model/openai-responses.ts";
 import { Agent } from "./loop.ts";
-import { instructions, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
+import { instructions, offersWait, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
 import { createServer } from "./server.ts";
 
 // Node is PID 1 in the container, which gets no default signal handling.
@@ -31,18 +31,20 @@ const agent = new Agent({
   // The runtime makes the call with the owner's key, which no agent holds.
   // The agent's own token takes the key's place, as on every runtime route.
   model: new OpenAIResponsesModel({ model: process.env.JEN_MODEL!, apiKey: token, baseURL: `${runtimeURL.replace(/\/+$/, "")}/model` }),
-  tools: toolsFor(identity, runtime, store),
+  // A job's result reaches the agent's inbox as any message does.
+  tools: toolsFor(identity, runtime, store, (message) => agent.accept(message)),
   instructions: instructions(identity),
   wake: identity.wake,
   parent: identity.parent,
-  wait: identity.grant.spawn,
+  wait: offersWait(identity.grant),
   // A root's parent is the owner, who reads its replies on its event stream.
   post:
     identity.parent === "owner"
       ? undefined
-      : async (text, signal) => {
+      : async (text, signal, working) => {
           try {
-            await runtime.request("POST", `/agents/${encodeURIComponent(identity.parent)}/messages`, { text }, signal);
+            // working keeps this agent outstanding for its parent.
+            await runtime.request("POST", `/agents/${encodeURIComponent(identity.parent)}/messages`, working ? { text, working } : { text }, signal);
             return "delivered";
           } catch (error) {
             if (error instanceof RuntimeRefusal && error.status === 404) return "gone";

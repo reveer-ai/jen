@@ -1,0 +1,118 @@
+{
+ "id": "5e7e5c",
+ "command": "npm run eval -- --build jen-32-blocking-commands --tasks relay,nested,delegated-build,sub-busy --runs 10",
+ "started": "2026-12-04T01:16:12.944Z",
+ "ended": "2026-12-04T01:21:02.461Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "jen-32-blocking-commands",
+    "tree": "59ecccc3562232d00d3b2c3903765d24558338bb",
+    "commit": "bd77c438a8daf9d4966b3123617d20a29b5f3cd4",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "relay",
+   "hash": "b3e18ef4e8e531f6"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "delegated-build",
+   "hash": "a9e54e6ce2f5906f"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  }
+ ],
+ "results": [
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 10,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.236593090512564,
+    0.7634069094874361
+   ],
+   "faults": {
+    "replies": 3,
+    "tool_error": 5
+   },
+   "median": {
+    "durationMs": 64470,
+    "calls": 16.5,
+    "tokens": 21697.5
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 10,
+   "passes": 8,
+   "errored": 0,
+   "interval": [
+    0.49016247153664183,
+    0.9433178485456247
+   ],
+   "faults": {
+    "tool_error": 2
+   },
+   "median": {
+    "durationMs": 54683,
+    "calls": 13,
+    "tokens": 15363.5
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 10,
+   "passes": 10,
+   "errored": 0,
+   "interval": [
+    0.7224672001371107,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 86561,
+    "calls": 10,
+    "tokens": 23908.5
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 10,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.10779126740630099,
+    0.6032218525388546
+   ],
+   "faults": {
+    "filler_reply": 1,
+    "check": 6
+   },
+   "median": {
+    "durationMs": 109816.5,
+    "calls": 9.5,
+    "tokens": 21446.5
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}
