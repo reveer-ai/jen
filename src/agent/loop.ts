@@ -105,6 +105,8 @@ export class Agent extends EventEmitter {
   #running = false;
   #loop: Promise<void> = Promise.resolve();
   #gaveUp?: string;
+  // Whether the agent gave up on its model, until a message arrives.
+  #stalled = false;
   #unsent?: string;
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
@@ -124,8 +126,10 @@ export class Agent extends EventEmitter {
   }
 
   // Whether the agent is working: in a turn, with messages waiting, or with a
-  // job or sub-agent it started still outstanding.
+  // job or sub-agent it started still outstanding. An agent held until a
+  // message arrives, or that gave up on its model, isn't.
   get working(): boolean {
+    if (this.#held || this.#stalled) return false;
     const { store } = this.#o;
     const last = store.before(undefined, 1).map((e) => e.item);
     return store.owed().length > 0 || hasMessage(store) || (last.length > 0 && !ended(last));
@@ -165,10 +169,13 @@ export class Agent extends EventEmitter {
     const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
+    // A message makes an agent that gave up try again.
+    if (!empty) {
+      this.#gaveUp = undefined;
+      this.#stalled = false;
+    }
     // Watchers see the change in whether the agent is working.
     this.emit("saved");
-    // A message makes a root that gave up try again.
-    if (!empty) this.#gaveUp = undefined;
     this.#kick();
   }
 
@@ -318,8 +325,11 @@ export class Agent extends EventEmitter {
 
   async #giveUp(error: string) {
     const text = `My model is failing, so I've stopped working. Error: ${error}. Message me to try again.`;
+    this.#stalled = true;
     if (this.#o.post) {
       this.#o.store.queue(text);
+      // Watchers see that it stopped working.
+      this.emit("saved");
       return this.#post();
     }
     this.#gaveUp = text;

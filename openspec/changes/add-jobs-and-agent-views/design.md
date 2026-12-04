@@ -158,7 +158,7 @@ Evaluated three times on Luna, and kept each time:
 
 ### 11. Every agent says whether it's working
 
-An agent is working while anything is outstanding, its inbox holds a non-empty message, or its conversation doesn't end with its own message. The event stream's `synced` event carries it, `{"seq": <n>, "working": <bool>}`, and is sent again whenever it changes. A reply posted to the parent carries `working: true` when it's marked.
+An agent is working while anything is outstanding, its inbox holds a non-empty message, or its conversation doesn't end with its own message, unless it's started held, waiting for a message, or has given up on its model. The event stream's `synced` event carries it, `{"seq": <n>, "working": <bool>}`, and is sent again whenever it changes. A reply posted to the parent carries `working: true` when it's marked.
 
 `jen @<name>` ends on the first reply after the query and, when the root is still working, says so and how to open it, since more replies may follow. The evaluation settles a run once no running agent is working. The web shell can show a working agent from the same flag.
 
@@ -193,4 +193,5 @@ Where the implementation departed from the design, or settled what it left open.
 - **A sender is outstanding until its message is delivered, not accepted.** A job's result accepted during a step cleared the job at once, so the step's response ended the turn before the model had read the result. An empty message still clears its sender on accept, since it may never be delivered. `stop_command` on a job that has ended but whose message waits says so instead of failing, and a start reports a lost job only once.
 - **A response with no message ends the turn with an empty one.** Luna sometimes answers with reasoning alone. That saved nothing, so the turn's end never reached the stream and a restart ran it again. The adapter leaves the empty message out of the model's input, and `jen @<name>` ends on an empty reply, saying so.
 - **An empty message that ends an agent's last work sends its parent an empty reply.** Without it, a parent told its sub-agent was working waited on it for good.
+- **`stop_command` answers a call held on the job it stops**, since a stopped job sends no message. Found in review: a command and its stop in one response otherwise left the call without a result, and the model call failed and ran the command again.
 - **The evaluation's `meanwhile` message is sent once any agent in the run's tree has started a command**, so `sub-busy`'s question reaches the sub-agent while its command runs.

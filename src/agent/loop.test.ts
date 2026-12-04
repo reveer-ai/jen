@@ -461,6 +461,17 @@ describe("an agent that gives up tells its parent", () => {
     expect(reported).toEqual([notice]);
     expect(store.outbox()).toEqual([]);
     expect(a.notice).toBeUndefined();
+    expect(a.working).toBe(false);
+  });
+
+  test("a sub-agent with a job outstanding marks its notice working", async () => {
+    const { flags, post } = poster();
+    const a = agent(failing(4, [], "rate limited"), [], { parent: P, post });
+    a.start();
+    store.startJob("npm test");
+    a.accept(fromParent("go"));
+    await a.idle();
+    expect(flags).toEqual([true]);
   });
 
   test("a root agent shows the notice to its watchers instead, until it is messaged again", async () => {
@@ -474,6 +485,7 @@ describe("an agent that gives up tells its parent", () => {
     expect(shown).toEqual([notice]);
     expect(a.notice).toBe(notice);
     expect(a.gaveUp).toBe(true);
+    expect(a.working).toBe(false);
     // At once, while its model may still fail.
     a.accept(plain("try again"));
     expect(a.notice).toBeUndefined();
@@ -1058,8 +1070,9 @@ describe("a start reports lost jobs without ending a hold", () => {
     a.start();
     await a.idle();
     expect(model.calls).toHaveLength(0);
-    // Outstanding until the model has seen its message.
+    // Outstanding until the model has seen its message, though held.
     expect(store.owed()).toEqual([{ id: job, label: "npm test" }]);
+    expect(a.working).toBe(false);
     a.accept(fromParent("how did it go?"));
     await a.idle();
     expect(model.calls[0]!.items.slice(-2)).toEqual([user(jobEnded("npm test", LOST), job), user("how did it go?", "")]);

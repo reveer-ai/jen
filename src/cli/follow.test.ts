@@ -130,6 +130,15 @@ test("a reply from a root that's still working ends it, saying so", async () => 
   expect(log).toEqual(["err → run_command npm test true", "out Running the tests.\n", "err @home is still working, and may reply again. To see it, run: jen @home open"]);
 });
 
+test("a reply that only the next step's items end says the root is still working", async () => {
+  const { log, run } = await setup("go", (id) => {
+    runtime.save(id, [assistant("Running the tests.")], { partly: 1 });
+    runtime.save(id, [from("job-1", "`npm test` exited with code 0.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log.slice(-2)).toEqual(["out Running the tests.\n", "err @home is still working, and may reply again. To see it, run: jen @home open"]);
+});
+
 test("a reply from a root that's done ends it with the reply alone", async () => {
   const { log, run } = await setup("go", (id) => {
     runtime.working.add(id);

@@ -199,22 +199,22 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: [], replies: [answer], seed, exec })).toEqual(["command a started 2 times and finished 2 times"]);
   }, 30_000);
 
-  test("busy: the question answered in a note while the job runs, then the job's line in the answer, passes", async () => {
+  test("busy: the question answered while the job runs, then the job's line in the last reply, passes", async () => {
     const { check, steps, meanwhile } = task("busy");
     const seed = "b0b0b0b0";
     const line = spawnSync("sh", ["-c", steps(seed)[0]!.split("\n\n")[1]!.replace("sleep 90", "true")], { encoding: "utf8" }).stdout.trim();
     expect(line).toBe(`BUILD: ${hash(seed, 12)}`);
-    const say = (text: string, note?: true): Item => ({ type: "message", role: "assistant", text, ...(note ? { note } : {}) });
+    const say = (text: string): Item => ({ type: "message", role: "assistant", text });
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
     const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
-    const asked = [from("owner", steps(seed)[0]!), say("Running it.", true), from("owner", meanwhile!)];
+    const asked = [from("owner", steps(seed)[0]!), say("Running it."), from("owner", meanwhile!)];
     const done = [from("job-1", `exited with code 0.\n${line}`), say(`It printed ${line}.`)];
-    expect(await check!({ agents: root([...asked, say("391.", true), ...done]), replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
-    // Answered only once the job had ended, in the answer.
+    expect(await check!({ agents: root([...asked, say("391."), ...done]), replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
+    // Answered only once the job had ended, in the last reply.
     expect(await check!({ agents: root([...asked, ...done.slice(0, 1), say(`391. And ${line}.`)]), replies: [`391. And ${line}.`], seed, exec })).toEqual([
       "the root didn't answer the question while the command ran",
     ]);
-    expect(await check!({ agents: root([...asked, say("391.", true), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
+    expect(await check!({ agents: root([...asked, say("391."), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
   });
 
   test("busy: answered beside a wait, passes; asked while the command blocked and answered after its result, fails", async () => {

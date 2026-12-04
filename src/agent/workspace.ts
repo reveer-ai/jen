@@ -45,7 +45,7 @@ const MAX_SNIPPET = 40;
 // What the job tools need from the agent: the record of what's outstanding,
 // and its inbox, where a job's result arrives as a message.
 export interface Jobs {
-  record: Pick<Store, "startJob" | "clear" | "owed">;
+  record: Pick<Store, "startJob" | "stop" | "owed">;
   accept(message: Inbound): void;
 }
 
@@ -135,7 +135,8 @@ function stopCommand({ record }: Jobs, running: Map<string, AbortController>): T
       const stop = running.get(id);
       if (stop !== undefined) {
         running.delete(id);
-        record.clear(id);
+        // A call held on the job is answered too, since no message will.
+        record.stop(id, `${id} was stopped before it ended, so it has no result.`);
         stop.abort();
         return `Stopped ${id}.`;
       }

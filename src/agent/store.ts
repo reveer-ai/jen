@@ -93,7 +93,8 @@ export interface Store {
   // turn that ended in an answer.
   replyOwed(): boolean;
   // Puts text in the outbox, as it is, as a reply from an agent that has
-  // stopped working.
+  // stopped working: marked working while a job or sub-agent it started is
+  // outstanding, since that one's message can start it again.
   queue(text: string): void;
   // The outbox, in the order saved.
   outbox(): Outgoing[];
@@ -115,6 +116,9 @@ export interface Store {
   release(job: string, output: string): void;
   // Records that id is no longer outstanding.
   clear(id: string): void;
+  // Clears a job that was stopped, saving output as the result of the call it
+  // holds, if any, in one transaction.
+  stop(job: string, output: string): void;
   // What's outstanding, in the order it came to be.
   owed(): Owed[];
   // Whether a message was saved with this wake ID.
@@ -288,7 +292,7 @@ export function openStore(path: string): Store {
         return done;
       }),
     replyOwed: () => selectReplyOwed.get() !== undefined,
-    queue: (text) => queueReply(text, false),
+    queue: (text) => transaction(() => queueReply(text, owed().length > 0)),
     outbox: () =>
       selectOutbox.all().map((row): Outgoing => {
         const o: Outgoing = { seq: row.seq as number, text: row.text as string };
@@ -321,6 +325,13 @@ export function openStore(path: string): Store {
       });
     },
     clear: (id) => void deleteOwed.run(id),
+    stop(job, output) {
+      transaction(() => {
+        const callId = owed().find((o) => o.id === job)?.call;
+        if (callId !== undefined) saveItem({ type: "tool_result", callId, output });
+        deleteOwed.run(job);
+      });
+    },
     owed,
     woken: (wake) => selectWake.get(wake) !== undefined,
     publish(document) {

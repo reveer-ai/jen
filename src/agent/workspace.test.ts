@@ -58,7 +58,7 @@ const worker: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: 
 const signal = new AbortController().signal;
 // The job tools' view of the agent: the store, and an inbox that records.
 const jobs: Jobs = {
-  record: { startJob: (command) => store.startJob(command), clear: (id) => store.clear(id), owed: () => store.owed() },
+  record: { startJob: (command) => store.startJob(command), stop: (job, output) => store.stop(job, output), owed: () => store.owed() },
   accept: (message) => {
     store.accept(message);
     messages.push(message);
@@ -215,6 +215,28 @@ describe("a job's message", () => {
 });
 
 describe("stop_command kills a job", () => {
+  test("a job held in the foreground and stopped in the same response answers its call, and isn't run again", async () => {
+    answer = () => new Promise(() => {});
+    const turn: Item[] = [
+      { type: "tool_call", id: "c1", name: "run_command", input: { command: "sleep 100" } },
+      { type: "tool_call", id: "c2", name: "stop_command", input: { job: "job-1" } },
+    ];
+    const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "Stopped." }]]);
+    const agent: Agent = new Agent({ store, model, tools: workspaceTools(worker, client, { record: store, accept: (m) => agent.accept(m) }), instructions: "", parent: "owner" });
+    agent.start();
+    agent.accept({ from: "owner", text: "start and stop" });
+    await vi.waitFor(() => expect(model.calls).toHaveLength(2));
+    await agent.idle();
+    expect(store.load().slice(3, 5)).toEqual([
+      { type: "tool_result", callId: "c1", output: "job-1 was stopped before it ended, so it has no result." },
+      { type: "tool_result", callId: "c2", output: "Stopped job-1." },
+    ]);
+    expect(store.owed()).toEqual([]);
+    // Only job-1 was ever started.
+    expect(store.startJob("next")).toBe("job-2");
+  });
+
+
   test("it ends the job's request, clears it, and no message arrives", async () => {
     answer = () => new Promise(() => {});
     const [runCommand, stop] = tools();

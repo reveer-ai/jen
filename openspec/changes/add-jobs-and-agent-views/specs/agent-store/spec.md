@@ -60,7 +60,7 @@ The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across
 ## ADDED Requirements
 
 ### Requirement: The store records outstanding jobs with their commands
-The store SHALL keep the agent's outstanding jobs, each with its ID, its command cut to 80 characters, and the call it holds open when it runs in the foreground, beside the sub-agents that owe a reply, across closing and reopening. Delivering a message from a job SHALL remove it in the same transaction, as for a sub-agent. Answering a held call from its job's message SHALL save the result, remove the message from the inbox and remove the job, in one transaction. Moving a held call to the background SHALL save its result and keep the job outstanding with no call, in one transaction. A job's number SHALL count from 1 for each agent and never be reused.
+The store SHALL keep the agent's outstanding jobs, each with its ID, its command cut to 80 characters, and the call it holds open when it runs in the foreground, beside the sub-agents that owe a reply, across closing and reopening. Delivering a message from a job SHALL remove it in the same transaction, as for a sub-agent. Answering a held call from its job's message SHALL save the result, remove the message from the inbox and remove the job, in one transaction. Moving a held call to the background SHALL save its result and keep the job outstanding with no call, in one transaction. Stopping a job SHALL save a given result for the call it holds, if any, and remove the job, in one transaction. A job's number SHALL count from 1 for each agent and never be reused.
 
 #### Scenario: A job's message clears it
 - **WHEN** `job-1` and `job-2` are outstanding and a message from `job-1` is delivered

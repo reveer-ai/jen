@@ -132,7 +132,7 @@ function parse(body: Buffer): Json | undefined {
 export function toolsFor(
   identity: Identity,
   runtime: RuntimeClient,
-  store: Pick<Store, "owe" | "clear" | "publish" | "startJob" | "owed">,
+  store: Pick<Store, "owe" | "clear" | "publish" | "startJob" | "stop" | "owed">,
   accept: (message: Inbound) => void,
 ): Tool[] {
   return [...delegationTools(identity, runtime, store), ...workspaceTools(identity, runtime, { record: store, accept }), ...uiTools(identity, runtime, store)];

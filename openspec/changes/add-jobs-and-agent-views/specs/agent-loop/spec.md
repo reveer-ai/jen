@@ -38,6 +38,17 @@ Each step SHALL first settle the outstanding tool calls of the most recent model
 - **WHEN** the model's response holds two `run_command` calls in the foreground
 - **THEN** both commands run at the same time, and the model is called once both have answered
 
+### Requirement: An agent that gives up tells its parent
+When an agent stops its loop after its model kept failing, an agent with a parent agent SHALL put `My model is failing, so I've stopped working. Error: <error>. Message me to try again.` in its outbox, marked working when a job or sub-agent it started is outstanding, since that one's message starts it again. A root SHALL instead show that notice on its own event stream.
+
+#### Scenario: Sub-agent gives up
+- **WHEN** a sub-agent's model fails on every retry
+- **THEN** its parent receives the notice as a message from the sub-agent's ID, holding the provider's error
+
+#### Scenario: Gives up with a job running
+- **WHEN** a sub-agent's model fails on every retry while `job-1` runs
+- **THEN** its parent receives the notice marked working
+
 ### Requirement: A turn's final text is the agent's reply to its parent
 When the agent saves a model response with no tool calls, the turn ends, and its reply SHALL be the response's assistant text, joined and trimmed. An agent with a parent agent SHALL put the reply in its outbox in the same transaction that saves the response, marked working when anything is outstanding. An empty reply SHALL be sent only when a reply is owed, or when the last reply the parent got was marked working and nothing is outstanding now. A root SHALL have no outbox: its reply is the saved assistant message on its event stream.
 
@@ -230,7 +241,7 @@ When the agent starts, each job still outstanding SHALL get its message saying i
 - **THEN** the `wait` is answered with `job-1`'s message saying it ended without a result
 
 ### Requirement: The agent says whether it's working
-The agent SHALL be working while anything is outstanding, its inbox holds a non-empty message, or its conversation is non-empty and doesn't end with an assistant message. Whether it's working SHALL be read from its store alone.
+The agent SHALL be working while anything is outstanding, its inbox holds a non-empty message, or its conversation is non-empty and doesn't end with an assistant message, unless its start is held until a message arrives or it gave up on its model and no message has arrived since.
 
 #### Scenario: A job running after the reply
 - **WHEN** a root replies while `job-1` runs
@@ -239,6 +250,14 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 #### Scenario: A new agent
 - **WHEN** an agent has an empty conversation and an empty inbox
 - **THEN** it isn't working
+
+#### Scenario: Gave up
+- **WHEN** a root's model fails on every retry
+- **THEN** it isn't working, until a message arrives
+
+#### Scenario: Started held
+- **WHEN** an agent stopped while `job-1` ran is started held
+- **THEN** it isn't working, until a message arrives
 
 ## REMOVED Requirements
 

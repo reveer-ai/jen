@@ -74,7 +74,7 @@ Groups 1 to 9 build build A, with `wait` kept. Group 10 evaluates it. Group 11 r
 - [x] 12.6 Settle evaluation runs on the agents' working flags, send a task's `meanwhile` once any agent has started a command, and add the `background`, `sub-busy`, `start` and `instruction` tasks. Verify with `run.test.ts` and `tasks.test.ts`.
 - [x] 12.7 Evaluate against `main` on Luna, and commit every run. Verify no task is worse than `main` by the report's comparison.
 - [x] 12.8 Bring this change's proposal, design and specs, `docs/` and `edda/` up to the final design. Verify `openspec validate` passes, and read each docs view against the design.
-- [ ] 12.9 Run `npm run check`, `npm test` and the live checks the change touches. Verify all pass.
+- [x] 12.9 Run `npm run check`, `npm test` and the live checks the change touches. Verify all pass.
 
 ## Workflow follow-up
 

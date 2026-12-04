@@ -387,13 +387,15 @@ describe("the store records outstanding jobs with their commands", () => {
 });
 
 describe("a store made by an earlier jen is brought up to date", () => {
-  test("an inbox with an urgent column and an owed table without labels open, and take messages and jobs", () => {
+  test("an inbox with an urgent column, an owed table without labels and an outbox without working open, and take messages, jobs and replies", () => {
     const old = new DatabaseSync(path);
     old.exec(`
       CREATE TABLE inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, urgent INTEGER NOT NULL);
       CREATE TABLE owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+      CREATE TABLE outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL);
       INSERT INTO inbox (sender, text, urgent) VALUES ('owner', 'from before', 1);
       INSERT INTO owed (id) VALUES ('a1');
+      INSERT INTO outbox (text) VALUES ('unsent');
     `);
     old.close();
     const store = openStore(path);
@@ -401,6 +403,11 @@ describe("a store made by an earlier jen is brought up to date", () => {
     expect(store.inbox()).toEqual([{ from: "owner", text: "from before" }, { from: "owner", text: "after" }]);
     expect(store.startJob("npm test")).toBe("job-1");
     expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }]);
+    store.endTurn([assistant("Running.")], "Running.");
+    expect(store.outbox().map(({ text, working }) => ({ text, working }))).toEqual([
+      { text: "unsent", working: undefined },
+      { text: "Running.", working: true },
+    ]);
     store.close();
   });
 });

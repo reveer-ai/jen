@@ -96,6 +96,7 @@ function ledger() {
     clear: (id: string) => void owed.delete(id),
     publish: () => 1,
     startJob: () => "job-1",
+    stop: () => undefined,
     owed_: () => [...owed].map((id) => ({ id })),
   };
 }
