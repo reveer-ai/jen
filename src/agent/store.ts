@@ -1,16 +1,21 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Item } from "./model/port.ts";
 
-// A message accepted into the inbox and not yet delivered.
+// A message accepted into the inbox and not yet delivered. working is set
+// on a sub-agent's reply when it still has work outstanding, so its sender
+// stays outstanding.
 export interface Inbound {
   from: string;
   text: string;
+  working?: true;
 }
 
-// An entry in the outbox: a reply waiting to be posted to the parent.
+// An entry in the outbox: a reply waiting to be posted to the parent, with
+// working set when the agent still had work outstanding as it replied.
 export interface Outgoing {
   seq: number;
   text: string;
+  working?: true;
 }
 
 // Something the agent waits on: a sub-agent that owes it a reply, or a job,
@@ -52,14 +57,17 @@ export interface Store {
   // or not at all.
   save(items: readonly Item[]): void;
   // Saves a response with no tool calls, which ends the turn, in one
-  // transaction with what ending a turn changes: reply goes into the outbox
-  // unless it's empty and no reply was owed, the owed reply is cleared, and
-  // empty messages are dropped. A root has no outbox and gives no reply.
+  // transaction with what ending a turn changes: reply goes into the outbox,
+  // marked working while anything is outstanding, unless it's empty, no reply
+  // was owed and the parent doesn't think the agent is still working; the
+  // owed reply is cleared, and empty messages are dropped. A root has no
+  // outbox and gives no reply.
   endTurn(items: readonly Item[], reply?: string): void;
   // Saves a message to the inbox, and with it wake, the ID of the hold it
-  // ends. An empty message clears its sender's row at once, since it may
-  // never be delivered; any other clears it when it's delivered, so what the
-  // model hasn't seen stays outstanding. A discarded message, always empty,
+  // ends. A message marked working never clears its sender's row. Otherwise
+  // an empty message clears it at once, since it may never be delivered, and
+  // any other clears it when it's delivered, so what the model hasn't seen
+  // stays outstanding. A discarded message, always empty,
   // clears the row and saves the wake ID, but isn't saved itself.
   accept(message: Inbound, wake?: string, discard?: boolean): void;
   // The inbox, in arrival order.
@@ -82,7 +90,8 @@ export interface Store {
   // Whether a non-empty message from the parent was delivered since the last
   // turn that ended in an answer.
   replyOwed(): boolean;
-  // Puts text in the outbox, as it is.
+  // Puts text in the outbox, as it is, as a reply from an agent that has
+  // stopped working.
   queue(text: string): void;
   // The outbox, in the order saved.
   outbox(): Outgoing[];
@@ -122,9 +131,10 @@ export function openStore(path: string): Store {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS items (seq INTEGER PRIMARY KEY, item TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS wakes (id TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reported_working (one INTEGER PRIMARY KEY CHECK (one = 1));
     CREATE TABLE IF NOT EXISTS owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, label TEXT);
     CREATE TABLE IF NOT EXISTS jobs (one INTEGER PRIMARY KEY CHECK (one = 1), last INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS reply_owed (one INTEGER PRIMARY KEY CHECK (one = 1));
@@ -133,6 +143,9 @@ export function openStore(path: string): Store {
   // Urgent messages are gone, and owed rows gained a label for jobs.
   const columns = (table: string) => db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name as string);
   if (columns("inbox").includes("urgent")) db.exec("ALTER TABLE inbox DROP COLUMN urgent");
+  // Replies gained whether their sender is still working.
+  if (!columns("inbox").includes("working")) db.exec("ALTER TABLE inbox ADD COLUMN working INTEGER NOT NULL DEFAULT 0");
+  if (!columns("outbox").includes("working")) db.exec("ALTER TABLE outbox ADD COLUMN working INTEGER NOT NULL DEFAULT 0");
   if (!columns("owed").includes("label")) db.exec("ALTER TABLE owed ADD COLUMN label TEXT");
   if (!columns("owed").includes("call")) db.exec("ALTER TABLE owed ADD COLUMN call TEXT");
 
@@ -140,12 +153,16 @@ export function openStore(path: string): Store {
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
   const selectBefore = db.prepare("SELECT seq, item FROM items WHERE seq < ? ORDER BY seq DESC LIMIT ?");
   const insert = db.prepare("INSERT INTO items (item) VALUES (?)");
-  const selectInbox = db.prepare("SELECT sender, text FROM inbox ORDER BY seq");
-  const insertInbox = db.prepare("INSERT INTO inbox (sender, text) VALUES (?, ?)");
+  const selectInbox = db.prepare("SELECT sender, text, working FROM inbox ORDER BY seq");
+  const insertInbox = db.prepare("INSERT INTO inbox (sender, text, working) VALUES (?, ?, ?)");
   const clearInbox = db.prepare("DELETE FROM inbox");
   const clearEmpty = db.prepare("DELETE FROM inbox WHERE text = ''");
-  const selectOutbox = db.prepare("SELECT seq, text FROM outbox ORDER BY seq");
-  const insertOutbox = db.prepare("INSERT INTO outbox (text) VALUES (?)");
+  const selectOutbox = db.prepare("SELECT seq, text, working FROM outbox ORDER BY seq");
+  const insertOutbox = db.prepare("INSERT INTO outbox (text, working) VALUES (?, ?)");
+  // Whether the last reply queued said the agent was still working.
+  const setReported = db.prepare("INSERT OR IGNORE INTO reported_working (one) VALUES (1)");
+  const clearReported = db.prepare("DELETE FROM reported_working");
+  const selectReported = db.prepare("SELECT 1 FROM reported_working");
   const deleteOutbox = db.prepare("DELETE FROM outbox WHERE seq = ?");
   const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
@@ -177,7 +194,18 @@ export function openStore(path: string): Store {
     }
   }
 
-  const inbox = () => selectInbox.all().map((row) => ({ from: row.sender as string, text: row.text as string }));
+  const inbox = () =>
+    selectInbox.all().map((row): Inbound => {
+      const m: Inbound = { from: row.sender as string, text: row.text as string };
+      if (row.working) m.working = true;
+      return m;
+    });
+  // Queues a reply, recording whether it said the agent is still working.
+  const queueReply = (text: string, working: boolean) => {
+    insertOutbox.run(text, working ? 1 : 0);
+    if (working) setReported.run();
+    else clearReported.run();
+  };
   const owed = () =>
     selectOwed.all().map((row) => {
       const o: Owed = { id: row.id as string };
@@ -208,16 +236,20 @@ export function openStore(path: string): Store {
     endTurn(items, reply) {
       transaction(() => {
         items.forEach(saveItem);
-        if (reply !== undefined && (reply !== "" || selectReplyOwed.get() !== undefined)) insertOutbox.run(reply);
+        const working = owed().length > 0;
+        // An empty reply still goes when one is owed, or to tell a parent
+        // that was told this agent is working that it no longer is.
+        const due = selectReplyOwed.get() !== undefined || (!working && selectReported.get() !== undefined);
+        if (reply !== undefined && (reply !== "" || due)) queueReply(reply, working);
         clearReplyOwed.run();
         clearEmpty.run();
       });
     },
-    accept({ from, text }, wake, discard = false) {
+    accept({ from, text, working }, wake, discard = false) {
       transaction(() => {
-        if (!discard) insertInbox.run(from, text);
+        if (!discard) insertInbox.run(from, text, working ? 1 : 0);
         if (wake !== undefined) insertWake.run(wake);
-        if (text === "") deleteOwed.run(from);
+        if (text === "" && !working) deleteOwed.run(from);
       });
     },
     inbox,
@@ -225,9 +257,9 @@ export function openStore(path: string): Store {
       return transaction(() => {
         const messages = inbox();
         if (!messages.some((m) => m.text !== "")) return 0;
-        for (const { from, text } of messages) {
+        for (const { from, text, working } of messages) {
           saveItem({ type: "message", role: "user", from, text });
-          deleteOwed.run(from);
+          if (!working) deleteOwed.run(from);
         }
         owing(messages, parent);
         clearInbox.run();
@@ -240,7 +272,7 @@ export function openStore(path: string): Store {
     answerWait(callId, parent, render) {
       transaction(() => {
         const messages = inbox();
-        for (const { from } of messages) deleteOwed.run(from);
+        for (const { from, working } of messages) if (!working) deleteOwed.run(from);
         saveItem({ type: "tool_result", callId, output: render(messages) });
         owing(messages, parent);
         clearInbox.run();
@@ -248,8 +280,13 @@ export function openStore(path: string): Store {
     },
     dropEmpty: () => void clearEmpty.run(),
     replyOwed: () => selectReplyOwed.get() !== undefined,
-    queue: (text) => void insertOutbox.run(text),
-    outbox: () => selectOutbox.all().map((row) => ({ seq: row.seq as number, text: row.text as string })),
+    queue: (text) => queueReply(text, false),
+    outbox: () =>
+      selectOutbox.all().map((row): Outgoing => {
+        const o: Outgoing = { seq: row.seq as number, text: row.text as string };
+        if (row.working) o.working = true;
+        return o;
+      }),
     sent: (seq) => void deleteOutbox.run(seq),
     owe: (id, label) => insertOwed.run(id, label ?? null).changes > 0,
     startJob(command) {

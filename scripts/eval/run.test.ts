@@ -135,7 +135,6 @@ describe("a prompt run", () => {
 
 describe("an agent at work", () => {
   const items = (events: Event[]) => events.map((e) => (e as Extract<Event, { kind: "item" }>).item);
-  const all = () => true;
 
   test("a reply while a job runs counts as a reply, as does the one after", () => {
     const events = [user("root", "owner", "Run the tests."), say("root", "Running the tests."), user("root", "job-1", "`npm test` exited with code 0."), say("root", "They pass.")];
@@ -143,15 +142,12 @@ describe("an agent at work", () => {
     expect(kinds(observe(events, { ids: ["root"] }))).toEqual(["replies"]);
   });
 
-  test("an agent with a job running or a running sub-agent yet to reply is busy, after its reply too", () => {
-    const started = [user("root", "owner", "go"), callTool("root", "c1", "run_command", { command: "npm test", background: true }), result("root", "c1", "Started job-1 in the background."), say("root", "Running.")];
-    expect(busy(items(started), all)).toBe(true);
-    expect(busy(items([...started, user("root", "job-1", "done"), say("root", "Done.")]), all)).toBe(false);
-    const asked = [user("root", "owner", "go"), callTool("root", "c1", "message_sub_agent", { to: "a1", text: "x" }), result("root", "c1", "delivered."), say("root", "Asked a1.")];
-    expect(busy(items(asked), all)).toBe(true);
-    expect(busy(items(asked), () => false)).toBe(false);
-    expect(busy(items([...asked, user("root", "a1", "done")]), all)).toBe(false);
-    expect(busy(items([user("root", "owner", "go"), say("root", "Done.")]), all)).toBe(false);
+  test("an agent is busy as its synced events say, or with a call open when they don't say", () => {
+    const open: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: {} }];
+    expect(busy([], true)).toBe(true);
+    expect(busy(open, false)).toBe(false);
+    expect(busy(open, undefined)).toBe(true);
+    expect(busy([], undefined)).toBe(false);
   });
 
   test("an agent with a tool call that has no result yet is still at work", () => {
@@ -265,11 +261,14 @@ describe("running a task against a runtime", () => {
         send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
         send(2, { type: "tool_call", id: "c1", name: "run_command", input: { command: "grep", background: true } });
         send(3, { type: "tool_result", callId: "c1", output: "Started job-1 in the background." });
+        const synced = (seq: number, working: boolean) => res.write(`event: synced\ndata: ${JSON.stringify({ seq, working })}\n\n`);
         send(4, { type: "message", role: "assistant", text: "" });
+        synced(4, true);
         // Quiet for longer than a poll and the quiet time, then the job reports.
         setTimeout(() => {
           send(5, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
           send(6, { type: "message", role: "assistant", text: "Canberra." });
+          synced(6, false);
         }, 4_500);
         return;
       }

@@ -500,7 +500,7 @@ test("a relayed event stream carries the agent's synced events unchanged", async
     text += value;
   }
   await reader.cancel();
-  expect(text).toMatch(/^id: 1\nevent: item\n.*\n\nid: 2\nevent: item\n.*\n\nevent: synced\ndata: \{"seq":2\}\n/s);
+  expect(text).toMatch(/^id: 1\nevent: item\n.*\n\nid: 2\nevent: item\n.*\n\nevent: synced\ndata: \{"seq":2,"working":false\}\n/s);
 });
 
 test("an event stream opens before the agent has anything to send", async () => {

@@ -119,27 +119,27 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
   for (const line of log) expect([...line.slice(4)].length).toBeLessThanOrEqual(40);
 });
 
-test("a reply while a job runs ends it, saying the root is still working on the job", async () => {
+test("a reply from a root that's still working ends it, saying so", async () => {
   const { log, run } = await setup("run the tests", (id) => {
     runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true })]);
     runtime.save(id, [result("c1", "Started job-1 in the background. Its output comes to you as a message from job-1 once it ends.")]);
+    runtime.working.add(id);
     runtime.save(id, [assistant("Running the tests.")]);
   });
   expect(await run()).toBe(0);
-  expect(log).toEqual(["err → run_command npm test true", "out Running the tests.\n", "err @home is still working on job-1, and may reply again. To see it, run: jen @home open"]);
+  expect(log).toEqual(["err → run_command npm test true", "out Running the tests.\n", "err @home is still working, and may reply again. To see it, run: jen @home open"]);
 });
 
-test("a job that reported and a sub-agent that replied aren't named; one still to reply is", async () => {
+test("a reply from a root that's done ends it with the reply alone", async () => {
   const { log, run } = await setup("go", (id) => {
-    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true }), call("c2", "message_sub_agent", { to: "a1", text: "x" }), call("c3", "message_sub_agent", { to: "a2", text: "y" })]);
-    runtime.save(id, [result("c1", "Started job-1 in the background."), result("c2", "delivered."), result("c3", "delivered.")]);
-    runtime.save(id, [from("job-1", "`npm test` exited with code 0.")]);
-    runtime.save(id, [call("w1", "wait")]);
-    runtime.save(id, [result("w1", "From: a1\n\ndone\n\n---\n\nStill working: a2.")]);
-    runtime.save(id, [assistant("Tests pass; a1 is done.")]);
+    runtime.working.add(id);
+    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true })]);
+    runtime.save(id, [result("c1", "Started job-1 in the background.")]);
+    runtime.working.delete(id);
+    runtime.save(id, [from("job-1", "`npm test` exited with code 0."), assistant("Tests pass.")]);
   });
   expect(await run()).toBe(0);
-  expect(log.at(-1)).toBe("err @home is still working on a2, and may reply again. To see it, run: jen @home open");
+  expect(log.at(-1)).toBe("out Tests pass.\n");
 });
 
 test("an empty reply ends it, saying so, with nothing on stdout", async () => {

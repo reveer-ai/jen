@@ -41,9 +41,10 @@ const agent = new Agent({
   post:
     identity.parent === "owner"
       ? undefined
-      : async (text, signal) => {
+      : async (text, signal, working) => {
           try {
-            await runtime.request("POST", `/agents/${encodeURIComponent(identity.parent)}/messages`, { text }, signal);
+            // working keeps this agent outstanding for its parent.
+            await runtime.request("POST", `/agents/${encodeURIComponent(identity.parent)}/messages`, working ? { text, working } : { text }, signal);
             return "delivered";
           } catch (error) {
             if (error instanceof RuntimeRefusal && error.status === 404) return "gone";

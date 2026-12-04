@@ -25,13 +25,10 @@ export interface Held {
   job: string;
 }
 
-// A held call's result when a message arrives before its job ends. One from
-// the parent, who is "the user" for a root and "your parent" otherwise, says
-// to answer it now, where the model looks first.
-export const MOVED = (job: string, parent?: string) =>
-  parent === undefined
-    ? `${job} is still running, now in the background, since a message arrived for you. Its output comes to you as a message from ${job} once it ends. Don't run it again.`
-    : `${job} is still running, now in the background, since ${parent} sent you a message. If it asks you something, answer now, by ending your turn with your answer, rather than waiting: ${job} still wakes you when it ends, and its output comes to you as a message from ${job}. Don't run it again.`;
+// A held call's result when a message arrives before its job ends. It says to
+// answer the message now, where the model looks first.
+export const MOVED = (job: string) =>
+  `${job} is still running, now in the background, since a message arrived for you. If it needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends, and its output comes to you as a message from ${job}. Don't run it again.`;
 
 export const WAIT: ToolSpec = {
   name: "wait",
@@ -61,13 +58,12 @@ export function outstanding(owed: readonly Owed[]): string {
   if (agents.length > 0) parts.push(STILL_WORKING(agents.map((a) => a.id)));
   return parts.join(" ");
 }
-// The line that follows a message from the parent while anything is
-// outstanding: answer it now rather than wait. who is "the user" for a root
-// and "your parent" otherwise.
-export function answerNow(who: string, owed: readonly Owed[]): string {
+// The line that follows a message from an agent while anything is
+// outstanding: answer it now rather than wait.
+export function answerNow(owed: readonly Owed[]): string {
   const ids = owed.map((o) => o.id);
   const wakes = ids.length === 1 ? `${ids[0]} still wakes you when it ends` : `${ids.join(", ")} still wake you as each ends`;
-  return `If the message from ${who} needs an answer, give it now, by ending your turn with it, rather than waiting: ${wakes}.`;
+  return `If a message needs an answer, answer it now, rather than waiting: ${wakes}.`;
 }
 
 // How long to wait before each retry of a failed model call.
@@ -84,11 +80,11 @@ export interface AgentOptions {
   parent?: string;
   // Offers the model the wait tool, answered by the loop.
   wait?: boolean;
-  // Posts an outbox entry to the parent, and resolves "gone" when the parent
-  // no longer exists. signal aborts the attempt once its deadline passes. A
-  // root agent has none: its parent, the owner, reads its replies on its
-  // event stream.
-  post?: (text: string, signal: AbortSignal) => Promise<"delivered" | "gone">;
+  // Posts an outbox entry to the parent, with whether the agent was still
+  // working as it replied, and resolves "gone" when the parent no longer
+  // exists. signal aborts the attempt once its deadline passes. A root agent
+  // has none: its parent, the owner, reads its replies on its event stream.
+  post?: (text: string, signal: AbortSignal, working: boolean) => Promise<"delivered" | "gone">;
   // How long to wait before each retry of a failed model call or post.
   delays?: readonly number[];
   // How long one post may take before it counts as failed.
@@ -127,6 +123,14 @@ export class Agent extends EventEmitter {
     return this.#gaveUp ?? this.#unsent;
   }
 
+  // Whether the agent is working: in a turn, with messages waiting, or with a
+  // job or sub-agent it started still outstanding.
+  get working(): boolean {
+    const { store } = this.#o;
+    const last = store.before(undefined, 1).map((e) => e.item);
+    return store.owed().length > 0 || hasMessage(store) || (last.length > 0 && !ended(last));
+  }
+
   // Whether the notice is a root's that it gave up.
   get gaveUp(): boolean {
     return this.#gaveUp !== undefined;
@@ -161,6 +165,8 @@ export class Agent extends EventEmitter {
     const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
+    // Watchers see the change in whether the agent is working.
+    this.emit("saved");
     // A message makes a root that gave up try again.
     if (!empty) this.#gaveUp = undefined;
     this.#kick();
@@ -263,12 +269,7 @@ export class Agent extends EventEmitter {
     const ended = new Set(store.inbox().map((m) => m.from));
     const open = held.filter((o) => !ended.has(o.id));
     for (const o of held) if (ended.has(o.id)) store.answerCall(o.id);
-    if (open.length > 0 && hasMessage(store)) {
-      const { parent } = this.#o;
-      const fromParent = parent !== undefined && store.inbox().some((m) => m.from === parent && m.text !== "");
-      const who = fromParent ? (parent === "owner" ? "the user" : "your parent") : undefined;
-      for (const o of open) store.release(o.id, MOVED(o.id, who));
-    }
+    if (open.length > 0 && hasMessage(store)) for (const o of open) store.release(o.id, MOVED(o.id));
     else if (open.length > 0) {
       if (open.length < held.length) this.#saved();
       return false;
@@ -292,12 +293,11 @@ export class Agent extends EventEmitter {
     return true;
   }
 
-  // A status line, followed, when messages hold one from the parent, by the
-  // line that says to answer it now.
+  // A status line, followed, when messages hold one from an agent, which may
+  // ask something, by the line that says to answer it now.
   #status(line: string, owed: readonly Owed[], messages: readonly Inbound[]): string {
-    const { parent } = this.#o;
-    if (parent === undefined || !messages.some((m) => m.from === parent && m.text !== "")) return line;
-    return `${line} ${answerNow(parent === "owner" ? "the user" : "your parent", owed)}`;
+    const asks = messages.some((m) => m.text !== "" && m.from !== "runtime" && !/^job-\d+$/.test(m.from));
+    return asks ? `${line} ${answerNow(owed)}` : line;
   }
 
   // The order the loop runs a batch's calls in: its waits after the rest.
@@ -349,7 +349,7 @@ export class Agent extends EventEmitter {
       for (let next = store.outbox()[0]; next !== undefined; next = store.outbox()[0]) {
         for (let failures = 0; ; failures++) {
           try {
-            await attempt(post!, next.text, postDeadline);
+            await attempt(post!, next.text, next.working === true, postDeadline);
             break;
           } catch (error) {
             if (failures === delays.length) {
@@ -371,13 +371,13 @@ export class Agent extends EventEmitter {
 
 // One post, failed once its deadline passes, even by a post that ignores the
 // signal, so an unanswered request can't hold the outbox.
-async function attempt(post: NonNullable<AgentOptions["post"]>, text: string, deadline: number) {
+async function attempt(post: NonNullable<AgentOptions["post"]>, text: string, working: boolean, deadline: number) {
   const signal = AbortSignal.timeout(deadline);
   const expired = new Promise<never>((_, reject) => {
     signal.addEventListener("abort", () => reject(new Error(`no answer within ${deadline / 1000} seconds`)), { once: true });
   });
   expired.catch(() => {});
-  return Promise.race([post(text, signal), expired]);
+  return Promise.race([post(text, signal, working), expired]);
 }
 
 type ToolCall = Extract<Item, { type: "tool_call" }>;

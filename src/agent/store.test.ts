@@ -301,6 +301,32 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
   });
 });
 
+describe("a sub-agent stays outstanding until it replies that it isn't working", () => {
+  test("a reply marked working keeps its sender, when delivered, shown by wait or empty; one not marked clears it", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.accept({ from: "a1", text: "", working: true });
+    store.accept({ from: "a1", text: "391, still building", working: true });
+    store.deliver(undefined, status);
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.accept({ from: "a1", text: "still going", working: true });
+    store.answerWait("w1", undefined, () => "x");
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.accept({ from: "a1", text: "BUILD: 42" });
+    store.deliver(undefined, status);
+    expect(store.owed()).toEqual([]);
+    store.close();
+  });
+
+  test("a reply is queued marked working while anything is outstanding", () => {
+    const store = openStore(path);
+    store.startJob("npm test");
+    store.endTurn([assistant("Running.")], "Running.");
+    expect(store.outbox()).toEqual([{ seq: 1, text: "Running.", working: true }]);
+    store.close();
+  });
+});
+
 describe("the store records outstanding jobs with their commands", () => {
   test("jobs are numbered from 1, kept with their commands beside sub-agents, and a job's message clears it once delivered", () => {
     const store = openStore(path);

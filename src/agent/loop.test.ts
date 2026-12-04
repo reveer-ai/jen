@@ -521,13 +521,15 @@ describe("an agent that gives up tells its parent", () => {
 // A post to the parent that records what it was sent.
 function poster(answers: ("delivered" | "gone" | Error)[] = []) {
   const sent: string[] = [];
-  const post = async (text: string) => {
+  const flags: boolean[] = [];
+  const post = async (text: string, _signal?: AbortSignal, working = false) => {
     sent.push(text);
+    flags.push(working);
     const next = answers.shift() ?? "delivered";
     if (next instanceof Error) throw next;
     return next;
   };
-  return { sent, post };
+  return { sent, flags, post };
 }
 const P = "p0p0p0p0p0p0";
 const fromParent = (text: string) => plain(text, P);
@@ -759,7 +761,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends.", "runtime"), waitCall("w1")]);
     expect(store.load().slice(3)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
@@ -781,11 +783,11 @@ describe("a wait is answered from the inbox", () => {
     a.accept(fromParent("stop and report"));
     await a.idle();
     expect(store.load()[2]).toEqual(
-      result("w1", "stop and report\n\n---\n\nStill working: a1. If the message from your parent needs an answer, give it now, by ending your turn with it, rather than waiting: a1 still wakes you when it ends."),
+      result("w1", "stop and report\n\n---\n\nStill working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends."),
     );
   });
 
-  test("a message from the user to a root delivered while a job runs says to answer it now", async () => {
+  test("a message delivered while a job runs says to answer it now", async () => {
     store.save([user("go"), assistant("Running.")]);
     const a = agent(new ScriptedModel([[assistant("391")]]), [], { parent: "owner" });
     a.start();
@@ -794,19 +796,21 @@ describe("a wait is answered from the inbox", () => {
     await a.idle();
     expect(store.load().slice(2, 4)).toEqual([
       user("17 times 23?"),
-      user(`Still running: ${job} (sleep 90). If the message from the user needs an answer, give it now, by ending your turn with it, rather than waiting: ${job} still wakes you when it ends.`, "runtime"),
+      user(`Still running: ${job} (sleep 90). If a message needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends.`, "runtime"),
     ]);
   });
 
-  test("a message from anyone else gets no such line", async () => {
+  test("a job's output, or an empty message, gets no such line", async () => {
     store.owe("a1");
     store.save([user("go"), assistant("Running.")]);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { parent: "owner" });
     a.start();
+    const done = store.startJob("true");
     const job = store.startJob("sleep 90");
-    a.accept(plain("done", "a1"));
+    a.accept(plain("", "a1"));
+    a.accept(plain("`true` exited with code 0.", done));
     await a.idle();
-    expect(store.load()[3]).toEqual(user(`Still running: ${job} (sleep 90).`, "runtime"));
+    expect(store.load().find((i) => i.type === "message" && i.role === "user" && i.from === "runtime")).toEqual(user(`Still running: ${job} (sleep 90).`, "runtime"));
   });
 
   test("one reply of two names the sub-agent still working", async () => {
@@ -817,7 +821,7 @@ describe("a wait is answered from the inbox", () => {
     a.start();
     a.accept(plain("first", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2."));
+    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2. If a message needs an answer, answer it now, rather than waiting: a2 still wakes you when it ends."));
   });
 
   test("an empty reply, with nothing else owed, answers it as a bare From: line", async () => {
@@ -909,7 +913,7 @@ describe("a command in the foreground holds its call open", () => {
       run1("c1", "sleep 30"),
       result("c1", MOVED("job-1")),
       user("17 times 23?"),
-      user("Still running: job-1 (sleep 30).", "runtime"),
+      user("Still running: job-1 (sleep 30). If a message needs an answer, answer it now, rather than waiting: job-1 still wakes you when it ends.", "runtime"),
       assistant("391"),
     ]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
@@ -918,30 +922,10 @@ describe("a command in the foreground holds its call open", () => {
     expect(store.load().slice(6)).toEqual([user("`sleep 30` exited with code 0.", "job-1"), assistant("slept")]);
   });
 
-  test("a message from the parent that moves the job says to answer it now, naming the parent", async () => {
-    const { post } = poster();
-    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("391")]]);
-    const a = agent(model, [holder()], { parent: P, post });
-    a.start();
-    a.accept(fromParent("go"));
-    await a.idle();
-    a.accept(fromParent("17 times 23?"));
-    await a.idle();
-    expect(store.load()[2]).toEqual(result("c1", MOVED("job-1", "your parent")));
-    expect(MOVED("job-1", "your parent")).toBe(
-      "job-1 is still running, now in the background, since your parent sent you a message. If it asks you something, answer now, by ending your turn with your answer, rather than waiting: job-1 still wakes you when it ends, and its output comes to you as a message from job-1. Don't run it again.",
+  test("the moved result says to answer the message now", () => {
+    expect(MOVED("job-1")).toBe(
+      "job-1 is still running, now in the background, since a message arrived for you. If it needs an answer, answer it now, rather than waiting: job-1 still wakes you when it ends, and its output comes to you as a message from job-1. Don't run it again.",
     );
-  });
-
-  test("for a root, the user's message names the user", async () => {
-    const model = new ScriptedModel([[run1("c1", "sleep 30")], [assistant("391")]]);
-    const a = agent(model, [holder()], { parent: "owner" });
-    a.start();
-    a.accept(plain("go"));
-    await a.idle();
-    a.accept(plain("17 times 23?"));
-    await a.idle();
-    expect(store.load()[2]).toEqual(result("c1", MOVED("job-1", "the user")));
   });
 
   test("commands in one response are answered together, each by its own job", async () => {
@@ -968,7 +952,7 @@ describe("a command in the foreground holds its call open", () => {
     store.accept(plain("a done", "job-1"));
     a.accept(plain("status?"));
     await a.idle();
-    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b).", "runtime")]);
+    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If a message needs an answer, answer it now, rather than waiting: job-2 still wakes you when it ends.", "runtime")]);
   });
 
   test("an empty message leaves it held", async () => {
@@ -1012,6 +996,26 @@ describe("a command in the foreground holds its call open", () => {
   });
 });
 
+describe("a sub-agent's reply while it still works keeps its parent waiting", () => {
+  test("a wait after a reply marked working blocks, and the next reply, not marked, answers it", async () => {
+    store.owe("a1");
+    store.save([user("go"), waitCall("w1")]);
+    const model = new ScriptedModel([[assistant("It says 391."), waitCall("w2")], [assistant("BUILD: 42")]]);
+    const a = agent(model, [], { wait: true });
+    a.start();
+    a.accept({ from: "a1", text: "391, still building", working: true });
+    await a.idle();
+    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\n391, still building\n\n---\n\nStill working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends."));
+    // The second wait stays open: a1 is still working.
+    expect(store.load().at(-1)).toEqual(waitCall("w2"));
+    expect(a.working).toBe(true);
+    a.accept(plain("BUILD: 42", "a1"));
+    await a.idle();
+    expect(store.load().at(-2)).toEqual(result("w2", `From: a1\n\nBUILD: 42\n\n---\n\n${ALL_REPLIED}`));
+    expect(a.working).toBe(false);
+  });
+});
+
 describe("jobs and sub-agents share the record a wait reads", () => {
   test("a wait on a job alone is answered by the job's message", async () => {
     const a = agent(new ScriptedModel([[call("c1", "run_command"), waitCall("w1")], [assistant("slept")]]), [starter("sleep 30")], { wait: true });
@@ -1033,7 +1037,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     const job = store.startJob("npm test");
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}.`));
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}. If a message needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends.`));
   });
 
   test("with nothing outstanding, a wait says so", async () => {
@@ -1105,8 +1109,8 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
     expect(sent).toEqual(["Running the tests.", "All tests pass."]);
   });
 
-  test("an empty turn end once the parent's message has its reply sends nothing", async () => {
-    const { sent, post } = poster();
+  test("a reply says whether the agent is still working, and an empty turn end tells a parent that was told it was that it no longer is", async () => {
+    const { sent, flags, post } = poster();
     const a = agent(new ScriptedModel([[assistant("Running the tests.")], [assistant("")]]), [], { parent: P, post });
     a.start();
     const job = store.startJob("npm test");
@@ -1114,7 +1118,20 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
     await a.idle();
     a.accept(plain("`npm test` exited with code 0.", job));
     await a.idle();
-    expect(sent).toEqual(["Running the tests."]);
+    expect(sent).toEqual(["Running the tests.", ""]);
+    expect(flags).toEqual([true, false]);
+  });
+
+  test("an empty turn end sends nothing when no reply is owed and the parent wasn't told the agent was working", async () => {
+    const { sent, post } = poster();
+    const a = agent(new ScriptedModel([[assistant("Done.")], [assistant("")]]), [], { parent: P, post });
+    a.start();
+    a.accept(fromParent("go"));
+    await a.idle();
+    store.owe("a1");
+    a.accept(plain("noted", "a1"));
+    await a.idle();
+    expect(sent).toEqual(["Done."]);
   });
 
   test("a response with no message ends the turn with an empty one, and isn't run again", async () => {
@@ -1174,7 +1191,7 @@ describe("every delivery ends with what's outstanding", () => {
     store.owe("a2");
     a.accept(plain("what are you running?"));
     await a.idle();
-    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2.`, "runtime"));
+    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If a message needs an answer, answer it now, rather than waiting: ${job}, a2 still wake you as each ends.`, "runtime"));
   });
 
   test("with nothing outstanding, nothing follows the message", async () => {

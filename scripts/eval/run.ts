@@ -3,9 +3,10 @@
 // at a time, each once the run has settled, the task's answer once the root
 // first replies, and its meanwhile message once an agent in its tree has
 // started a command. A run settles after 30 seconds with no new event on
-// any of its tree's streams, once no running agent in its tree has a tool
-// call open, a job running or a sub-agent it's waiting to hear from, and
-// fails with a settle fault if it hasn't within its task's limit. A reply is
+// any of its tree's streams, once no running agent in its tree is working,
+// as its stream's synced events say (a build without the flag counts an
+// agent with a tool call open as working), and fails with a settle fault if
+// it hasn't within its task's limit. A reply is
 // a turn's final text. Once settled, the
 // task's check runs, the root's usage is read and the root is deleted.
 //
@@ -18,7 +19,6 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Item } from "../../src/agent/model/port.ts";
 import { replies as repliesIn } from "../../src/agent/model/replies.ts";
-import { pendingIn } from "../../src/cli/pending.ts";
 import type { CheckInput, Task } from "./tasks.ts";
 
 export const QUIET_MS = 30_000;
@@ -164,11 +164,10 @@ export function callOpen(items: readonly Item[]): boolean {
   return open.size > 0;
 }
 
-// Whether the agent is still at work on something it started, and so will
-// wake again: a call open, a job running, or a sub-agent yet to reply that's
-// still running.
-export const busy = (items: readonly Item[], running: (id: string) => boolean): boolean =>
-  callOpen(items) || pendingIn(items).some((id) => id.startsWith("job-") || running(id));
+// Whether the agent is still at work, and so will wake again: what its last
+// synced event said, or, from a build whose synced events don't say, whether
+// it has a tool call open.
+export const busy = (items: readonly Item[], working: boolean | undefined): boolean => working ?? callOpen(items);
 
 // Whether the agent has started a command.
 export const startedCommand = (items: readonly Item[]): boolean => items.some((item) => item.type === "tool_call" && item.name === "run_command");
@@ -239,6 +238,8 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
   // refusal, or one for an agent still running at the end, means the run
   // wasn't watched, which is the harness's failure.
   const states = new Map<string, string>();
+  // Whether each agent's last synced event said it's working.
+  const working = new Map<string, boolean>();
   const refused = new Map<string, { status: number; reason: string }>();
   const ids: string[] = [];
   let root: string | undefined;
@@ -269,6 +270,10 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           const data = block.match(/^data: (.*)$/m)?.[1];
           const eventId = block.match(/^id: (.*)$/m)?.[1];
           if (eventId !== undefined) seen.set(id, eventId);
+          if (kind === "synced" && data) {
+            const flag = JSON.parse(data).working;
+            if (typeof flag === "boolean") working.set(id, flag);
+          }
           if ((kind === "item" || kind === "error") && data) {
             events.push({ t: Date.now() - start, agent: id, kind, item: JSON.parse(data) } as Event);
             last = Date.now();
@@ -345,7 +350,7 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           await api.request("POST", `/agents/${root}/messages`, { text: task.meanwhile }, signal);
         }
         // An agent stopped or deleted can't go on, so it holds nothing open.
-        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id), (other) => states.get(other) === "running"))) break;
+        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id), working.get(id)))) break;
         if (Date.now() - start > limitMs) {
           unsettledAt = i + 1;
           break;
