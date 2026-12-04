@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for why. Today:
+See proposal.md for why. Before this change:
 
 - **The loop runs a step's tool calls one at a time, and nothing reaches the model until all have run** (`src/agent/loop.ts`). `run_command` holds its call open for the whole command: the agent posts `POST /workspace/commands` and the runtime answers when the command's shell exits, its timeout passes, or the agent hangs up, which kills the command's process group (`src/runtime/runtime.ts`, `runCommand`). A runtime restart drops the request and leaves the command running in the workspace, with nothing left to time it out.
 - **An urgent message aborts whatever is in flight**: a model call, a tool call or a retry's sleep. It also skips the rest of the batch.
@@ -15,7 +15,6 @@ See proposal.md for why. Today:
 JEN-32 asked where the flow falls short in the code. These are the code paths this change touches, read on 2026-12-01:
 
 - **A message can't reach a busy agent**, which the proposal fixes. Short of urgency, a message waits for the whole batch. That includes `spawn_agent` calls of up to 30 seconds each, and commands of up to 10 minutes.
-- **Ending a turn always clears `reply_owed`.** That's right while every turn end is an answer, and wrong once some are notes. This change fixes it.
 - **A command orphaned by a runtime restart runs until its workspace stops**, since only the runtime's timer would kill it. That's true before and after this change: see Risks.
 
 Nothing else in those paths fell short. How real models use the flow is what the evaluation measures.
@@ -24,98 +23,119 @@ Nothing else in those paths fell short. How real models use the flow is what the
 
 **Goals:**
 
-- One record of what an agent is waiting on, for jobs and sub-agents alike. It's what decides note from answer, what every wake shows, and what `wait` reads in build A.
+- One record of what an agent has started and is still waiting on, for jobs and sub-agents alike. It's what every wake shows, what `wait` reads, and what says whether the agent is working.
 - The runtime stays stateless. Everything about a job that must survive a restart is in the agent's store.
 - Every job ends in exactly one message to its agent, or in `stop_command`'s result. No job leaves the agent waiting forever.
+- Any message reaches the model at its next step, however long a command runs.
 
 **Non-Goals:**
 
 - Jobs that outlive their agent's stop. That's the idea in `edda/ideas.md` of workspace processes outliving an agent's sleep.
 - Rewording the instructions beyond what this mechanism needs. [JEN-34](https://linear.app/reveer/issue/JEN-34) owns that.
-- Showing notes differently in the web shell. It shows a root's UI, not its conversation.
+- Showing that an agent is working in the web shell. The flag is on every agent's stream for it.
 
 ## How it works
 
 ### An example
 
-The owner asks a root with `spawn` and `workspace` to run the tests and fix any failures, and asks it a question while the tests run.
+The owner asks a root with `workspace` to run the tests and fix any failures, and asks it a question while the tests run.
 
-1. The root calls `run_command` with `npm test`. The call returns at once, `Started job-1.`, and `job-1` is recorded as outstanding with its command.
-2. With nothing else to do, the root ends its turn with "Running the tests." Something is outstanding, so that's a note. It's saved and streamed, `jen` shows it as progress, and nothing is sent.
-3. The owner asks, "what are you running?" The message wakes the root. The delivery ends with a line from `runtime`, `Still running: job-1 (npm test).` The root answers, and that's a note too, since `job-1` is still outstanding.
-4. The tests fail, and the root accepts a message from `job-1` with the exit code and output, which clears `job-1`. The root fixes the code and calls `run_command` again: `job-2`. It ends its turn with "Fixing one failure, re-running."
-5. `job-2` passes. Its message wakes the root, which ends its turn with the result. Nothing is outstanding, so it's the answer: `jen` prints it and exits.
+1. The root calls `run_command` with `npm test`. The command starts as `job-1`, recorded as outstanding with its command, and the call stays open.
+2. The owner asks, "what are you running?" The message reaches the root before `job-1` ends, so the call is answered at once: `job-1` is still running, now in the background, and its output comes as a message from `job-1`. The owner's message is delivered after it, then a line from `runtime`: `Still running: job-1 (npm test).`, saying to answer a message that needs it now, rather than wait.
+3. The root ends its turn with the answer. That's a reply to the owner, marked working since `job-1` is outstanding: `jen` prints it and says the root is still working.
+4. The tests fail. `job-1`'s message wakes the root, which fixes the code and calls `run_command` again: `job-2`. Nothing arrives this time, so the call stays open until `job-2` ends, and its result is the call's result.
+5. `job-2` passes. The root ends its turn with the result, a reply not marked working, so the root is no longer working.
 
-A sub-agent goes through the same steps. Its notes are saved in its own conversation and reach no one, and its answer goes to the parent and wakes it.
+A sub-agent goes through the same steps. Its reply goes to its parent and wakes it, and while the reply is marked working, the parent keeps waiting on it.
 
 ## Decisions
 
-### 1. A job is a command request the agent holds open in the background
+### 1. A job is a command request the agent holds open
 
-`run_command` posts the command to the runtime's existing route, as today, and doesn't wait for the answer. The agent process keeps the request open. When the runtime answers, the agent accepts the result into its own inbox as a message from the job, which wakes it as any message does. The runtime's route stays synchronous. Its only changes are its bounds (decision 4).
+`run_command` starts a job: it records the job as outstanding, posts the command to the runtime's existing route, and the agent process keeps the request open. When the runtime answers, the agent accepts the result into its own inbox as a message from the job. The runtime's route stays synchronous. Its only changes are its bounds (decision 5).
 
-What it fails to catch is anything that ends the request without an answer. The agent turns each one into the job's message, so the job still ends in exactly one message:
+The agent turns anything that ends the request without an answer into the job's message, so the job still ends in exactly one message:
 
 - **The agent's process restarts.** The request dies with it, and the runtime kills the command as a hang-up. When the agent starts, every job still recorded as outstanding gets a message saying it ended without a result because the agent stopped or restarted. These messages go into the inbox without ending a waking start's hold, so they reach the model together with the waking message.
 - **The connection fails, or the runtime restarts.** The request fails with an error. The job's message says the runtime couldn't be reached, so whether the command finished is unknown.
 
-*Alternative: jobs owned by the runtime, with their state in the workspace.* The wrapper would write each job's status to `~/.jen/jobs/<id>/`. The runtime would post results itself, and on its own startup and on each agent's start it would scan workspaces, deliver what's pending and watch what's still running. That survives a runtime restart, which today's commands don't either. It costs a delivery record, a scan, a watcher and retries, all to cover a rare case that would still leave the command's fate uncertain. The runtime would also stop being stateless. Rejected for now. It's the path if jobs ever need to outlive their agent.
+*Alternative: jobs owned by the runtime, with their state in the workspace.* The runtime would post results itself and scan workspaces on start. That survives a runtime restart, which earlier commands didn't either, at the cost of a delivery record, a scan, a watcher and retries, and the runtime would stop being stateless. Rejected for now. It's the path if jobs ever need to outlive their agent.
 
-### 2. Jobs and sub-agents share one record of what's outstanding
+### 2. `run_command` holds its call until the job ends or a message arrives
 
-The store's `owed` table becomes the record of everything the agent waits on. Each row has a sender and a label:
+A command in the foreground holds its tool call open on its job. The loop stops with the call open and nothing in memory, so it survives a restart, and answers it in one of two ways:
 
-- A sub-agent's row, added by `message_sub_agent`, as today.
-- A job's row, `job-<n>`, numbered per agent. `run_command` adds it before it posts, and its label is the command, cut to 80 characters.
+- **The job ends first.** Its message is the call's result, as a blocking command's was.
+- **Any non-empty message arrives first.** The call is answered at once: the job is still running, now in the background, and its output comes as a message from the job. The result says to answer the message now if it needs an answer, rather than wait, and not to run the command again. The job's message is later delivered as any message.
 
-Accepting a message from a sender clears its row, which already happens for sub-agents. `stop_command`, `stop_agent` and `delete_agent` clear theirs. Job IDs can't collide with agent IDs, which are 12 hex characters, or with `owner` and `runtime`.
+`background: true` returns at once with the job's ID, for a command the agent wants to run while it does other work. Calls in one response run in order, but a held call doesn't hold up the next, so the commands in one response run at the same time, as in separate terminals.
 
-So "is anything outstanding" is one query, and decisions 5 and 6 read it.
+So the model sees a command as a command: it runs, and its result comes back. The common case needs no new idea, and a message never waits on a command.
 
-### 3. A job's message
+*Alternative: every command a job at once* (build A). `run_command` returned `Started job-1.` and the model was told to end its turn. Luna didn't settle into that: about a third of its commands were filler or reruns, workspace tasks cost about twice `main`'s tokens, and a `delegated-build` sub-agent reran its 30-second test for 8 minutes (`evals/2026-12-02T1614-ada686`). *Alternative: block for a fixed time, then move to the background.* A timer still leaves the model a background job to wait on for every long command, and a message would still wait up to the timer. Rejected with the maintainer on 2026-12-03.
+
+### 3. One record of what's outstanding
+
+The store's `owed` table records everything the agent has started and is waiting to hear from. Each row has a sender, a label, and a held call:
+
+- A sub-agent's row, added by `message_sub_agent`.
+- A job's row, `job-<n>`, numbered per agent. `run_command` adds it before it posts, and its label is the command, cut to 80 characters. A job held in the foreground also records the call its message answers.
+
+Delivering a message clears its sender's row, unless it's a reply marked working (decision 6). An empty message clears it on accept, since it may never be delivered. `stop_command`, `stop_agent` and `delete_agent` clear theirs. Job IDs can't collide with agent IDs, which are 12 hex characters, or with `owner` and `runtime`.
+
+So "is anything outstanding" is one query: every wake, `wait`, a reply's working mark and the agent's working flag read it.
+
+### 4. A job's message
 
 It comes from `job-<n>` and names its command. It's one of:
 
-- `` `npm test` exited with code 1. `` followed by the output, capped and cut as today, with the saved file named when the output was cut
+- `` `npm test` exited with code 1. `` followed by the output, capped and cut as before, with the saved file named when the output was cut
 - `` `npm test` timed out after 600 seconds and was killed. `` followed by any output
 - `` `npm test` ended without a result: <reason>. `` for decision 1's cases
 
-`run_command`'s own result is `Started job-<n>.`, plus a line saying the result will arrive as a message from `job-<n>`. That line also tells the model not to run the command again or run anything to wait for it, but to end its turn if nothing else needs doing first. opencode's equivalent shows that models follow this. `stop_command` takes `job`, aborts the request, so the runtime kills the command's group as it does for any hang-up, clears the row, and returns `stopped`. A stopped job sends no message.
+In the background, `run_command`'s own result is `Started job-<n> in the background.`, saying its output comes as a message from the job, and not to run it again. `stop_command` takes `job`, aborts the request, so the runtime kills the command's group, clears the row, and returns `stopped`. A stopped job sends no message.
 
-### 4. Bounds and long-running processes
+### 5. Bounds and long-running processes
 
-- **A job's timeout defaults to 600 seconds, and may be set up to 3600.** The runtime's `MAX_TIMEOUT` rises to match. A job no longer blocks anything, so the old 120-second default would only kill builds, while a bound is still needed so an outstanding job can't hang forever.
+- **A job's timeout defaults to 600 seconds, and may be set up to 3600.** The runtime's `MAX_TIMEOUT` rises to match. A command no longer keeps messages out, so the old 120-second default would only kill builds, while a bound is still needed so an outstanding job can't hang forever.
 - **The runtime refuses a command while 16 already run in that workspace**, with `429`. It's a fixed constant, like the sandbox's other bounds. The workspace's limit of 512 processes still applies inside it.
-- **A server is started in the background inside a job**, as today: `npm run dev > dev.log 2>&1 &`. The job's shell exits at once, so it ends with exit code 0 and nothing stays outstanding. The server runs until it's killed or its workspace stops, which "Background processes outlive their call" already guarantees. `run_command`'s description says when to use each: a job when you want its result, `&` for something meant to keep running.
+- **A server is started detached inside a job**: `npm run dev > dev.log 2>&1 &`. The job's shell exits at once, so it ends with exit code 0 and nothing stays outstanding. The server runs until it's killed or its workspace stops. `run_command`'s description says so.
 
-*Alternative: a service kind of job that doesn't count as outstanding.* That would be a second kind of job, set by a flag the model has to choose right. The shell already draws this line.
+### 6. Every turn's final text is a reply, marked working while anything is outstanding
 
-### 5. A turn's text is a note or an answer
+When the loop saves a response with no tool calls, the turn ends, and its final text is the agent's reply, as before this change. A sub-agent's goes into its outbox in the same transaction:
 
-When the loop saves a response with no tool calls, it checks the record of what's outstanding in the same transaction:
+- **It's marked working when anything is outstanding.** The parent then keeps the sender outstanding, so its `wait` still waits for it and every wake still names it, until a reply that isn't marked. A parent that asked a sub-agent a question mid-task gets the answer at once, and still hears when the work ends.
+- **An empty reply is sent only when it says something:** when a reply is owed, since the parent sent a message, or when the parent was told the agent is working and it no longer is. The store records the second case (`reported_working`). An empty message that clears the agent's last outstanding work doesn't wake it, so dropping it sends that empty reply on its own.
 
-- **Something is outstanding: a note.** Each assistant message in the response is saved with `note: true`. Nothing goes in the outbox, and `reply_owed` stays set, since the parent is still owed an answer.
-- **Nothing is outstanding: an answer**, exactly as a turn end is today. A sub-agent's goes into the outbox, and `reply_owed` is cleared.
+A root has no outbox. Its replies are on its event stream, and its working flag is too (decision 11).
 
-`note` is an optional field on the assistant message item in `model/port.ts`. Adapters send the text as they would any assistant text, so the model sees its own notes in the conversation. Notes reach the stream as items do. That's how `jen` and the view (decision 7) tell them apart.
+*Alternative: notes.* A turn ending with work outstanding was a note, saved but sent to no one, and the turn after the work reported was the answer. It worked, but a parent or owner asking a question mid-task heard nothing until the work ended, and the rule needed exceptions: an empty last report had to wake the agent so it could answer. Dropped by the maintainer on 2026-12-03 for the one rule. The Luna evaluation without notes held up (`evals/2026-12-03T2327-1b90bd`).
 
-The model sets no flag. It ends its turn when it has nothing to do, and the record decides what that turn's text is.
+### 7. Every wake shows what's outstanding
 
-That holds for a question asked while work is outstanding too. Its reply is a note: `jen` shows it on stderr at once and returns with the final answer, and a parent sees it by viewing the sub-agent, which is what the instructions tell it to do rather than ask. *Alternative: a turn woken by the parent's message, while work was already outstanding, ends in an answer.* That pushes the reply, but a parent then gets two answers and may take the first for the result. The maintainer chose the one rule on 2026-12-01.
-
-### 6. Every wake shows what's outstanding
-
-When the loop delivers the inbox and something is still outstanding afterwards, it saves one more item in the same transaction. It's a message from `runtime`:
+When the loop delivers the inbox and something is still outstanding afterwards, it saves one more item in the same transaction, a message from `runtime`:
 
 ```
 Still running: job-2 (npm test). Still working: a2, a3.
 ```
 
-It's state at the moment of delivery. It's saved in the conversation, but never in the inbox, so it wakes no one and is never itself delivered. It goes after the messages, so it's the last thing the model reads before it acts. It's left out when nothing is outstanding.
+It's state at the moment of delivery. It's saved in the conversation, but never in the inbox, so it wakes no one. It goes after the messages, so it's the last thing the model reads before it acts. It's left out when nothing is outstanding.
+
+When the messages delivered hold a non-empty one from an agent, not a job or `runtime`, the line goes on: `If a message needs an answer, answer it now, rather than waiting: job-2 still wakes you when it ends.` `wait`'s status line ends the same way. The wording is the same whoever sent the message, the parent, the owner or a sub-agent. Without it, Luna answered a question asked during a command only after the command ended: `busy` passed 0 runs in 10 (`evals/2026-12-03T2138-2dec38`), and 10 in 10 with it (`evals/2026-12-03T2223-efdc61`).
 
 *Alternative: a message from `runtime` each time something finishes.* That's what JEN-12 tried, and it made things worse, since every message woke the agent and drew a response.
 
-### 7. A parent views a sub-agent's conversation
+### 8. `wait` is offered with anything that answers later
+
+`wait` is offered to an agent with `spawn` or `workspace`. It's answered from the inbox once it holds a non-empty message, or at once when nothing is outstanding, and reads the same record, so a job's message ends a wait as a sub-agent's reply does. Its status line names what's still outstanding.
+
+Evaluated three times on Luna, and kept each time:
+
+- **Ending the turn in place of `wait`** (build B, `evals/2026-12-02T1539-74ffd6`): worse on `fanout`, `question`, `nested` and `relay`. Luna called `list_agents` again and again, the failure JEN-12 found.
+- **Blocking commands without `wait`** (`evals/2026-12-03T2152-ac1fc8`): Luna padded the wait for a background job with filler commands, 71 of them, against none with `wait`.
+
+### 9. A parent views a sub-agent's conversation
 
 - **The agent serves its conversation in pages:** `GET /conversation?before=<seq>&limit=<n>` answers the items before position `before`, or before the end when it's left out, newest last, each with its position.
 - **The runtime relays `GET /agents/<id>/conversation`** to whoever may read the agent's stream: its ancestors and the owner. A stopped agent is first started held, as a message would start it, so its loop doesn't run.
@@ -124,61 +144,53 @@ It's state at the moment of delivery. It's saved in the conversation, but never 
   ```
   [41] parent: Run the tests and fix any failures.
   [42] → run_command npm test
-  [44] a2 (note): Running the tests.
   [45] job-1: `npm test` exited with code 1. FAIL src/sum.test.ts …
+  [46] a2: Fixing one failure.
   ```
 
   Each item is one line: who said it, a tool call by name with its input summarized, and long text cut to 200 characters. Tool results are left out, since a job's or sub-agent's message carries what matters and the call line shows what was done. The conversation holds no reasoning. The result ends by saying how to page back, with `before` set to the first position shown.
 
-The page route and the rendering serve owner clients too, if they want them later, so the owner and a parent read the same record.
+*Alternative: pushing a sub-agent's progress to its parent's conversation.* Rejected while aligning the proposal: it goes stale, builds up on every later model call, invites responses, and breaks delegation.
 
-*Alternative: pushing a sub-agent's notes to its parent's conversation.* Rejected while aligning the proposal: they go stale, build up on every later model call, invite responses, and break delegation.
+### 10. Urgent messages are removed
 
-### 8. Urgent messages are removed
+`urgent` goes from `message_sub_agent`, `POST /messages` and the inbox. The loop no longer aborts a call or a retry's sleep for a message, and `NOT_RUN_URGENT` and `CANCELLED` go. A store opened with the old `inbox` table drops its `urgent` column. A message now waits for the step in flight: one model call, quick tool calls, and spawns of up to 30 seconds each, since a command moves to the background when it arrives. An abort is still how `stop_command` ends a job.
 
-`urgent` goes from `message_sub_agent`, `POST /messages` and the inbox. The loop no longer aborts a call or a retry's sleep for a message, and `NOT_RUN_URGENT` and `CANCELLED` go. A store opened with the old `inbox` table drops its `urgent` column. A message now waits for the step in flight: one model call, quick tool calls, and spawns of up to 30 seconds each. An abort is still how `stop_command` ends a job.
+### 11. Every agent says whether it's working
 
-### 9. `wait` is removed in a commit of its own
+An agent is working while anything is outstanding, its inbox holds a non-empty message, or its conversation doesn't end with its own message. The event stream's `synced` event carries it, `{"seq": <n>, "working": <bool>}`, and is sent again whenever it changes. A reply posted to the parent carries `working: true` when it's marked.
 
-Build A is everything above, with `wait` kept. `wait` reads the same record, so a job's message ends a wait as a sub-agent's reply does, and its status line names jobs too. Build B removes `wait`, its store support, and the instructions about it. The evaluation (decision 11) decides between them.
+`jen @<name>` ends on the first reply after the query and, when the root is still working, says so and how to open it, since more replies may follow. The evaluation settles a run once no running agent is working. The web shell can show a working agent from the same flag.
 
-**Outcome: `wait` stays.** Build B was reverted after its evaluation against build A (`evals/2026-12-02T1539-74ffd6`, Luna): it was worse on `fanout`, `question`, `nested` and `relay`, and better on none. Without `wait`, Luna called `list_agents` again and again instead of ending its turn, the failure JEN-12 found.
+### 12. Evaluating it
 
-### 10. Owner clients follow answers
+The evaluation compares the build against `main` on `openai/gpt-6-luna`, with every task. A run counts every non-empty reply to the owner. These tasks are added, each with deterministic checks:
 
-`jen @<name>` writes each note to stderr as a progress line, and ends on the first assistant text after the query that calls no tool and isn't a note. A root that wakes after the query has ended, when a job finishes, answers on its stream. `jen @<name> open` shows it, and so will JEN-33's display work.
-
-### 11. Evaluating it
-
-The evaluation compares build A against `main`, and build B against build A, on `openai/gpt-6-luna`, with every task. A run counts the owner's replies by answers, not notes. Three tasks are added, each with deterministic checks:
-
-- **`parallel`:** "Run `sleep 20; echo a` and `sleep 20; echo b` as two separate commands, and tell me what they printed." It passes when both run as jobs whose lifetimes overlap, and the one answer holds both outputs.
-- **`busy`:** a 90-second command is started, and a question is asked 15 seconds later. It passes when the question is answered while the job is outstanding, and the job's result reaches the owner in an answer.
-- **`delegated-build`:** a sub-agent with `workspace` is given a failing test to fix. It passes when the parent gets exactly one answer from it, isn't woken by its notes, and the test passes in the sub-agent's workspace.
-
-Build B replaces A only if no task is worse than A by the evaluation's own comparison.
+- **`parallel`:** two 20-second commands run as separate commands. It passes when their runs overlap, and the one reply holds both outputs.
+- **`busy`:** a 90-second command, and a question once it has started. It passes when the question is answered before the command's result reaches the root, and the last reply holds the result.
+- **`background`:** a one-minute build, and a file to write while it runs. It passes when the file was written while the build ran, and the reply holds the build's result.
+- **`start`:** a one-minute build the owner asks to hear about as soon as it has started. It passes when the first reply comes before the build ends, and the build ran once.
+- **`instruction`:** a 90-second command, and an instruction while it runs that needs no reply. It passes when it's done and the owner gets one reply.
+- **`sub-busy`:** `busy`, with the command run by a sub-agent and the question for it. It passes when the sub-agent answers before its command's result, and the root passes the answer on before the result reaches it.
+- **`delegated-build`:** a sub-agent with `workspace` fixes a failing 30-second test. It passes when the root hears from it, and the test passes in the sub-agent's workspace.
 
 ## Risks / Trade-offs
 
-- **[Ending the turn instead of `wait` brings back JEN-12's failures on Luna]** → that's build B against build A, measured. B ships only if it holds up.
+- **[A sub-agent asked a question while its command runs waits for the command first]** → `sub-busy` passes 2 to 3 runs in 10 on Luna, against none on `main`. The root forwards the question and waits as it should. The sub-agent, told by its parent to wait for the command, calls `wait` despite the hint. The answer still arrives, just late.
 - **[Agents poll: they view a sub-agent, or read a job's output file, again and again]** → the descriptions say not to, and the evaluation counts `view_sub_agent` and `read_file` calls per run.
-- **[An agent loses track of which jobs are running, mid-turn, after many steps with no wake]** → no list tool, since one invites polling, as `list_agents` did before `wait`. If the evaluation shows jobs started twice, `run_command` and `stop_command` results end with decision 6's snapshot too, so the agent sees the list whenever it changes. Agreed with the maintainer on 2026-12-01.
-- **[A request held open for up to an hour]** → nothing between the agent and the runtime times out an idle response today, but no test has held one that long. A live check runs a 20-minute command through the route.
-- **[A command orphaned by a runtime restart runs on, untimed, until its workspace stops]** → the same as today. The agent is told its result is unknown.
-- **[Notes crowd the owner's stream]** → that's the design: the owner sees them when looking and isn't notified. JEN-33 decides how `jen` shows them.
-- **[An agent with outstanding work can't answer its parent]** → it can stop its jobs or delete its sub-agents first, and every job ends within its timeout. A sub-agent that never answers is the case JEN-12 already handles with stop and delete.
+- **[A request held open for up to an hour]** → a live check ran a 20-minute command through the route.
+- **[A command orphaned by a runtime restart runs on, untimed, until its workspace stops]** → the same as before. The agent is told its result is unknown.
+- **[A working reply crowds the owner's stream]** → `jen` shows each reply once, and says the root is still working. The owner isn't sent anything else.
 
 ## Migration Plan
 
-jen has no adopters, so saved conversations aren't migrated. The maintainer's own roots carry over: an `inbox` table drops its `urgent` column when the store opens, and the `owed` table gains a `label` column for jobs. Build B was reverted, so `wait` carries over unchanged. The change ships in one release.
+jen has no adopters, so saved conversations aren't migrated. The maintainer's own roots carry over: an `inbox` table drops its `urgent` column when the store opens, the inbox and outbox gain a `working` column, and the `owed` table gains `label` and `call` columns. An assistant message an earlier build of this change marked as a note is read as any assistant message. The change ships in one release.
 
 ## As built
 
 Where the implementation departed from the design, or settled what it left open. Each came from an evaluation or the review, and its commit says why.
 
-- **A sender is outstanding until its message is delivered, not accepted.** A job's result accepted during a step cleared the job at once, so the step's response ended the turn as an answer before the model had read the result. An empty message still clears its sender on accept, since it may never be delivered. `stop_command` on a job that has ended but whose message waits says so instead of failing, and a start reports a lost job only once.
-- **A response with no message ends the turn with an empty one.** Luna sometimes answers with reasoning alone. That saved nothing, so the turn's end never reached the stream and a restart ran it again. The adapter leaves the empty message out of the model's input, and `jen @<name>` ends on an empty answer, saying so.
-- **After a note, the last report wakes the agent even when it's empty.** Otherwise an agent whose last sub-agent replied empty hung for good. This supersedes in part JEN-12's rule that an empty reply never wakes its parent.
-- **`run_command`'s result says not to rerun the command or run anything to wait for it, and to end the turn.** Luna still does both often, so workspace tasks cost about twice `main`'s tokens. Whether a command should wait briefly before becoming a job is an open question in `edda/plan.md`; the maintainer kept every command a job at once on 2026-12-02.
-- **`wait` stays** (decision 9).
-- **The evaluation settles once no running agent last ended a turn in a note**, so a stopped or deleted one holds nothing open. `delegated-build`'s root has `spawn` and `workspace`, its prompt says the sub-agent can't see the owner's message, and its check counts a reply in a `wait` result.
+- **A sender is outstanding until its message is delivered, not accepted.** A job's result accepted during a step cleared the job at once, so the step's response ended the turn before the model had read the result. An empty message still clears its sender on accept, since it may never be delivered. `stop_command` on a job that has ended but whose message waits says so instead of failing, and a start reports a lost job only once.
+- **A response with no message ends the turn with an empty one.** Luna sometimes answers with reasoning alone. That saved nothing, so the turn's end never reached the stream and a restart ran it again. The adapter leaves the empty message out of the model's input, and `jen @<name>` ends on an empty reply, saying so.
+- **An empty message that ends an agent's last work sends its parent an empty reply.** Without it, a parent told its sub-agent was working waited on it for good.
+- **The evaluation's `meanwhile` message is sent once any agent in the run's tree has started a command**, so `sub-busy`'s question reaches the sub-agent while its command runs.

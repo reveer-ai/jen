@@ -20,23 +20,23 @@ The route SHALL answer `403` to an agent whose grant lacks `workspace`, `404` to
 - **THEN** it gets `200` with `timedOut` true after about 600 seconds
 
 ### Requirement: An agent with the grant is offered run_command
-An agent whose grant has `workspace` SHALL be offered `run_command`, taking `command` and an optional `timeout` in seconds. It SHALL start the command as a job: record the job as outstanding, post the command to the command route with the agent's own token, and return at once with the job's ID, `job-<n>`, numbered from 1 for each agent, without waiting for the answer.
+An agent whose grant has `workspace` SHALL be offered `run_command`, taking `command`, an optional `timeout` in seconds and an optional `background`. It SHALL start the command as a job, `job-<n>`, numbered from 1 for each agent: record the job as outstanding, and post the command to the command route with the agent's own token. In the foreground, the call SHALL be held open on the job, as `agent-loop` says. With `background` true, it SHALL return at once, saying the job started in the background, that its output comes as a message from the job, and not to run it again. A `background` that isn't a boolean SHALL fail the call, starting nothing.
 
 #### Scenario: A successful command
 - **WHEN** the model calls `run_command` with `echo hi`
-- **THEN** the result names a job at once, and the job's message gives exit code 0 and the output `hi`
+- **THEN** the call's result gives exit code 0 and the output `hi`
 
 #### Scenario: A cut
 - **WHEN** the runtime answers a job's command with `cut`
 - **THEN** the job's message ends with the full size and the file's path
 
-#### Scenario: A job starts
-- **WHEN** the model calls `run_command` with `sleep 30` for the agent's first job
-- **THEN** the result is returned at once, names `job-1`, and says its result will arrive as a message from `job-1`
+#### Scenario: A job in the background
+- **WHEN** the model calls `run_command` with `sleep 30` and `background` true, for the agent's first job
+- **THEN** the result is returned at once: `Started job-1 in the background. Its output comes to you as a message from job-1 once it ends. Don't run it again.`
 
 #### Scenario: Two jobs run at the same time
 - **WHEN** the model calls `run_command` with `sleep 5` and then again with `sleep 5`, in one response
-- **THEN** both jobs' messages arrive within about 5 seconds of the first call
+- **THEN** both calls are answered within about 5 seconds of the first call
 
 #### Scenario: A refusal
 - **WHEN** the runtime refuses the command
@@ -54,11 +54,11 @@ An agent whose grant has `workspace` SHALL be offered `run_command`, taking `com
 - **THEN** nothing is sent to the runtime, and the result names `write_file`
 
 ### Requirement: run_command's description says how the workspace works
-`run_command`'s description SHALL say that each command runs in bash in the home directory, which persists, with no network and no way to install anything; that it starts a job and returns at once, and the job's result arrives later as a message; that jobs run at the same time, so dependent commands are chained with `&&`; that the timeout defaults to 10 minutes and is at most 60; that a process meant to keep running, such as a server, goes in the background with its output redirected; that output is capped at about 8 KB, so large output belongs in a file, and output cut anyway is saved whole; and that a command is limited to 64 KB as sent, escaping included, so files are written with `write_file`.
+`run_command`'s description SHALL say that each command runs in bash in the home directory, which persists, with no network and no way to install anything; that the call returns the command's exit code and output once it ends, unless a message arrives first, when the command carries on in the background and its output comes as a message from its job; that `background` returns at once, to carry on with other work while it runs; that commands in one response run at the same time, so dependent commands are chained with `&&`; that the timeout defaults to 10 minutes and is at most 60; that a process meant to keep running, such as a server, is started detached with `&` and its output redirected; that output is capped at about 8 KB, so large output belongs in a file, and output cut anyway is saved whole; that a command is limited to 64 KB as sent, escaping included, so files are written with `write_file`; and that `stop_command` kills a job.
 
 #### Scenario: The model is told the limits
 - **WHEN** an agent with `workspace` calls the model
-- **THEN** `run_command`'s description says its result arrives as a message, names `&&`, the 10-minute default, the 60-minute maximum, the 8 KB output cap, the 64 KB command limit and `write_file`
+- **THEN** `run_command`'s description says a message moves the command to the background, names `background`, `&&`, the 10-minute default, the 60-minute maximum, the 8 KB output cap, the 64 KB command limit and `write_file`
 
 ## ADDED Requirements
 
@@ -89,7 +89,7 @@ The command route SHALL answer `429` to a command while 16 commands from the sam
 - **THEN** the new command runs
 
 ### Requirement: A job's result arrives as a message from the job
-When the command route answers a job's command, the agent SHALL accept a message from `job-<n>` into its inbox. Its text SHALL name the command and give its exit code and output, or say it was killed by its timeout. When the output was cut, it SHALL give the full size and the file that holds it.
+When the command route answers a job's command, the agent SHALL accept a message from `job-<n>` into its inbox, which answers the job's held call in the foreground and is delivered as any message in the background. Its text SHALL name the command and give its exit code and output, or say it was killed by its timeout. When the output was cut, it SHALL give the full size and the file that holds it.
 
 #### Scenario: A job that exits
 - **WHEN** `job-1`, running `echo hi; exit 3`, ends

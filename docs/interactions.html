@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="describes" content="src/agent/loop.ts src/agent/delegation.ts src/agent/model/port.ts scripts/eval/tasks.ts scripts/eval/run.ts scripts/eval/results.ts">
-<meta name="checked" content="2026-12-02">
+<meta name="checked" content="2026-12-03">
 <title>jen Agent Interactions</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -59,7 +59,7 @@ svg { display: block; width: 100%; height: auto; margin: 0 auto; }
 .row .a { font: 600 12px var(--mono); }
 .row .x { overflow-wrap: anywhere; }
 .row .x .q { color: var(--muted); }
-.row.result .x, .row.said .x, .row.note .x { color: var(--muted); font-size: 0.92rem; }
+.row.result .x, .row.said .x { color: var(--muted); font-size: 0.92rem; }
 .kind { font: 500 11px var(--mono); color: var(--accent); margin-right: 6px; }
 .kind.reply { color: var(--ok); }
 .kind.err { color: var(--warn); }
@@ -118,8 +118,8 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
 
   <ul class="key">
     <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>message_sub_agent</code>. Green arrows are replies going up: an agent answers its parent by ending its turn, and its final text is the reply.</li>
-    <li>A turn that ends while a sub-agent or job is outstanding ends in a note, which goes nowhere: the agent is waiting for what it started. Its answer comes with the first turn that ends with nothing outstanding.</li>
-    <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. Its result arrives later as a message from it. After a delivery that leaves anything outstanding, a message from the runtime names what is.</li>
+    <li>A reply sent while a sub-agent or job the agent started is still outstanding is marked working: its parent keeps waiting on it until a reply that isn't.</li>
+    <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. Its result is the call's result, unless a message arrives first: then the call returns, the job carries on in the background, and its result arrives later as a message from it. After a delivery that leaves anything outstanding, a message from the runtime names what is.</li>
     <li>A parent can also call <code>wait</code>. The loop answers it with the messages that have arrived, and says what's still outstanding.</li>
     <li>A node shows what that agent is doing as of the current step: thinking (its model is being called), calling a tool, waiting, or done with its turn.</li>
   </ul>
@@ -152,10 +152,6 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
         step.job = /^job-\d+$/.test(step.from);
         if (step.from === parent[me]) step.flow = { from: step.from, to: me, up: false };
         else if (step.from !== "runtime" && !step.job) step.flow = { from: step.from, to: me, up: true };
-      } else if (it.type === "message" && it.note) {
-        // A turn that ends while something is outstanding ends in a note, which goes nowhere.
-        step.kind = "note";
-        step.text = it.text;
       } else if (it.type === "message") {
         // The turn's final text is the reply: nothing after it in the same response calls a tool.
         const next = items.slice(i + 1).find((x) => x.agent === me && x.kind === "item");
@@ -195,7 +191,6 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
       if (k === "call") st[s.agent] = s.tool === "wait" ? { label: "waiting", cls: "waiting" } : { label: `calling ${s.tool}`, cls: "" };
       if (k === "result" && s.tool === "wait") st[s.agent] = { label: "thinking…", cls: "" };
       if (k === "reply") st[s.agent] = { label: "turn done", cls: "idle" };
-      if (k === "note") st[s.agent] = { label: "waiting", cls: "waiting" };
       if (k === "error") st[s.agent] = { label: "model error", cls: "error" };
     });
     return st;
@@ -246,7 +241,6 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
       if (s.kind === "in") what = s.from === "runtime" ? `<span class="kind err">from runtime</span>` : s.job ? `<span class="kind">from ${esc(s.from)}</span>` : s.flow && s.flow.up ? `<span class="kind reply">reply from ${esc(name(s.from))}</span>` : `<span class="kind">from ${esc(name(s.from))}</span>`;
       if (s.kind === "reply") what = `<span class="kind reply">replies to ${esc(name(p.parent[s.agent]))}</span>`;
       if (s.kind === "said") what = `<span class="kind">says, to no one</span>`;
-      if (s.kind === "note") what = `<span class="kind">notes</span>`;
       if (s.kind === "call") what = s.tool === "message_sub_agent" ? `<span class="kind">message_sub_agent → ${esc(s.to)}</span>` : `<span class="kind">${esc(s.tool)}</span>`;
       if (s.kind === "result") what = `<span class="kind">${esc(s.tool || "result")} =</span>`;
       if (s.kind === "error") what = `<span class="kind err">error</span>`;
@@ -290,10 +284,9 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
 
     const who = name(s.agent);
     const lines = {
-      in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} something only it saw.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
+      in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} what's still outstanding, or something only it saw.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
       reply: `${who} ends its turn, and its final text goes to ${name(p.parent[s.agent])} as the reply.`,
       said: `${who} writes text in the same response as a tool call, so it reaches no one.`,
-      note: `${who} ends its turn while something it started is outstanding, so its text is a note and reaches no one.`,
       call: s.tool === "wait" ? `${who} waits for what it started.` : s.tool === "message_sub_agent" ? `${who} sends a message to ${s.to}.` : `${who} calls ${s.tool}.`,
       result: s.tool === "wait" ? `${who}'s wait returns what arrived, and what's still outstanding.` : `${s.tool || "A tool"} returns to ${who}.`,
       error: `${who}'s model call failed.`,

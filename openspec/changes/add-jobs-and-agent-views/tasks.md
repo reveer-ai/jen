@@ -1,6 +1,6 @@
 # Tasks
 
-Groups 1 to 9 build build A, with `wait` kept. Group 10 evaluates it. Group 11 removes `wait` in a commit of its own, and keeps that commit only if its evaluation holds up.
+Groups 1 to 9 build build A, with `wait` kept. Group 10 evaluates it. Group 11 removes `wait` in a commit of its own, and keeps that commit only if its evaluation holds up. Group 12 reworks build A into the final design: commands held until their result, and replies marked working in place of notes (see `edda/decisions.md`, 2026-12-03).
 
 ## 1. Urgent messages go
 
@@ -63,6 +63,18 @@ Groups 1 to 9 build build A, with `wait` kept. Group 10 evaluates it. Group 11 r
 
 - [x] 11.1 In a commit of its own: remove `wait` from the loop, the store and the instructions, add its removal to this change's `agent-loop`, `agent-store` and `agent-delegation` deltas, and update `docs/`. Verify `npm run check` and the live checks pass.
 - [x] 11.2 Run `npm run eval -- --build HEAD --against HEAD~1 --model openai/gpt-6-luna` with every task, and commit the results. Verify by the report: keep the commit if no task is worse than build A, and otherwise revert it and record in the design and `edda/decisions.md` why `wait` stays.
+
+## 12. Held commands and working replies
+
+- [x] 12.1 Hold a foreground `run_command` call on its job in `src/agent/loop.ts` and `store.ts`, answered by the job's message or moved to the background by any non-empty message first, and add `background` to `run_command` in `src/agent/workspace.ts`. Held calls survive a restart, and a lost job answers its own. Verify with `loop.test.ts`, `store.test.ts` and `workspace.test.ts`: the job ends first, a message arrives first, one of two has ended, an empty message, a restart, and two commands in one response.
+- [x] 12.2 Offer `wait` to an agent with `spawn` or `workspace`, and rewrite the instructions in `src/agent/delegation.ts` for replies and `wait`. Verify with `delegation.test.ts`.
+- [x] 12.3 Remove notes: every turn's final text is a reply, in `src/agent/store.ts`, `loop.ts`, `model/port.ts`, `model/replies.ts`, the view and `src/cli/follow.ts`. Verify with their tests.
+- [x] 12.4 Mark a reply working while anything is outstanding, keep its sender outstanding in the parent until a reply that isn't, and send an empty reply when a parent told the agent is working should hear it no longer is, including when an empty message ends the agent's last work. Carry `working` on `POST /messages` and on the stream's `synced` events, and have `jen` say when the root is still working. Verify with `store.test.ts`, `loop.test.ts`, `server.test.ts`, `api.test.ts` and `follow.test.ts`.
+- [x] 12.5 Follow each delivery's and `wait`'s status line with the line that says to answer a message now, in one wording for any agent's message, and say the same in the moved result. Verify with `loop.test.ts`.
+- [x] 12.6 Settle evaluation runs on the agents' working flags, send a task's `meanwhile` once any agent has started a command, and add the `background`, `sub-busy`, `start` and `instruction` tasks. Verify with `run.test.ts` and `tasks.test.ts`.
+- [x] 12.7 Evaluate against `main` on Luna, and commit every run. Verify no task is worse than `main` by the report's comparison.
+- [x] 12.8 Bring this change's proposal, design and specs, `docs/` and `edda/` up to the final design. Verify `openspec validate` passes, and read each docs view against the design.
+- [ ] 12.9 Run `npm run check`, `npm test` and the live checks the change touches. Verify all pass.
 
 ## Workflow follow-up
 

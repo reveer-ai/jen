@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Delegation tools follow the grant
-The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` (each taking an ID), and `wait`, only when its grant has `spawn`. It SHALL offer `run_command`, `stop_command`, `read_file`, `write_file` and `edit_file`, the workspace tools, only when its grant has `workspace`, and `publish_ui` as `agent-ui` gives it. An agent with neither SHALL be offered no tools. Each tool other than `message_sub_agent`, `view_sub_agent` and `wait` SHALL call the matching runtime route with the agent's own token and return the runtime's answer.
+The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` (each taking an ID) only when its grant has `spawn`. It SHALL offer `run_command`, `stop_command`, `read_file`, `write_file` and `edit_file`, the workspace tools, only when its grant has `workspace`, `wait` when its grant has either, and `publish_ui` as `agent-ui` gives it. An agent with neither SHALL be offered no tools. Each tool other than `message_sub_agent`, `view_sub_agent` and `wait` SHALL call the matching runtime route with the agent's own token and return the runtime's answer.
 
 #### Scenario: Agent with spawn
 - **WHEN** an agent whose grant has `spawn` and not `workspace` calls the model
@@ -9,7 +9,7 @@ The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list
 
 #### Scenario: Agent with workspace only
 - **WHEN** an agent whose grant has `workspace` and not `spawn` calls the model
-- **THEN** the model is offered the workspace tools, and `publish_ui` if it's a root, and no other tool
+- **THEN** the model is offered the workspace tools and `wait`, and `publish_ui` if it's a root, and no other tool
 
 #### Scenario: Agent with both
 - **WHEN** an agent whose grant has `spawn` and `workspace` calls the model
@@ -26,19 +26,22 @@ The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a grant), `list
 ### Requirement: The agent is told how to work in a tree
 The agent SHALL send the model system instructions saying:
 - that it's in a tree of agents, who its parent is, and its grant
-- that it ends its turn when it has nothing to do, and any message wakes it again
-- that a turn ending while a job or sub-agent is outstanding is a note, which reaches no one
-- that a turn ending with nothing outstanding is its only reply to its parent, even when asked to send something, and is a finished result or a question only the parent can answer
-- that its parent's messages have no sender line, and `runtime` reports on the tree and on what's still outstanding
+- that it works in turns, and a turn ending without a tool call is its reply, the only way to answer its parent, even when asked to send something
+- to end its turn only with a complete result, the answer to a question its parent asked, or a question only its parent can answer; to call `wait` rather than end its turn to wait for what it started, when it's offered `wait`; to say so when more is coming from work still running; and to end its turn with an empty reply when the messages that woke it need nothing
+- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` reports on the tree and on what's still outstanding
 - that every message costs a model call, so it never acknowledges
 
 #### Scenario: Instructions on every call
 - **WHEN** the agent calls the model
 - **THEN** the call carries the instructions, and they say whether its parent is the user or the agent that started it
 
-#### Scenario: Notes are explained
+#### Scenario: Waiting is explained
+- **WHEN** an agent with `workspace` and not `spawn` calls the model
+- **THEN** its instructions say to call `wait` for a command it started, and to carry on with other work while a job runs in the background
+
+#### Scenario: No notes
 - **WHEN** any agent calls the model
-- **THEN** its instructions say that a turn ended while work is outstanding reaches no one
+- **THEN** its instructions don't mention notes
 
 ### Requirement: An agent with spawn is told how to delegate
 The instructions of an agent whose grant has `spawn` SHALL also say:
@@ -50,7 +53,7 @@ The instructions of an agent whose grant has `spawn` SHALL also say:
 
 #### Scenario: Instructions without spawn
 - **WHEN** an agent without `spawn` calls the model
-- **THEN** its instructions don't mention `message_sub_agent`, `view_sub_agent` or `wait`
+- **THEN** its instructions don't mention `message_sub_agent` or `view_sub_agent`, and mention `wait` only if it has `workspace`
 
 #### Scenario: No urgency
 - **WHEN** an agent with `spawn` calls the model
@@ -68,7 +71,7 @@ An agent whose grant has `spawn` SHALL be offered a `message_sub_agent` tool tak
 - **THEN** the message is posted with `text` alone in its body, and the input schema it was offered has `to` and `text` only
 
 ### Requirement: The agent records which sub-agents owe it a reply
-A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it is delivered to the parent, or an empty one is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before it posts the message, and SHALL remove that record if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
+A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it not marked working is delivered to the parent, or an empty one not marked working is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before it posts the message, and SHALL remove that record if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
 
 #### Scenario: A send records the debt first
 - **WHEN** the model calls `message_sub_agent` to sub-agent `a1`, and `a1`'s reply is accepted before the runtime answers the send
@@ -104,11 +107,11 @@ A sub-agent SHALL owe its parent a reply from the time the parent sends it a mes
 - **THEN** nothing is read, and the result starts with `Error:`
 
 ### Requirement: The view renders a conversation for a model
-The view SHALL render each item as one line, starting with its position in brackets: a message as its sender and text, the parent shown as `parent` and the sub-agent's own text as its ID, with `(note)` after a note's ID. A tool call SHALL be shown as an arrow, its name and its input summarized. Tool results SHALL be left out. Text past 200 characters SHALL be cut. When older items exist, the result SHALL end by saying to call again with `before` set to the first position shown.
+The view SHALL render each item as one line, starting with its position in brackets: a message as its sender and text, the parent shown as `parent` and the sub-agent's own text as its ID. A tool call SHALL be shown as an arrow, its name and its input summarized. Tool results SHALL be left out. Text past 200 characters SHALL be cut. When older items exist, the result SHALL end by saying to call again with `before` set to the first position shown.
 
 #### Scenario: A sub-agent at work
-- **WHEN** `a2`'s conversation holds its parent's task, a `run_command` call for `npm test`, its result, a note, and a message from `job-1`
-- **THEN** the view shows, one line each with positions, `parent:` and the task, `→ run_command npm test`, `a2 (note):` and the note, and `job-1:` and its message, and no line for the tool result
+- **WHEN** `a2`'s conversation holds its parent's task, a `run_command` call for `npm test`, its result, its own reply, and a message from `job-1`
+- **THEN** the view shows, one line each with positions, `parent:` and the task, `→ run_command npm test`, `a2:` and the reply, and `job-1:` and its message, and no line for the tool result
 
 #### Scenario: Long text
 - **WHEN** a message in the conversation is 5,000 characters long
