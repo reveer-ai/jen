@@ -18,6 +18,9 @@ export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
   // result that's a job leaves the call open until the job ends.
   run(input: Json, signal: AbortSignal): Promise<string | Held>;
+  // Undoes what a run a stop cut short may have left half done, once the
+  // call has been answered as interrupted.
+  interrupted?(input: Json): void;
 }
 
 // A tool's result that's still to come: the job whose message answers it.
@@ -34,7 +37,7 @@ export const MOVED = (job: string) => `This command is still running, as ${job},
 export const WAIT: ToolSpec = {
   name: "wait",
   description:
-    "Wait for the next messages to arrive, and get them. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to or a job you started. Any message ends the wait: a reply, a job's result, a message from your parent, or one from the runtime. Call it again if you're still waiting on others.",
+    "Wait for the next messages to arrive. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to or a job you started. Any message ends the wait: a reply, a job's result, a message from your parent, or one from the runtime. The messages follow its result. Call it again if you're still waiting on others.",
   inputSchema: { type: "object", properties: {} },
 };
 
@@ -42,7 +45,9 @@ export const INTERRUPTED = "Error: interrupted before its result was saved, so w
 export const NOT_RUN_STOPPED = "Error: not run, because the agent was stopped first. Call it again if it's still wanted.";
 export const WAITED = "Error: you already waited in this batch.";
 export const STILL_WORKING = (ids: readonly string[]) => `Still working: ${ids.join(", ")}.`;
-export const ALL_REPLIED = "Every sub-agent and job you started has reported back. End your turn with your result for your parent.";
+export const ALL_REPLIED = "Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.";
+// A wait's result when messages ended it and something is still outstanding.
+export const ARRIVED = "Messages arrived. They follow.";
 export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is outstanding.";
 // A job's message when it ended without the runtime's answer.
 export const jobEnded = (command: string, reason: string) => `\`${command}\` ended without a result: ${reason}.`;
@@ -90,9 +95,21 @@ export interface AgentOptions {
   delays?: readonly number[];
   // How long one post may take before it counts as failed.
   postDeadline?: number;
+  // How long after a post fails every retry the outbox is tried again, and
+  // after a failed ask the sub-agents are asked about again.
+  later?: number;
+  // What each of these sub-agents, which owe the agent a reply, says if it
+  // can't give one, being stopped or gone. Rejects if the runtime can't say.
+  // Asked as the agent starts and every later after.
+  unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
 }
 
 export const POST_DEADLINE_MS = 60_000;
+// An outbox entry that fails every retry is tried again this often, and the
+// sub-agents that owe a reply are asked about this often, so a reply reaches a
+// parent waiting on it, and a sub-agent that can't reply is found, even when
+// nothing else happens here.
+export const LATER_MS = 60_000;
 
 // Emits "saved" after each save, "failure" with the message of each failed
 // model call, "gaveUp" with a root's notice that it stopped trying after its
@@ -111,6 +128,7 @@ export class Agent extends EventEmitter {
   #unsent?: string;
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
+  #asking: Promise<void> = Promise.resolve();
 
   constructor(options: AgentOptions) {
     super();
@@ -154,12 +172,49 @@ export class Agent extends EventEmitter {
     const calls = this.#order(outstandingCalls(store.load())).filter((call) => !held.has(call.id));
     if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
       calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
+      // A batch's calls run one at a time, so only the first can have started.
+      const cut = calls[0];
+      if (cut !== undefined) this.#o.tools.find((t) => t.name === cut.name)?.interrupted?.(cut.input);
     }
     // A job whose message already waits in the inbox reported before the
     // stop, or was reported lost at an earlier start.
     const reported = new Set(store.inbox().map((m) => m.from));
     for (const job of store.owed().filter(isJob)) if (!reported.has(job.id)) store.accept({ from: job.id, text: jobEnded(job.label!, LOST) });
     this.#started = true;
+    this.#kick();
+    this.#asking = this.#ask();
+  }
+
+  // Asks about the sub-agents that owe a reply as the agent starts, and
+  // again every minute, since one can stop or go without a word: with the
+  // agent, from above, or with a notice that was lost. A failed ask is simply
+  // made again a minute later.
+  async #ask() {
+    const { unreachable, later = LATER_MS } = this.#o;
+    if (!unreachable) return;
+    try {
+      await this.#askOnce(unreachable);
+    } catch {
+      // Asked again below.
+    }
+    if (Number.isFinite(later)) setTimeout(() => void this.#ask(), later).unref();
+  }
+
+  // Saves a message from each sub-agent that owes a reply and can't give it,
+  // stopped or gone, unless it no longer owes one or a message from it that
+  // ends its debt already waits. Like a lost job's message, it doesn't end a
+  // hold.
+  async #askOnce(unreachable: NonNullable<AgentOptions["unreachable"]>) {
+    const { store } = this.#o;
+    const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
+    if (owing.length === 0) return;
+    const found = await unreachable(owing);
+    const still = new Set(store.owed().map((o) => o.id));
+    const ending = new Set(store.inbox().filter((m) => !m.working).map((m) => m.from));
+    const told = found.filter((m) => still.has(m.from) && !ending.has(m.from));
+    for (const m of told) store.accept(m);
+    if (told.length === 0) return;
+    this.emit("saved");
     this.#kick();
   }
 
@@ -181,9 +236,10 @@ export class Agent extends EventEmitter {
     this.#kick();
   }
 
-  // Resolves once the loop has nothing left to do and the outbox nothing it
-  // can post.
+  // Resolves once the first ask about sub-agents is done, the loop has nothing
+  // left to do, and the outbox nothing it can post.
   async idle(): Promise<void> {
+    await this.#asking;
     await this.#loop;
     await this.#outbox;
   }
@@ -288,17 +344,18 @@ export class Agent extends EventEmitter {
     return true;
   }
 
-  // Answers a wait from the inbox once it holds a non-empty message, or once
-  // nothing is outstanding. Returns whether it answered.
+  // Answers a wait once the inbox holds a non-empty message, or once nothing
+  // is outstanding, and delivers the inbox after it, so a message reaches the
+  // model as a message however it arrives. Returns whether it answered.
   #answer(call: ToolCall): boolean {
     const { store, parent } = this.#o;
     if (store.owed().length > 0 && !hasMessage(store)) return false;
-    store.answerWait(call.id, parent, (messages) => {
-      const owed = store.owed().map((o) => o.id);
-      const status = owed.length > 0 ? this.#status(STILL_WORKING(owed), store.owed(), messages) : messages.length > 0 ? ALL_REPLIED : NOTHING_TO_WAIT_FOR;
-      const shown = messages.map(({ from, text }) => (from === parent ? text : text === "" ? `From: ${from}` : `From: ${from}\n\n${text}`));
-      return [...shown, status].join("\n\n---\n\n");
-    });
+    store.answerWait(
+      call.id,
+      parent,
+      (messages, owed) => (messages.length === 0 ? NOTHING_TO_WAIT_FOR : owed.length > 0 ? ARRIVED : ALL_REPLIED),
+      (owed, messages) => this.#status(outstanding(owed), owed, messages),
+    );
     this.#saved();
     return true;
   }
@@ -349,14 +406,15 @@ export class Agent extends EventEmitter {
   }
 
   // Posts the outbox to the parent, in order, unless a post is under way. An
-  // entry that fails every retry stays, and the next save or start tries again.
+  // entry that fails every retry stays, and is tried again after later,
+  // or at the next save or start if that comes first.
   #post() {
     if (this.#posting || !this.#o.post) return;
     this.#outbox = this.#drain();
   }
 
   async #drain() {
-    const { store, post, delays, postDeadline = POST_DEADLINE_MS } = this.#o;
+    const { store, post, delays, postDeadline = POST_DEADLINE_MS, later = LATER_MS } = this.#o;
     this.#posting = true;
     try {
       for (let next = store.outbox()[0]; next !== undefined; next = store.outbox()[0]) {
@@ -366,8 +424,9 @@ export class Agent extends EventEmitter {
             break;
           } catch (error) {
             if (failures === delays.length) {
-              this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is sent again after my next step or start. Error: ${message(error)}.`;
+              this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is tried again every minute. Error: ${message(error)}.`;
               this.emit("notice", this.#unsent);
+              if (Number.isFinite(later)) setTimeout(() => this.#post(), later).unref();
               return;
             }
             await new Promise((resolve) => setTimeout(resolve, delays[failures]!));

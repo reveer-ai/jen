@@ -81,10 +81,17 @@ export interface Store {
   // they're dropped. A message from parent records a reply owed, in the same
   // transaction.
   deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string): number;
-  // Saves the result of the wait call callId, rendered from every inbox
-  // message, and clears the inbox, in one transaction. A message from parent
-  // records a reply owed, in the same transaction.
-  answerWait(callId: string, parent: string | undefined, render: (messages: Inbound[]) => string): void;
+  // Answers the wait call callId, then delivers every inbox message, empty
+  // ones too, in arrival order, then, when anything is still outstanding, the
+  // message from "runtime" that status renders, all in one transaction. The
+  // call's result is rendered from the messages and what's outstanding after
+  // them. A message from parent records a reply owed, in the same transaction.
+  answerWait(
+    callId: string,
+    parent: string | undefined,
+    render: (messages: Inbound[], owed: Owed[]) => string,
+    status: (owed: Owed[], messages: Inbound[]) => string,
+  ): void;
   // Removes every empty message from the inbox. When nothing is outstanding
   // any more and the parent was told this agent is working, also queues an
   // empty reply that says it no longer is, and returns true.
@@ -275,13 +282,16 @@ export function openStore(path: string): Store {
         return messages.length + 1;
       });
     },
-    answerWait(callId, parent, render) {
+    answerWait(callId, parent, render, status) {
       transaction(() => {
         const messages = inbox();
         for (const { from, working } of messages) if (!working) deleteOwed.run(from);
-        saveItem({ type: "tool_result", callId, output: render(messages) });
+        const outstanding = owed();
+        saveItem({ type: "tool_result", callId, output: render(messages, outstanding) });
+        for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });
         owing(messages, parent);
         clearInbox.run();
+        if (messages.length > 0 && outstanding.length > 0) saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
       });
     },
     dropEmpty: () =>

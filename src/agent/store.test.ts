@@ -200,15 +200,42 @@ describe("a delivery ends with what's outstanding", () => {
   });
 });
 
-describe("the inbox can be delivered as a wait's result", () => {
-  test("the result shows every message, and the inbox is empty", () => {
+describe("a wait is answered, and the inbox delivered after it", () => {
+  test("the result comes first, then every message, empty ones too, then the status while anything is outstanding", () => {
     const store = openStore(path);
+    store.owe("a1");
+    store.owe("a2");
+    store.owe("a3");
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "a1", text: "first" });
     store.accept({ from: "a2", text: "" });
-    store.answerWait("w1", undefined, (messages) => messages.map((m) => `${m.from}:${m.text}`).join("|"));
-    expect(store.load().at(-1)).toEqual({ type: "tool_result", callId: "w1", output: "a1:first|a2:" });
+    store.answerWait(
+      "w1",
+      undefined,
+      (messages, owed) => `${messages.map((m) => m.from).join(",")} / ${owed.map((o) => o.id).join(",")}`,
+      (owed) => `still: ${owed.map((o) => o.id).join(",")}`,
+    );
+    expect(store.load()).toEqual([
+      { type: "tool_call", id: "w1", name: "wait", input: {} },
+      { type: "tool_result", callId: "w1", output: "a1,a2 / a3" },
+      { type: "message", role: "user", from: "a1", text: "first" },
+      { type: "message", role: "user", from: "a2", text: "" },
+      { type: "message", role: "user", from: "runtime", text: "still: a3" },
+    ]);
     expect(store.inbox()).toEqual([]);
+    store.close();
+  });
+
+  test("with nothing outstanding after the messages, no status follows them", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
+    store.accept({ from: "a1", text: "done" });
+    store.answerWait("w1", undefined, () => "all", () => "status");
+    expect(store.load().slice(1)).toEqual([
+      { type: "tool_result", callId: "w1", output: "all" },
+      { type: "message", role: "user", from: "a1", text: "done" },
+    ]);
     store.close();
   });
 
@@ -217,9 +244,14 @@ describe("the inbox can be delivered as a wait's result", () => {
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "a1", text: "first" });
     expect(() =>
-      store.answerWait("w1", undefined, () => {
-        throw new Error("render failed");
-      }),
+      store.answerWait(
+        "w1",
+        undefined,
+        () => {
+          throw new Error("render failed");
+        },
+        status,
+      ),
     ).toThrow("render failed");
     expect(store.inbox()).toHaveLength(1);
     expect(store.load()).toHaveLength(1);
@@ -245,7 +277,7 @@ describe("the store records whether a reply to the parent is owed", () => {
     const store = openStore(path);
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "p1", text: "stop and report" });
-    store.answerWait("w1", "p1", () => "x");
+    store.answerWait("w1", "p1", () => "x", status);
     expect(store.replyOwed()).toBe(true);
     store.close();
   });
@@ -324,7 +356,7 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     store.deliver(undefined, status);
     expect(store.owed()).toEqual([{ id: "a1" }]);
     store.accept({ from: "a1", text: "still going", working: true });
-    store.answerWait("w1", undefined, () => "x");
+    store.answerWait("w1", undefined, () => "x", status);
     expect(store.owed()).toEqual([{ id: "a1" }]);
     store.accept({ from: "a1", text: "BUILD: 42" });
     store.deliver(undefined, status);

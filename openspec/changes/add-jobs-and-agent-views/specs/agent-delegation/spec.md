@@ -28,7 +28,7 @@ The agent SHALL send the model system instructions saying:
 - that it's in a tree of agents, who its parent is, and its grant
 - that it works in turns, and a turn ending without a tool call is its reply, the only way to answer its parent, even when asked to send something; and that ending its turn doesn't stop what it started, which wakes it when it reports
 - to end its turn when it has a complete result, the answer to a question its parent asked, as soon as it has it, even while other work runs, or a question only its parent can answer; to call `wait` only when it has nothing for its parent yet and can't go on until what it started reports, when it's offered `wait`; to say so when more is coming from work still running; and to end its turn with an empty reply when the messages that woke it need nothing
-- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` reports on the tree and on what's still outstanding
+- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` says what's still outstanding
 - that every message costs a model call, so it never acknowledges
 
 #### Scenario: Instructions on every call
@@ -49,7 +49,7 @@ The instructions of an agent whose grant has `spawn` SHALL also say:
 - to call `wait` when it can't go on, and leave delegated work alone meanwhile
 - to look at a sub-agent's work with `view_sub_agent` only when it needs to know how the work is going, never as a way of waiting
 - to ask its parent first for anything only the parent knows
-- to restart a sub-agent the runtime says stopped, or delete it and do without it
+- to restart a sub-agent that says it has stopped, if it still needs its work, or delete it and do without it
 
 #### Scenario: Instructions without spawn
 - **WHEN** an agent without `spawn` calls the model
@@ -90,6 +90,17 @@ A sub-agent SHALL owe its parent a reply from the time the parent sends it a mes
 - **THEN** `a1` doesn't owe a reply
 
 ## ADDED Requirements
+
+### Requirement: Stopping, starting and deleting act only on the agent's own sub-agents
+Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_agent` SHALL look its ID up through the runtime and go on only if that agent's parent is this agent. One that fails the check, or whose lookup the runtime answers `404`, SHALL call nothing else and fail with `Error: you have no sub-agent <id>. To answer your parent, end your turn with your reply.` The runtime lets an agent act on any descendant, but only a sub-agent's parent waits on it, so stopping a grandchild would leave its parent waiting for good.
+
+#### Scenario: Stopping a grandchild
+- **WHEN** a root's model calls `stop_agent` with the ID of its sub-agent's sub-agent
+- **THEN** nothing is stopped, and the call's result is the no-sub-agent error
+
+#### Scenario: Stopping a sub-agent
+- **WHEN** a root's model calls `stop_agent` with its sub-agent's ID
+- **THEN** the runtime stops the sub-agent, and the call's result is the runtime's answer
 
 ### Requirement: An agent views a sub-agent's conversation
 `view_sub_agent` SHALL take `id` and an optional `before`, a position. It SHALL read the sub-agent's conversation through the runtime, newest last, backwards from `before` or from the end, until its rendering reaches about 8 KB, and return that rendering. It SHALL fail like `message_sub_agent` for anyone but a direct sub-agent.
