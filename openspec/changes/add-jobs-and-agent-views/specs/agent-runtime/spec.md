@@ -92,4 +92,4 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 
 ### Requirement: The runtime tells a started agent its sub-agents are stopped
 **Reason**: An agent started again could keep waiting for good on a sub-agent stopped with it, whichever way the runtime sent the notice: from `runtime`, which cleared nothing, or from each child, which a start by a read of the conversation skipped and a failed send lost. An agent now asks about the sub-agents that owe it a reply as it starts.
-**Migration**: None. A sub-agent that owes a reply and is stopped or gone says so as the agent starts (`agent-loop`, "A start finds the sub-agents that owe a reply and can't give it").
+**Migration**: None. A sub-agent that owes a reply and is stopped or gone says so as the agent starts, or within a minute, or within a minute (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it").

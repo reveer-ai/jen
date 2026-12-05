@@ -1335,8 +1335,47 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     };
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", later: 10, unreachable });
     a.start();
+    await vi.waitFor(() => expect(store.inbox()).toEqual([stopped]));
+    expect(tries).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a sub-agent that stops while the agent runs is asked about again, and its message ends an open wait", async () => {
+    store.save([user("go"), call("w1", "wait")]);
+    store.owe(stopped.from);
+    let gone = false;
+    const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], { wait: true, later: 10, unreachable: async () => (gone ? [stopped] : []) });
+    a.start();
     await a.idle();
-    expect(tries).toBe(2);
-    expect(store.inbox()).toEqual([stopped]);
+    expect(store.owed()).toEqual([{ id: stopped.from }]);
+    gone = true;
+    await vi.waitFor(() => expect(store.load()).toContainEqual(result("w1", ALL_REPLIED)));
+    await a.idle();
+    expect(store.owed()).toEqual([]);
+    expect(a.working).toBe(false);
+  });
+
+  test("a reply marked working that waits doesn't keep a stopped sub-agent's message out", async () => {
+    store.owe(stopped.from);
+    const halfway = { from: stopped.from, text: "halfway there", working: true as const };
+    store.accept(halfway);
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", unreachable: async () => [stopped] });
+    a.start();
+    await a.idle();
+    expect(store.inbox()).toEqual([halfway, stopped]);
+  });
+
+  test("a sub-agent whose reply ends its debt while the ask is out isn't reported", async () => {
+    store.owe(stopped.from);
+    let answer!: (found: { from: string; text: string }[]) => void;
+    const model = new ScriptedModel([[assistant("thanks")]]);
+    const a = agent(model, [], { unreachable: () => new Promise((resolve) => (answer = resolve)) });
+    a.start();
+    a.accept({ from: stopped.from, text: "done" });
+    await vi.waitFor(() => expect(model.calls).toHaveLength(1));
+    expect(store.owed()).toEqual([]);
+    answer([stopped]);
+    await a.idle();
+    expect(store.load()).not.toContainEqual(user(stopped.text, stopped.from));
+    expect(store.inbox()).toEqual([]);
   });
 });

@@ -161,7 +161,7 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ### Requirement: A start settles an old batch without running it
-When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
 
 #### Scenario: Crash after a saved call with a message waiting
 - **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
@@ -302,8 +302,8 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 - **WHEN** an agent stopped while `job-1` ran is started held
 - **THEN** it isn't working, until a message arrives
 
-### Requirement: A start finds the sub-agents that owe a reply and can't give it
-When the agent starts and sub-agents owe it a reply, it SHALL ask the runtime about each, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless a message from it already waits in the inbox. Each message ends that sub-agent's debt as any message from it does, and, like a lost job's message, doesn't end a hold. If the runtime can't answer, the agent SHALL ask again every minute until it does.
+### Requirement: The agent finds the sub-agents that owe a reply and can't give it
+When the agent starts, and every minute after, while sub-agents owe it a reply, it SHALL ask the runtime about each, giving up on a lookup after a minute, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless it no longer owes a reply or a message from it that isn't marked working already waits in the inbox. Each message ends that sub-agent's debt as any message from it does, and, like a lost job's message, doesn't end a hold. An ask the runtime can't answer is made again a minute later.
 
 #### Scenario: Stopped with its sub-agent
 - **WHEN** the owner stops a root while it waits on `a1`, then messages the root
@@ -316,6 +316,14 @@ When the agent starts and sub-agents owe it a reply, it SHALL ask the runtime ab
 #### Scenario: Started by a read
 - **WHEN** an agent owed a reply by its stopped sub-agent `a1` is started by a read of its conversation
 - **THEN** `a1`'s message is saved, no model call is made, and the message reaches the model with the next message
+
+#### Scenario: Stopped from above while the agent runs
+- **WHEN** the owner stops `a1` while its running parent waits on it
+- **THEN** within a minute the parent's `wait` is answered with `a1`'s message, and `a1` is no longer outstanding
+
+#### Scenario: A working reply waits
+- **WHEN** a reply from `a1` marked working waits in the inbox as the agent starts and finds `a1` stopped
+- **THEN** `a1`'s stopped message is saved after it, and `a1` is no longer outstanding once both are delivered
 
 #### Scenario: The runtime can't answer
 - **WHEN** the agent starts while the runtime can't answer

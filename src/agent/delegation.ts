@@ -57,15 +57,18 @@ export const notSubAgent = (to: string) => `you have no sub-agent ${to}. To answ
 // stopped, or gone, so the parent stops waiting on it.
 export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
 export const GONE = "I was deleted, so no reply is coming from me.";
+const ASK_DEADLINE_MS = 60_000;
 
 // Asks the runtime about each of these sub-agents, and returns what each one
-// that's stopped or gone says. Rejects if the runtime can't answer.
+// that's stopped or gone says. Rejects if the runtime can't answer, or takes
+// longer than a minute, so a request that's never answered can't stop the
+// asking.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
     const found: Inbound[] = [];
     for (const id of ids) {
       try {
-        const agent = await runtime.request("GET", `/agents/${encodeURIComponent(id)}`);
+        const agent = await runtime.request("GET", `/agents/${encodeURIComponent(id)}`, undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
         if (field(agent ?? null, "state") !== "running") found.push({ from: id, text: STILL_STOPPED });
       } catch (error) {
         if (!(error instanceof RuntimeRefusal && error.status === 404)) throw error;

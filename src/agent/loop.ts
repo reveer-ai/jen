@@ -100,12 +100,13 @@ export interface AgentOptions {
   later?: number;
   // What each of these sub-agents, which owe the agent a reply, says if it
   // can't give one, being stopped or gone. Rejects if the runtime can't say.
+  // Asked as the agent starts and every later after.
   unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
 }
 
 export const POST_DEADLINE_MS = 60_000;
-// An outbox entry that fails every retry, and an ask about sub-agents the
-// runtime couldn't answer, are tried again this often, so a reply reaches a
+// An outbox entry that fails every retry is tried again this often, and the
+// sub-agents that owe a reply are asked about this often, so a reply reaches a
 // parent waiting on it, and a sub-agent that can't reply is found, even when
 // nothing else happens here.
 export const LATER_MS = 60_000;
@@ -184,28 +185,33 @@ export class Agent extends EventEmitter {
     this.#asking = this.#ask();
   }
 
-  // Saves a message from each sub-agent that owes a reply and can't give it,
-  // stopped or gone, unless one from it already waits, since a sub-agent is
-  // stopped with its parent or while it's stopped, and no message says so.
-  // Asks again every minute while the runtime can't answer. Like a lost
-  // job's message, it doesn't end a hold.
+  // Asks about the sub-agents that owe a reply as the agent starts, and
+  // again every minute, since one can stop or go without a word: with the
+  // agent, from above, or with a notice that was lost. A failed ask is simply
+  // made again a minute later.
   async #ask() {
-    const { store, unreachable, later = LATER_MS } = this.#o;
-    const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
-    if (!unreachable || owing.length === 0) return;
-    let found: Inbound[];
-    for (;;) {
-      try {
-        found = await unreachable(owing);
-        break;
-      } catch {
-        if (!Number.isFinite(later)) return;
-        await new Promise((resolve) => setTimeout(resolve, later).unref());
-      }
+    const { unreachable, later = LATER_MS } = this.#o;
+    if (!unreachable) return;
+    try {
+      await this.#askOnce(unreachable);
+    } catch {
+      // Asked again below.
     }
+    if (Number.isFinite(later)) setTimeout(() => void this.#ask(), later).unref();
+  }
+
+  // Saves a message from each sub-agent that owes a reply and can't give it,
+  // stopped or gone, unless it no longer owes one or a message from it that
+  // ends its debt already waits. Like a lost job's message, it doesn't end a
+  // hold.
+  async #askOnce(unreachable: NonNullable<AgentOptions["unreachable"]>) {
+    const { store } = this.#o;
+    const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
+    if (owing.length === 0) return;
+    const found = await unreachable(owing);
     const still = new Set(store.owed().map((o) => o.id));
-    const waiting = new Set(store.inbox().map((m) => m.from));
-    const told = found.filter((m) => still.has(m.from) && !waiting.has(m.from));
+    const ending = new Set(store.inbox().filter((m) => !m.working).map((m) => m.from));
+    const told = found.filter((m) => still.has(m.from) && !ending.has(m.from));
     for (const m of told) store.accept(m);
     if (told.length === 0) return;
     this.emit("saved");
@@ -230,8 +236,8 @@ export class Agent extends EventEmitter {
     this.#kick();
   }
 
-  // Resolves once the loop has nothing left to do and the outbox nothing it
-  // can post.
+  // Resolves once the first ask about sub-agents is done, the loop has nothing
+  // left to do, and the outbox nothing it can post.
   async idle(): Promise<void> {
     await this.#asking;
     await this.#loop;
