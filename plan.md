@@ -29,6 +29,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-04 | [JEN-36](https://linear.app/reveer/issue/JEN-36) | [#32](https://github.com/reveer-ai/jen/pull/32) | On a Mac, every connection in a burst to a port published in jen's machine reaches it: the machine's relays listened with socat's queue of 5, and a burst of 32 lost half. The machine's live check sends a burst of 64. |
 | 2026-11-25 | [JEN-35](https://linear.app/reveer/issue/JEN-35) | [#29](https://github.com/reveer-ai/jen/pull/29) | On a Mac, jen's own `docker` pulls anonymously whatever the keychain holds: `0.2.0` sent a stale ghcr.io login Docker Desktop left, and every pull of jen's images was denied. |
 | 2026-11-25 | [JEN-31](https://linear.app/reveer/issue/JEN-31) | [#28](https://github.com/reveer-ai/jen/pull/28) | On an Apple silicon Mac, jen brings its own machine, a small Linux VM with Docker's engine, in the platform package `@jen-ai/darwin-arm64`, so `npm install -g jen-ai` is the whole install; Linux keeps the user's Docker. |
 | 2026-11-24 | [JEN-30](https://linear.app/reveer/issue/JEN-30) | [#27](https://github.com/reveer-ai/jen/pull/27) | The suite's flakes with a cause found are fixed: oversized-body tests that raced the close, `identify` calling a dirty tree clean, the watcher-buffer test's timeout, the runtime check's crash exec, and a command wrapper whose `wait -f` sometimes spun forever after a timeout. Three that didn't reproduce are recorded as known flakes. |
