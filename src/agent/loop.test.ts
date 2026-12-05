@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
-import { Agent, ALL_REPLIED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
+import { Agent, ALL_REPLIED, ARRIVED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
@@ -62,7 +62,8 @@ afterEach(() => {
 });
 
 function agent(model: Model, tools: Tool[] = [], options: Partial<AgentOptions> = {}) {
-  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], ...options });
+  // No later retry of the outbox unless a test asks, so no timer outlives it.
+  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], postLater: Infinity, ...options });
   made.on("failure", () => {});
   return made;
 }
@@ -655,6 +656,20 @@ describe("replies are posted from the outbox", () => {
     expect(a.notice).toBeUndefined();
   });
 
+  test("a reply that fails every retry is tried again later, with nothing else happening", async () => {
+    const down = new Error("runtime restarting");
+    const { sent, post } = poster([down, down, down, down]);
+    const a = agent(new ScriptedModel([[assistant("done")]]), [], { parent: P, post, postLater: 10 });
+    a.start();
+    a.accept(fromParent("go"));
+    await a.idle();
+    expect(store.outbox().map((o) => o.text)).toEqual(["done"]);
+    await vi.waitFor(() => expect(store.outbox()).toEqual([]));
+    expect(sent).toEqual(["done", "done", "done", "done", "done"]);
+    await a.idle();
+    expect(a.notice).toBeUndefined();
+  });
+
   test("a post that's never answered fails at its deadline, so retries, the notice and the next save still run", async () => {
     const tries: string[] = [];
     let answering = false;
@@ -761,7 +776,7 @@ describe("an empty message never wakes the agent", () => {
     expect(model.calls).toHaveLength(0);
     a.accept(plain("second", "a2"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\n---\n\nFrom: a2\n\nsecond\n\n---\n\n${ALL_REPLIED}`));
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ALL_REPLIED), user("", "a1"), user("second", "a2")]);
     expect(model.calls).toHaveLength(1);
   });
 });
@@ -790,7 +805,7 @@ describe("a wait is answered from the inbox", () => {
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
     expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime"), waitCall("w1")]);
-    expect(store.load().slice(3)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
+    expect(store.load().slice(3)).toEqual([result("w1", ALL_REPLIED), user("Herons wait in reeds", "a1"), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
 
@@ -803,16 +818,14 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load()[2]).toEqual(result("w1", NOTHING_TO_WAIT_FOR));
   });
 
-  test("a message from the parent ends it, shown as its text alone", async () => {
+  test("a message from the parent ends it, and follows as a message of its own", async () => {
     store.owe("a1");
     store.save([user("go", P), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("stopped")]]), [], { parent: P, wait: true });
     a.start();
     a.accept(fromParent("stop and report"));
     await a.idle();
-    expect(store.load()[2]).toEqual(
-      result("w1", "stop and report\n\n---\n\nStill working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends."),
-    );
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user(`Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.`, "runtime")]);
   });
 
   test("a message delivered while a job runs says to answer it now", async () => {
@@ -849,17 +862,21 @@ describe("a wait is answered from the inbox", () => {
     a.start();
     a.accept(plain("first", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends."));
+    expect(store.load().slice(2, 5)).toEqual([
+      result("w1", ARRIVED),
+      user("first", "a1"),
+      user("Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends.", "runtime"),
+    ]);
   });
 
-  test("an empty reply, with nothing else owed, answers it as a bare From: line", async () => {
+  test("an empty reply, with nothing else owed, answers it, and follows as an empty message", async () => {
     store.owe("a1");
     store.save([user("go"), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
     a.start();
     a.accept(plain("", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\n---\n\n${ALL_REPLIED}`));
+    expect(store.load().slice(2, 4)).toEqual([result("w1", ALL_REPLIED), user("", "a1")]);
   });
 });
 
@@ -889,7 +906,7 @@ describe("an open wait survives a restart", () => {
     expect(model.calls).toHaveLength(0);
     a.accept(plain("the haiku", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\nthe haiku\n\n---\n\n${ALL_REPLIED}`));
+    expect(store.load().slice(2, 4)).toEqual([result("w1", ALL_REPLIED), user("the haiku", "a1")]);
     expect(model.calls).toHaveLength(1);
   });
 
@@ -1036,7 +1053,7 @@ describe("a command in the foreground holds its call open", () => {
     expect(model.calls).toHaveLength(1);
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load().slice(4)).toEqual([result("c1", "a done"), result("w1", `From: a1\n\ndone\n\n---\n\n${ALL_REPLIED}`), assistant("ok")]);
+    expect(store.load().slice(4)).toEqual([result("c1", "a done"), result("w1", ALL_REPLIED), user("done", "a1"), assistant("ok")]);
   });
 });
 
@@ -1049,13 +1066,13 @@ describe("a sub-agent's reply while it still works keeps its parent waiting", ()
     a.start();
     a.accept({ from: "a1", text: "391, still building", working: true });
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\n391, still building\n\n---\n\nStill working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends."));
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime")]);
     // The second wait stays open: a1 is still working.
     expect(store.load().at(-1)).toEqual(waitCall("w2"));
     expect(a.working).toBe(true);
     a.accept(plain("BUILD: 42", "a1"));
     await a.idle();
-    expect(store.load().at(-2)).toEqual(result("w2", `From: a1\n\nBUILD: 42\n\n---\n\n${ALL_REPLIED}`));
+    expect(store.load().slice(-3, -1)).toEqual([result("w2", ALL_REPLIED), user("BUILD: 42", "a1")]);
     expect(a.working).toBe(false);
   });
 });
@@ -1070,7 +1087,10 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     const job = "job-1";
     a.accept(plain("`sleep 30` exited with code 0.", job));
     await a.idle();
-    expect(store.load()[4]).toEqual(result("w1", `From: ${job}\n\n\`sleep 30\` exited with code 0.\n\n---\n\nEvery sub-agent and job you started has reported back. End your turn with your result for your parent.`));
+    expect(store.load().slice(4, 6)).toEqual([
+      result("w1", "Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent."),
+      user("`sleep 30` exited with code 0.", job),
+    ]);
   });
 
   test("the status line names a job still running", async () => {
@@ -1081,7 +1101,11 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     const job = store.startJob("npm test");
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`));
+    expect(store.load().slice(2, 5)).toEqual([
+      result("w1", ARRIVED),
+      user("done", "a1"),
+      user(`Still running: ${job} (npm test). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
+    ]);
   });
 
   test("with nothing outstanding, a wait says so", async () => {
@@ -1134,7 +1158,7 @@ describe("a start reports lost jobs without ending a hold", () => {
     const a = agent(new ScriptedModel([[assistant("lost")]]), [], { wait: true });
     a.start();
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: ${job}\n\n${jobEnded("npm test", LOST)}\n\n---\n\n${ALL_REPLIED}`));
+    expect(store.load().slice(2, 4)).toEqual([result("w1", ALL_REPLIED), user(jobEnded("npm test", LOST), job)]);
   });
 });
 

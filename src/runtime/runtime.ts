@@ -79,8 +79,9 @@ export interface RuntimeOptions {
   // Resolves once an agent at url accepts connections, and rejects if it
   // never does.
   ready?: (url: string) => Promise<void>;
-  // Posts a message from the runtime to the agent at url, with its token.
-  send?: (url: string, token: string, text: string) => Promise<void>;
+  // Posts a message to the agent at url, with its token, from "runtime"
+  // unless from names the sender the runtime speaks for.
+  send?: (url: string, token: string, text: string, from?: string) => Promise<void>;
 }
 
 // Where to reach a running agent's protocol, and its current token.
@@ -648,7 +649,7 @@ export class Runtime {
 
   // Sends text from the runtime to the agent at address.
   notify(address: Address, text: string): Promise<void> {
-    return this.#o.send(address.url, address.token, text);
+    return this.#o.send(address.url, address.token, text, "runtime");
   }
 
   // Watches the engine for agents whose process exits and won't be restarted,
@@ -678,7 +679,8 @@ export class Runtime {
       if (!parent) return;
       const woken = !running(parent);
       if (woken) await this.#start(parent, true);
-      await this.#notify(parent.id, `Your sub-agent ${id} stopped: its process kept exiting and its restarts ran out. Message it to start it again.`);
+      // From the sub-agent, as its last word, so its parent stops waiting on it.
+      await this.#notify(parent.id, STOPPED, id);
       const notice = woken ? stoppedChildren(nodes, parent.id) : undefined;
       if (notice !== undefined) await this.#notify(parent.id, notice);
     });
@@ -698,8 +700,9 @@ export class Runtime {
     }
   }
 
-  async #notify(id: string, text: string) {
-    await this.notify(await this.#address(id), text);
+  async #notify(id: string, text: string, from = "runtime") {
+    const { url, token } = await this.#address(id);
+    await this.#o.send(url, token, text, from);
   }
 
   async #address(id: string): Promise<Address> {
@@ -891,15 +894,20 @@ function stoppedChildren(nodes: Map<string, Node>, id: string): string | undefin
   return `You were stopped and have been started again. Your sub-agents ${stopped.join(", ")} are still stopped. Messaging one starts it.`;
 }
 
-// Posts text to the agent at url as a message from the runtime, failing if
-// the agent hasn't accepted it within timeoutMs.
-export function postMessage(url: string, token: string, text: string, timeoutMs = SEND_MS): Promise<void> {
+// What the runtime sends a parent, as from its sub-agent, once the
+// sub-agent's process kept exiting and its restarts ran out.
+export const STOPPED = "My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.";
+
+// Posts text to the agent at url as a message from the runtime, or from the
+// sender it speaks for, failing if the agent hasn't accepted it within
+// timeoutMs.
+export function postMessage(url: string, token: string, text: string, from = "runtime", timeoutMs = SEND_MS): Promise<void> {
   const body = JSON.stringify({ text });
   return new Promise((resolve, reject) => {
     const req = http.request(new URL("/messages", url), {
       method: "POST",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { authorization: `Bearer ${token}`, "jen-from": "runtime", "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      headers: { authorization: `Bearer ${token}`, "jen-from": from, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
     });
     req.on("response", (res) => {
       res.resume();

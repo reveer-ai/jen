@@ -190,9 +190,16 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   };
 
   const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID." } }, required: ["id"] };
+  // Acts on the agent's own sub-agent only. The runtime lets an agent act on
+  // any descendant, but a grandchild stopped or deleted from above would
+  // leave its own parent waiting on it for good.
+  const own = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
+    if (!(await isSubAgent(id(input), signal))) throw new Error(notSubAgent(id(input)));
+    return request();
+  };
   // Stopping or deleting a sub-agent ends what it owes.
-  const ending = async (input: Json, request: Promise<Json | undefined>) => {
-    const value = await request;
+  const ending = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
+    const value = await own(input, signal, request);
     debts.clear(id(input));
     return answer(value === undefined ? undefined : withoutParent(value));
   };
@@ -223,19 +230,19 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       name: "stop_agent",
       description: "Stop a sub-agent and everything under it, keeping their conversations. Messaging a stopped agent starts it again.",
       inputSchema: byId,
-      run: (input, signal) => ending(input, runtime.request("POST", agentPath(input, "/stop"), undefined, signal)),
+      run: (input, signal) => ending(input, signal, () => runtime.request("POST", agentPath(input, "/stop"), undefined, signal)),
     },
     {
       name: "start_agent",
       description: "Start a stopped sub-agent from its conversation. Its own sub-agents stay stopped.",
       inputSchema: byId,
-      run: async (input, signal) => answer(withoutParent(await runtime.request("POST", agentPath(input, "/start"), undefined, signal))),
+      run: async (input, signal) => answer(withoutParent(await own(input, signal, () => runtime.request("POST", agentPath(input, "/start"), undefined, signal)))),
     },
     {
       name: "delete_agent",
       description: "Delete a sub-agent and everything under it, with their conversations. This can't be undone.",
       inputSchema: byId,
-      run: (input, signal) => ending(input, runtime.request("DELETE", agentPath(input), undefined, signal)),
+      run: (input, signal) => ending(input, signal, () => runtime.request("DELETE", agentPath(input), undefined, signal)),
     },
     {
       name: "view_sub_agent",
@@ -347,7 +354,7 @@ export function instructions({ parent, grant }: Identity): string {
     `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.`,
     `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. Your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. Ending your turn doesn't stop what you started: a command or sub-agent still running wakes you when it reports.`,
     `So end your turn when you have something for ${them}: your result, complete; the answer to a question ${them} asked, as soon as you have it, even while other work runs; or a question only ${them} can answer.${offersWait(grant) ? " When you have nothing for them yet and can't go on until a command or sub-agent you started reports, call wait." : ""} If more is coming after your reply, from work that's still running, say so. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
-    `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line${offersWait(grant) ? ", or as the result of wait" : ""}.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" report what happened to the tree of agents, and what you started that's still outstanding.`,
+    `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" report what happened to the tree of agents, and what you started that's still outstanding.`,
   ];
   if (grant.workspace) {
     lines.push(

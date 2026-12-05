@@ -352,7 +352,9 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
         }
         // An agent stopped or deleted can't go on, so it holds nothing open.
         if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id), working.get(id)))) break;
-        if (Date.now() - start > limitMs) {
+        // Counted from the first message, so a slow engine creating the root
+        // and running the setup takes nothing from the agents' time.
+        if (Date.now() - start - firstMessageAt > limitMs) {
           unsettledAt = i + 1;
           break;
         }

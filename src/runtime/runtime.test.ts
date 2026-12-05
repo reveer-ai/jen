@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
-import { postMessage, Runtime, RuntimeError, waitForConnection, type RuntimeOptions } from "./runtime.ts";
+import { postMessage, Runtime, RuntimeError, STOPPED, waitForConnection, type RuntimeOptions } from "./runtime.ts";
 import { MAX_FILE, READ_SCRIPT, WRITE_SCRIPT, type CommandResult } from "./workspace.ts";
 
 const model = "m";
@@ -14,10 +14,10 @@ const model = "m";
 async function setup(options: Partial<RuntimeOptions> = {}) {
   const docker = new FakeDocker();
   const self = docker.add({ name: "jen-runtime" });
-  const sent: { to: string; text: string; wake?: string }[] = [];
-  const send = async (url: string, token: string, text: string) => {
+  const sent: { to: string; text: string; wake?: string; from?: string }[] = [];
+  const send = async (url: string, token: string, text: string, from = "runtime") => {
     const c = [...docker.containers.values()].find((c) => url === `http://${c.name}:8080` && c.env.includes(`JEN_TOKEN=${token}`))!;
-    sent.push({ to: c.labels["jen.agent"]!, text, wake: envOf(c.env, "JEN_WAKE") });
+    sent.push({ to: c.labels["jen.agent"]!, text, wake: envOf(c.env, "JEN_WAKE"), ...(from === "runtime" ? {} : { from }) });
   };
   const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {}, send, ...options });
   await runtime.startup(self.id);
@@ -841,17 +841,14 @@ describe("a start tells an agent its sub-agents are stopped", () => {
 });
 
 describe("the runtime tells a parent its child's restarts ran out", () => {
-  test("a child whose restarts ran out is reported to its running parent, from the runtime", async () => {
+  test("a child whose restarts ran out is reported to its running parent, as from the child", async () => {
     const { docker, runtime, as, sent } = await setup();
     const stop = runtime.watch();
     const root = await runtime.spawn(null, { spawn: true }, named());
     const child = await runtime.spawn(as(root.id), { spawn: false });
     docker.exit(`jen-agent-${child.id}`, { restart: false });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({
-      to: root.id,
-      text: `Your sub-agent ${child.id} stopped: its process kept exiting and its restarts ran out. Message it to start it again.`,
-    });
+    expect(sent[0]).toEqual({ to: root.id, text: STOPPED, from: child.id, wake: undefined });
     stop();
   });
 
@@ -879,7 +876,7 @@ describe("the runtime tells a parent its child's restarts ran out", () => {
     const wake = wakeOf(docker, root.id);
     expect(wake).toBeDefined();
     expect(sent).toEqual([
-      { to: root.id, text: `Your sub-agent ${a.id} stopped: its process kept exiting and its restarts ran out. Message it to start it again.`, wake },
+      { to: root.id, text: STOPPED, from: a.id, wake },
       { to: root.id, text: `You were stopped and have been started again. Your sub-agents ${a.id} are still stopped. Messaging one starts it.`, wake },
     ]);
   });
@@ -936,7 +933,7 @@ describe("a notice from the runtime can't hold the queue", () => {
     const server = http.createServer((req) => req.resume());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    await expect(postMessage(`http://127.0.0.1:${port}`, "t", "hello", 200)).rejects.toThrow();
+    await expect(postMessage(`http://127.0.0.1:${port}`, "t", "hello", "runtime", 200)).rejects.toThrow();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   });
@@ -945,7 +942,7 @@ describe("a notice from the runtime can't hold the queue", () => {
     const server = http.createServer((req) => req.resume());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    const { runtime, as } = await setup({ send: (_url, token, text) => postMessage(`http://127.0.0.1:${port}`, token, text, 200) });
+    const { runtime, as } = await setup({ send: (_url, token, text) => postMessage(`http://127.0.0.1:${port}`, token, text, "runtime", 200) });
     const root = await runtime.spawn(null, { spawn: true }, named());
     await runtime.spawn(as(root.id), { spawn: false });
     await runtime.stop(null, root.id);
