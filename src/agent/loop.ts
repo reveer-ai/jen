@@ -90,9 +90,14 @@ export interface AgentOptions {
   delays?: readonly number[];
   // How long one post may take before it counts as failed.
   postDeadline?: number;
+  // How long after a post fails every retry the outbox is tried again.
+  postLater?: number;
 }
 
 export const POST_DEADLINE_MS = 60_000;
+// An outbox entry that fails every retry is tried again this often, so a reply
+// reaches a parent that's waiting on it even when nothing else happens here.
+export const POST_LATER_MS = 60_000;
 
 // Emits "saved" after each save, "failure" with the message of each failed
 // model call, "gaveUp" with a root's notice that it stopped trying after its
@@ -349,14 +354,15 @@ export class Agent extends EventEmitter {
   }
 
   // Posts the outbox to the parent, in order, unless a post is under way. An
-  // entry that fails every retry stays, and the next save or start tries again.
+  // entry that fails every retry stays, and is tried again after postLater,
+  // or at the next save or start if that comes first.
   #post() {
     if (this.#posting || !this.#o.post) return;
     this.#outbox = this.#drain();
   }
 
   async #drain() {
-    const { store, post, delays, postDeadline = POST_DEADLINE_MS } = this.#o;
+    const { store, post, delays, postDeadline = POST_DEADLINE_MS, postLater = POST_LATER_MS } = this.#o;
     this.#posting = true;
     try {
       for (let next = store.outbox()[0]; next !== undefined; next = store.outbox()[0]) {
@@ -366,8 +372,9 @@ export class Agent extends EventEmitter {
             break;
           } catch (error) {
             if (failures === delays.length) {
-              this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is sent again after my next step or start. Error: ${message(error)}.`;
+              this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is tried again every minute. Error: ${message(error)}.`;
               this.emit("notice", this.#unsent);
+              if (Number.isFinite(postLater)) setTimeout(() => this.#post(), postLater).unref();
               return;
             }
             await new Promise((resolve) => setTimeout(resolve, delays[failures]!));

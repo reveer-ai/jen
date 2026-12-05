@@ -62,7 +62,8 @@ afterEach(() => {
 });
 
 function agent(model: Model, tools: Tool[] = [], options: Partial<AgentOptions> = {}) {
-  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], ...options });
+  // No later retry of the outbox unless a test asks, so no timer outlives it.
+  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], postLater: Infinity, ...options });
   made.on("failure", () => {});
   return made;
 }
@@ -652,6 +653,20 @@ describe("replies are posted from the outbox", () => {
     await a.idle();
     expect(sent.at(-1)).toBe("done");
     expect(store.outbox()).toEqual([]);
+    expect(a.notice).toBeUndefined();
+  });
+
+  test("a reply that fails every retry is tried again later, with nothing else happening", async () => {
+    const down = new Error("runtime restarting");
+    const { sent, post } = poster([down, down, down, down]);
+    const a = agent(new ScriptedModel([[assistant("done")]]), [], { parent: P, post, postLater: 10 });
+    a.start();
+    a.accept(fromParent("go"));
+    await a.idle();
+    expect(store.outbox().map((o) => o.text)).toEqual(["done"]);
+    await vi.waitFor(() => expect(store.outbox()).toEqual([]));
+    expect(sent).toEqual(["done", "done", "done", "done", "done"]);
+    await a.idle();
     expect(a.notice).toBeUndefined();
   });
 
