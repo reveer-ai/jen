@@ -284,7 +284,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
 
     const who = name(s.agent);
     const lines = {
-      in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} what's still outstanding, or something only it saw.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
+      in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} what's still outstanding.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
       reply: `${who} ends its turn, and its final text goes to ${name(p.parent[s.agent])} as the reply.`,
       said: `${who} writes text in the same response as a tool call, so it reaches no one.`,
       call: s.tool === "wait" ? `${who} waits for what it started.` : s.tool === "message_sub_agent" ? `${who} sends a message to ${s.to}.` : `${who} calls ${s.tool}.`,

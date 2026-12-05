@@ -474,7 +474,7 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/ask the sub-agent to reply with its result, not to send it/);
     expect(text).toMatch(/call wait/);
     expect(text).toMatch(/leave the work alone/);
-    expect(text).toMatch(/"runtime" tells you a sub-agent has stopped/);
+    expect(text).toMatch(/If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent/);
     expect(text).toMatch(/Never acknowledge/);
     expect(text).not.toMatch(/urgent/i);
     expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
@@ -483,7 +483,7 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/the answer to a question the user asked, as soon as you have it, even while other work runs/);
     expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
     expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
-    expect(text).toMatch(/"runtime" report what happened to the tree of agents, and what you started that's still outstanding/);
+    expect(text).toMatch(/Messages from "runtime" say what you started that's still outstanding\./);
     expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
   });
 
@@ -509,13 +509,20 @@ describe("the agent is told how to work in a tree", () => {
   });
 });
 
-describe("a message to a sub-agent that a stop cut short", () => {
-  test("leaves no reply owed, so a wait after the restart doesn't wait for good", async () => {
+describe("a call on a sub-agent that a stop cut short", () => {
+  const cut: Record<string, Json> = {
+    message_sub_agent: { to: "d1d1d1d1d1d1", text: "do it" },
+    stop_agent: { id: "d1d1d1d1d1d1" },
+    delete_agent: { id: "d1d1d1d1d1d1" },
+  };
+  test.each(Object.keys(cut))("%s leaves no reply owed, so a wait after the restart doesn't wait for good", async (name) => {
     const dir = mkdtempSync(join(tmpdir(), "jen-delegation-"));
     const store = openStore(join(dir, "agent.db"));
     try {
       const sub = "d1d1d1d1d1d1";
-      // The process dies while the message is on its way, so it never lands.
+      // The sub-agent owes a reply, and the process dies while the call is on
+      // its way, so whether it landed is unknown.
+      store.owe(sub);
       let posting = false;
       const runtime = {
         async request(method: string) {
@@ -524,8 +531,8 @@ describe("a message to a sub-agent that a stop cut short", () => {
           return new Promise(() => {});
         },
       } as unknown as RuntimeClient;
-      const send: Item = { type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } };
-      const first = new Agent({ store, model: new ScriptedModel([[send]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
+      const call: Item = { type: "tool_call", id: "c1", name, input: cut[name]! };
+      const first = new Agent({ store, model: new ScriptedModel([[call]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
       first.start();
       first.accept({ from: root.parent, text: "go" });
       await vi.waitFor(() => expect(posting).toBe(true));

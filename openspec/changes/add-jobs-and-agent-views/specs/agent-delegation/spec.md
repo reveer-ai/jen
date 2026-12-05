@@ -28,7 +28,7 @@ The agent SHALL send the model system instructions saying:
 - that it's in a tree of agents, who its parent is, and its grant
 - that it works in turns, and a turn ending without a tool call is its reply, the only way to answer its parent, even when asked to send something; and that ending its turn doesn't stop what it started, which wakes it when it reports
 - to end its turn when it has a complete result, the answer to a question its parent asked, as soon as it has it, even while other work runs, or a question only its parent can answer; to call `wait` only when it has nothing for its parent yet and can't go on until what it started reports, when it's offered `wait`; to say so when more is coming from work still running; and to end its turn with an empty reply when the messages that woke it need nothing
-- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` reports on the tree and on what's still outstanding
+- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` says what's still outstanding
 - that every message costs a model call, so it never acknowledges
 
 #### Scenario: Instructions on every call
@@ -49,7 +49,7 @@ The instructions of an agent whose grant has `spawn` SHALL also say:
 - to call `wait` when it can't go on, and leave delegated work alone meanwhile
 - to look at a sub-agent's work with `view_sub_agent` only when it needs to know how the work is going, never as a way of waiting
 - to ask its parent first for anything only the parent knows
-- to restart a sub-agent the runtime says stopped, or delete it and do without it
+- to restart a sub-agent that says it has stopped, if it still needs its work, or delete it and do without it
 
 #### Scenario: Instructions without spawn
 - **WHEN** an agent without `spawn` calls the model
