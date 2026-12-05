@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { DELIVERED, delegationTools, instructions, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
+import { DELIVERED, delegationTools, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
 import { Agent, INTERRUPTED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
@@ -272,7 +272,24 @@ describe("delegation tools follow the grant", () => {
     expect(JSON.parse(await toolOf(root, "stop_agent").run(id, signal))).toEqual({ id: "d1d1d1d1d1d1", grant: { spawn: false }, state: "stopped" });
     expect(JSON.parse(await toolOf(root, "start_agent").run(id, signal))).toEqual({ id: "d1d1d1d1d1d1", grant: { spawn: false }, state: "running" });
     expect(await toolOf(root, "delete_agent").run(id, signal)).toBe("done");
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /agents/d1d1d1d1d1d1/stop", "POST /agents/d1d1d1d1d1d1/start", "DELETE /agents/d1d1d1d1d1d1"]);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /agents/d1d1d1d1d1d1",
+      "POST /agents/d1d1d1d1d1d1/stop",
+      "GET /agents/d1d1d1d1d1d1",
+      "POST /agents/d1d1d1d1d1d1/start",
+      "GET /agents/d1d1d1d1d1d1",
+      "DELETE /agents/d1d1d1d1d1d1",
+    ]);
+  });
+
+  test("stop, start and delete refuse an agent that isn't the caller's own sub-agent, such as a grandchild, and call nothing", async () => {
+    lookup = subAgentOf("e2e2e2e2e2e2");
+    debts.owe("d1d1d1d1d1d1");
+    for (const name of ["stop_agent", "start_agent", "delete_agent"]) {
+      await expect(toolOf(root, name).run({ id: "d1d1d1d1d1d1" }, signal)).rejects.toThrow(notSubAgent("d1d1d1d1d1d1"));
+    }
+    expect(requests.map((r) => r.method)).toEqual(["GET", "GET", "GET"]);
+    expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
   });
 });
 
@@ -339,8 +356,8 @@ describe("a runtime refusal is a tool error", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test("a stop of an agent out of reach gets a result that starts with Error: and holds 404", async () => {
-    answer = () => ({ status: 404, body: { error: "no agent d1d1d1d1d1d1" } });
+  test("a stop of an agent out of reach gets a result that starts with Error: and says it's no sub-agent", async () => {
+    lookup = () => ({ status: 404, body: { error: "no agent d1d1d1d1d1d1" } });
     const turn: Item[] = [{ type: "tool_call", id: "c1", name: "stop_agent", input: { id: "d1d1d1d1d1d1" } }];
     const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "ok" }]]);
     const agent = new Agent({ store, model, tools: delegationTools(root, client, store), instructions: "", parent: root.parent });
@@ -348,8 +365,7 @@ describe("a runtime refusal is a tool error", () => {
     agent.accept({ from: root.parent, text: "stop d1" });
     await agent.idle();
     const output = (store.load().find((i) => i.type === "tool_result") as { output: string }).output;
-    expect(output).toMatch(/^Error: .*404/);
-    expect(output).toContain("no agent d1d1d1d1d1d1");
+    expect(output).toBe(`Error: ${notSubAgent("d1d1d1d1d1d1")}`);
     expect(output).not.toBe(INTERRUPTED);
   });
 

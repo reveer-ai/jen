@@ -190,9 +190,16 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   };
 
   const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID." } }, required: ["id"] };
+  // Acts on the agent's own sub-agent only. The runtime lets an agent act on
+  // any descendant, but a grandchild stopped or deleted from above would
+  // leave its own parent waiting on it for good.
+  const own = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
+    if (!(await isSubAgent(id(input), signal))) throw new Error(notSubAgent(id(input)));
+    return request();
+  };
   // Stopping or deleting a sub-agent ends what it owes.
-  const ending = async (input: Json, request: Promise<Json | undefined>) => {
-    const value = await request;
+  const ending = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
+    const value = await own(input, signal, request);
     debts.clear(id(input));
     return answer(value === undefined ? undefined : withoutParent(value));
   };
@@ -223,19 +230,19 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       name: "stop_agent",
       description: "Stop a sub-agent and everything under it, keeping their conversations. Messaging a stopped agent starts it again.",
       inputSchema: byId,
-      run: (input, signal) => ending(input, runtime.request("POST", agentPath(input, "/stop"), undefined, signal)),
+      run: (input, signal) => ending(input, signal, () => runtime.request("POST", agentPath(input, "/stop"), undefined, signal)),
     },
     {
       name: "start_agent",
       description: "Start a stopped sub-agent from its conversation. Its own sub-agents stay stopped.",
       inputSchema: byId,
-      run: async (input, signal) => answer(withoutParent(await runtime.request("POST", agentPath(input, "/start"), undefined, signal))),
+      run: async (input, signal) => answer(withoutParent(await own(input, signal, () => runtime.request("POST", agentPath(input, "/start"), undefined, signal)))),
     },
     {
       name: "delete_agent",
       description: "Delete a sub-agent and everything under it, with their conversations. This can't be undone.",
       inputSchema: byId,
-      run: (input, signal) => ending(input, runtime.request("DELETE", agentPath(input), undefined, signal)),
+      run: (input, signal) => ending(input, signal, () => runtime.request("DELETE", agentPath(input), undefined, signal)),
     },
     {
       name: "view_sub_agent",
