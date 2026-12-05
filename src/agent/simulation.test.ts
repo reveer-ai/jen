@@ -2,8 +2,8 @@
 // its container, driven by a model that acts at random: it runs commands in
 // the foreground and the background, stops them, messages its sub-agents,
 // waits, and ends its turn with text or with nothing, in any order. The owner
-// messages the root at random moments, and agents restart at random between
-// steps, losing their running jobs. Whatever the model does, once everything
+// messages the root at random moments, and agents restart at random moments,
+// their process dying wherever it is, losing their running jobs. Whatever the model does, once everything
 // settles every agent must have answered what it was sent, with nothing left
 // outstanding, waiting or unsent: no sequence of steps can leave the owner
 // without a reply or an agent waiting for good.
@@ -74,11 +74,32 @@ async function simulate(seed: number): Promise<Sim> {
   const children = (id: string) => TREE.filter((n) => n.parent === id).map((n) => n.id);
   // Call IDs, unique across restarts, as a provider's are.
   let made = 0;
+  // A process may die at any call it makes, a few times a run, as a real one
+  // exits wherever it is, and one restarted at a random moment dies at its
+  // next call. One that has died does nothing more: what it awaits never
+  // comes, and its restart goes on once it has stopped there, so two
+  // processes never share a store.
+  let deaths = Math.floor(rand() * 4);
+  const stopped = new Map<string, () => void>();
+  const halt = (id: string, born: number) => {
+    stopped.get(`${id}#${born}`)?.();
+    return new Promise<never>(() => {});
+  };
+  const survive = async (id: string, born: number) => {
+    await new Promise((resolve) => setTimeout(resolve, Math.floor(rand() * 3)));
+    if (deaths > 0 && generation.get(id) === born && rand() < 0.05) {
+      deaths--;
+      pending++;
+      void restart(TREE.find((n) => n.id === id)!).then(() => pending--);
+    }
+    if (generation.get(id) !== born) await halt(id, born);
+  };
 
   // The runtime's API, as this process of the agent with this ID calls it.
   const runtimeFor = (id: string, born: number): RuntimeClient =>
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {
+        await survive(id, born);
         const agentPath = path.match(/^\/agents\/([^/]+)(\/messages)?$/);
         if (method === "GET" && agentPath && !agentPath[2]) {
           const node = TREE.find((n) => n.id === decodeURIComponent(agentPath[1]!));
@@ -89,13 +110,16 @@ async function simulate(seed: number): Promise<Sim> {
           const to = decodeURIComponent(agentPath[1]!);
           const { text, working } = body as { text: string; working?: boolean };
           sim.agents.get(to)!.accept(working ? { from: id, text, working: true } : { from: id, text });
+          // The process may die after the message lands, too.
+          await survive(id, born);
           return undefined;
         }
         if (method === "POST" && path === "/workspace/commands") {
           return new Promise((resolve, reject) => {
             signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
             later(Math.floor(rand() * 40), () => {
-              if (generation.get(id) === born && !signal?.aborted) resolve({ exitCode: 0, output: `ran ${(body as { command: string }).command}`, timedOut: false });
+              if (generation.get(id) !== born) void halt(id, born);
+              else if (!signal?.aborted) resolve({ exitCode: 0, output: `ran ${(body as { command: string }).command}`, timedOut: false });
             });
           });
         }
@@ -104,7 +128,7 @@ async function simulate(seed: number): Promise<Sim> {
     }) as unknown as RuntimeClient;
 
   // A model that acts at random, ending its turn after a few steps at most.
-  const modelFor = (identity: Identity): Model => {
+  const modelFor = (identity: Identity, born: number): Model => {
     let steps = 0;
     return {
       async next(items: readonly Item[], tools: readonly ToolSpec[]): Promise<Item[]> {
@@ -113,7 +137,7 @@ async function simulate(seed: number): Promise<Sim> {
         for (const item of items) {
           if (item.type === "tool_call" && results.filter((c) => c === item.id).length !== 1) sim.seen.push(`${identity.id} was sent ${item.name} ${item.id} with ${results.filter((c) => c === item.id).length} results`);
         }
-        await new Promise((resolve) => setTimeout(resolve, Math.floor(rand() * 3)));
+        await survive(identity.id, born);
         const names = new Set(tools.map((t) => t.name));
         const call = (name: string, input: Json): Item => ({ type: "tool_call", id: `${identity.id}-c${++made}`, name, input });
         const end = (): Item[] => {
@@ -145,7 +169,7 @@ async function simulate(seed: number): Promise<Sim> {
     generation.set(node.id, born);
     const agent: Agent = new Agent({
       store,
-      model: modelFor(identity),
+      model: modelFor(identity, born),
       tools: toolsFor(identity, runtimeFor(node.id, born), store, (message) => agent.accept(message)),
       instructions: instructions(identity),
       parent: node.parent,
@@ -155,6 +179,7 @@ async function simulate(seed: number): Promise<Sim> {
         node.parent === "owner"
           ? undefined
           : async (text, _signal, working) => {
+              await survive(node.id, born);
               sim.agents.get(node.parent)!.accept(working ? { from: node.id, text, working: true } : { from: node.id, text });
               return "delivered";
             },
@@ -164,20 +189,25 @@ async function simulate(seed: number): Promise<Sim> {
     agent.start();
     return agent;
   };
-  // A restart: the process exits, so its running commands die with their
-  // requests, and the runtime holds messages for the agent until it's back.
-  // The old loop finishes the step it's in, as a process exits only once its
-  // step is saved, and nothing wakes it again.
+  // A restart: the process dies wherever it is, so its running commands die
+  // with their requests, and the runtime holds messages for the agent until
+  // it's back.
   const restarting = new Set<string>();
+  // A process that dies while it's awaited never goes idle, so a restart ends
+  // the wait for the tree to go idle too.
+  let killed = () => {};
   const restart = async (node: (typeof TREE)[number]) => {
     // One restart at a time, as one container restarts at a time.
     if (restarting.has(node.id)) return;
     restarting.add(node.id);
     const old = sim.agents.get(node.id)!;
-    generation.set(node.id, generation.get(node.id)! + 1);
+    const born = generation.get(node.id)!;
+    generation.set(node.id, born + 1);
+    killed();
     const held: Parameters<Agent["accept"]>[0][] = [];
     sim.agents.set(node.id, { accept: (message: (typeof held)[number]) => void held.push(message), idle: async () => {}, working: true } as unknown as Agent);
-    await old.idle();
+    await Promise.race([old.idle(), new Promise<void>((resolve) => stopped.set(`${node.id}#${born}`, resolve))]);
+    stopped.delete(`${node.id}#${born}`);
     const agent = boot(node);
     restarting.delete(node.id);
     for (const message of held) agent.accept(message);
@@ -195,8 +225,7 @@ async function simulate(seed: number): Promise<Sim> {
       sim.agents.get("root")!.accept({ from: "owner", text: `owner ${i}` });
     });
   }
-  // Restarts, each of an agent that's between steps, as a process that
-  // exits only once its step is saved.
+  // Restarts at random moments too.
   const restarts = Math.floor(rand() * 3);
   for (let i = 0; i < restarts; i++) {
     later(Math.floor(rand() * 80), () => {
@@ -213,7 +242,7 @@ async function simulate(seed: number): Promise<Sim> {
       sim.seen.push("the tree didn't settle within a minute");
       break;
     }
-    await Promise.all([...sim.agents.values()].map((a) => a.idle()));
+    await Promise.race([Promise.all([...sim.agents.values()].map((a) => a.idle())), new Promise<void>((resolve) => (killed = resolve))]);
     await new Promise((resolve) => setTimeout(resolve, 5));
     quiet = pending === 0 && [...sim.agents.values()].every((a) => !a.working) ? quiet + 1 : 0;
   }
@@ -247,7 +276,10 @@ function faults(sim: Sim): string[] {
     const lastFromParent = items.findLastIndex((i) => i.type === "message" && i.role === "user" && i.from === node.parent);
     if (lastFromParent < 0) continue;
     const parent = sim.stores.get(node.parent)!.load();
-    const asked = parent.findLastIndex((i) => i.type === "tool_call" && i.name === "message_sub_agent" && (i.input as { to: string }).to === node.id);
+    // The call that sent it, by its text, which is unique: a later one that a
+    // restart cut short before it landed is owed nothing.
+    const sent = (items[lastFromParent] as { text: string }).text;
+    const asked = parent.findLastIndex((i) => i.type === "tool_call" && i.name === "message_sub_agent" && (i.input as { to: string; text: string }).to === node.id && (i.input as { text: string }).text === sent);
     const heard = parent.findLastIndex((i) => i.type === "message" && i.role === "user" && i.from === node.id);
     // An empty reply that arrives once the parent's turn has ended is dropped
     // there, by design, so only a reply with text must have arrived.
