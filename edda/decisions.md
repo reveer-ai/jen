@@ -30,6 +30,10 @@ Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), after
 - *Superseded 2026-12-03: notes are removed.* **An empty reply wakes its parent when it's the last report after the parent's turn ended in a note.** Supersedes in part 2026-11-07's rule that an empty reply never wakes the parent by itself. *Why:* found in [JEN-32](https://linear.app/reveer/issue/JEN-32)'s review. Since notes, a parent that ended its turn in a note would otherwise never wake again, with nothing outstanding and an answer still owed to its own parent. Held for the maintainer to confirm.
 - **`wait` stays.** Settles 2026-12-01's test of removing it. *Why:* in [JEN-32](https://linear.app/reveer/issue/JEN-32)'s evaluation of the build without it against the build with it (`evals/2026-12-02T1539-74ffd6`, Luna), the build without it was worse on `fanout`, `question`, `nested` and `relay` and better on none: Luna polled `list_agents` instead of ending its turn, as in [JEN-12](https://linear.app/reveer/issue/JEN-12).
 
+Made fixing [JEN-36](https://linear.app/reveer/issue/JEN-36):
+
+- **The machine's relays listen with a backlog of 4096, the machine's `net.core.somaxconn`, which caps it, not one matching the launcher's own queue of 64 on the Mac.** *Why:* socat's default of 5 lost about half of a burst of 32 connections to a published port, since the machine resets a vsock connection arriving while the queue is full. The launcher accepts as fast as it can and opens a vsock connection for each, so its own queue doesn't bound how many arrive in the machine at once. *Rejected:* the launcher retrying a reset vsock connection, a second mechanism for what the queue's size fixes.
+
 ## 2026-12-01
 
 Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), aligning on `add-jobs-and-agent-views`. The reasons are in its proposal and design:

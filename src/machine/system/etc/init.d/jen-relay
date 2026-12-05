@@ -13,7 +13,12 @@ esac
 
 description="jen's $relay relay on vsock $vsock"
 command=/usr/bin/socat
-command_args="VSOCK-LISTEN:$vsock,fork,reuseaddr $target"
+# The launcher opens a vsock connection for each one the Mac accepts, as many
+# at once as a client opens, and the machine resets each that arrives while
+# the listen queue is full. socat's default queue is 5, so a burst of a few
+# connections lost some. The kernel caps the backlog at net.core.somaxconn,
+# 4096, which this asks for.
+command_args="VSOCK-LISTEN:$vsock,fork,reuseaddr,backlog=4096 $target"
 command_background=yes
 pidfile=/run/$RC_SVCNAME.pid
 

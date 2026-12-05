@@ -3,16 +3,17 @@
 // its own, so it touches nothing of the user's. It starts the machine, sees its
 // engine answer within 60 seconds, runs the machine's own check that nothing
 // listens on its network, reaches a container's port published on 127.0.0.1
-// from the Mac and from nowhere else, sees the Mac stop listening once the
-// container is gone, stops the machine and starts it again with a volume's
-// data kept, and removes the machine, even when it fails. It also pulls from
-// ghcr.io with a stand-in for the keychain's credential helper first on PATH,
-// which jen's docker mustn't ask. It needs no model, pulls alpine from Docker
-// Hub, and asks ghcr.io for a tag of jen-runtime that doesn't exist. Skipped
+// from the Mac and from nowhere else, sees every connection in a burst to it
+// answered, sees the Mac stop listening once the container is gone, stops the
+// machine and starts it again with a volume's data kept, and removes the
+// machine, even when it fails. It also pulls from ghcr.io with a stand-in for
+// the keychain's credential helper first on PATH, which jen's docker mustn't
+// ask. It needs no model, pulls alpine and python:3-alpine from Docker Hub,
+// and asks ghcr.io for a tag of jen-runtime that doesn't exist. Skipped
 // anywhere but macOS on arm64; there, a machine that isn't built fails the
-// check. Whether the clock is right
-// after the Mac sleeps is a hand check, since a check can't sleep the Mac:
-// docker run --rm alpine date against the Mac's date after pmset sleepnow.
+// check. Whether the clock is right after the Mac sleeps is a hand check,
+// since a check can't sleep the Mac: docker run --rm alpine date against the
+// Mac's date after pmset sleepnow.
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,9 +25,23 @@ import { expect, test } from "vitest";
 import { Machine, START_MS } from "./machine.ts";
 
 const onMac = process.platform === "darwin" && process.arch === "arm64";
+// How many connections the check opens at once to a published port.
+const BURST = 64;
+// The published port's server: it answers each connection after a second, so
+// a burst's are all open at once, and its listen queue holds the whole burst,
+// which busybox's nc's doesn't.
+const SERVER = `
+import socketserver, time
+class Served(socketserver.BaseRequestHandler):
+    def handle(self):
+        time.sleep(1)
+        self.request.sendall(b"served\\n")
+socketserver.ThreadingTCPServer.request_queue_size = 4096
+socketserver.ThreadingTCPServer(("", 80), Served).serve_forever()
+`;
 const checkout = join(import.meta.dirname, "../..");
 
-test.skipIf(!onMac)("jen's machine starts, pulls anonymously whatever the keychain holds, serves a port published on 127.0.0.1, keeps its data across a restart, and is removed", { timeout: 600_000 }, async () => {
+test.skipIf(!onMac)("jen's machine starts, pulls anonymously whatever the keychain holds, serves a burst of connections to a port published on 127.0.0.1, keeps its data across a restart, and is removed", { timeout: 600_000 }, async () => {
   const machine = new Machine(`jen-live-${randomBytes(4).toString("hex")}`);
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   const options = { start: true, say: () => {}, sleep, now: Date.now };
@@ -61,9 +76,12 @@ test.skipIf(!onMac)("jen's machine starts, pulls anonymously whatever the keycha
     expect(docker(["run", "--rm", "-i", "--network", "host", "--pid", "host", "alpine", "sh", "-s"], readFileSync(join(checkout, "src", "machine", "check.sh"), "utf8"))).toMatch(/nothing listens on the machine's network/);
 
     const port = await freePort();
-    docker(["run", "-d", "--name", "served", "-p", `127.0.0.1:${port}:80`, "alpine", "sh", "-c", "while true; do echo served | nc -l -p 80; done"]);
-    // Between two of nc's connections, one reads nothing.
+    docker(["run", "-d", "--name", "served", "-p", `127.0.0.1:${port}:80`, "python:3-alpine", "python3", "-c", SERVER]);
     expect(await eventually(async () => ((await read("127.0.0.1", port)) === "served\n" ? "served" : undefined))).toBe("served");
+    // With socat's default listen queue of 5 in the machine's relay, a burst
+    // of 32 lost about half.
+    const burst = await Promise.all(Array.from({ length: BURST }, () => read("127.0.0.1", port)));
+    expect(burst.filter((text) => text !== "served\n")).toEqual([]);
     const other = Object.values(networkInterfaces()).flat().find((address) => address?.family === "IPv4" && !address.internal)?.address;
     if (other) expect(await read(other, port)).toBeUndefined();
     docker(["rm", "-f", "served"]);
