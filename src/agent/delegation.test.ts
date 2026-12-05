@@ -4,9 +4,9 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DELIVERED, delegationTools, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
-import { Agent, INTERRUPTED, type Tool } from "./loop.ts";
+import { Agent, INTERRUPTED, NOTHING_TO_WAIT_FOR, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
@@ -505,6 +505,46 @@ describe("the agent is told how to work in a tree", () => {
   test("no agent's instructions mention a UI, a root with workspace included", () => {
     for (const identity of [root, { ...root, grant: { spawn: true, workspace: true } }, { ...child, grant: { spawn: false, workspace: true } }, { ...lead, grant: { spawn: true, workspace: true } }]) {
       expect(instructions(identity)).not.toMatch(/publish_ui|UI/);
+    }
+  });
+});
+
+describe("a message to a sub-agent that a stop cut short", () => {
+  test("leaves no reply owed, so a wait after the restart doesn't wait for good", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jen-delegation-"));
+    const store = openStore(join(dir, "agent.db"));
+    try {
+      const sub = "d1d1d1d1d1d1";
+      // The process dies while the message is on its way, so it never lands.
+      let posting = false;
+      const runtime = {
+        async request(method: string) {
+          if (method === "GET") return { id: sub, parent: root.id, grant: { spawn: false }, state: "running" };
+          posting = true;
+          return new Promise(() => {});
+        },
+      } as unknown as RuntimeClient;
+      const send: Item = { type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } };
+      const first = new Agent({ store, model: new ScriptedModel([[send]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
+      first.start();
+      first.accept({ from: root.parent, text: "go" });
+      await vi.waitFor(() => expect(posting).toBe(true));
+      expect(store.owed()).toEqual([{ id: sub }]);
+
+      // The next process starts on the same store, and the model waits.
+      const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
+      const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
+      const second = new Agent({ store, model, tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
+      second.start();
+      await second.idle();
+      const results = store.load().filter((i) => i.type === "tool_result");
+      expect(results.find((r) => r.callId === "c1")).toMatchObject({ output: INTERRUPTED });
+      expect(results.find((r) => r.callId === "w1")).toMatchObject({ output: NOTHING_TO_WAIT_FOR });
+      expect(store.owed()).toEqual([]);
+      expect(second.working).toBe(false);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

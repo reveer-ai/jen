@@ -187,6 +187,13 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       }
       return DELIVERED;
     },
+    // A message a stop cut short may never have reached the sub-agent, which
+    // would then never reply, so it owes nothing. A reply that does come is
+    // delivered as any message is: late, not lost.
+    interrupted(input) {
+      const to = (input as { to?: unknown }).to;
+      if (typeof to === "string") debts.clear(to);
+    },
   };
 
   const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID." } }, required: ["id"] };

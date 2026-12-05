@@ -160,6 +160,29 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **WHEN** the agent stops while its `run_command` call is held on `job-1`, and starts again
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
+### Requirement: A start settles an old batch without running it
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+
+#### Scenario: Crash after a saved call with a message waiting
+- **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
+- **THEN** A isn't run again, B gets the interrupted error, C gets the not-run error, and the next model call is sent those results followed by the message
+
+#### Scenario: Crash between two results of one response
+- **WHEN** a response holds a tool call, then text, then a second tool call, and the agent crashes after the first call's result is saved
+- **THEN** on start the second call gets the interrupted error and the first isn't run again
+
+#### Scenario: Crash before a wait in its batch
+- **WHEN** the agent crashes while running A from a response with calls A and `wait`, and starts again
+- **THEN** A gets the interrupted error, the `wait` gets the not-run error, and the model is called
+
+#### Scenario: Finished steps aren't repeated
+- **WHEN** the agent crashes after a `spawn_agent` call's result is saved, and starts again
+- **THEN** no second spawn happens
+
+#### Scenario: Crash while a message to a sub-agent is on its way
+- **WHEN** the agent stops while its `message_sub_agent` call to `a1` is under way, before the message reaches `a1`, starts again, and calls `wait`
+- **THEN** the call gets the interrupted error, `a1` owes nothing, and the `wait` is answered `Nothing to wait for: no sub-agent or job is outstanding.`
+
 ## ADDED Requirements
 
 ### Requirement: A wait's messages follow its result

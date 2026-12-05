@@ -18,6 +18,9 @@ export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
   // result that's a job leaves the call open until the job ends.
   run(input: Json, signal: AbortSignal): Promise<string | Held>;
+  // Undoes what a run a stop cut short may have left half done, once the
+  // call has been answered as interrupted.
+  interrupted?(input: Json): void;
 }
 
 // A tool's result that's still to come: the job whose message answers it.
@@ -161,6 +164,9 @@ export class Agent extends EventEmitter {
     const calls = this.#order(outstandingCalls(store.load())).filter((call) => !held.has(call.id));
     if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
       calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
+      // A batch's calls run one at a time, so only the first can have started.
+      const cut = calls[0];
+      if (cut !== undefined) this.#o.tools.find((t) => t.name === cut.name)?.interrupted?.(cut.input);
     }
     // A job whose message already waits in the inbox reported before the
     // stop, or was reported lost at an earlier start.
