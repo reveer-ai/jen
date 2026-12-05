@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The inbox holds messages until they're delivered
-The store SHALL keep an inbox of accepted messages, each with its sender, its text and whether it's marked working, in arrival order, across closing and reopening. Delivering SHALL move every inbox message into the conversation in arrival order in one transaction, so a message is either in the inbox or in the conversation, never both and never neither. A delivery SHALL move empty messages only together with a non-empty one. Until then they SHALL stay in the inbox until a `wait` result shows them or they're dropped, and dropping SHALL remove every empty message from the inbox.
+The store SHALL keep an inbox of accepted messages, each with its sender, its text and whether it's marked working, in arrival order, across closing and reopening. Delivering SHALL move every inbox message into the conversation in arrival order in one transaction, so a message is either in the inbox or in the conversation, never both and never neither. A delivery SHALL move empty messages only together with a non-empty one. Until then they SHALL stay in the inbox until a `wait` is answered or they're dropped, and dropping SHALL remove every empty message from the inbox.
 
 #### Scenario: Inbox survives reopening
 - **WHEN** a message marked working is saved to the inbox and the store is closed and reopened
@@ -35,7 +35,7 @@ The store SHALL keep an outbox of replies for the parent, each with its text and
 - **THEN** the outbox holds both in order
 
 ### Requirement: The store records which sub-agents owe a reply
-The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message not marked working, into the conversation or into a `wait` result, SHALL remove its sender from the set in the same transaction. Accepting an empty message not marked working SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A message marked working SHALL never remove its sender.
+The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message not marked working, by a step or after a `wait`'s result, SHALL remove its sender from the set in the same transaction. Accepting an empty message not marked working SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A message marked working SHALL never remove its sender.
 
 #### Scenario: A reply clears its sender
 - **WHEN** `a1` and `a2` owe a reply and a message from `a1` is delivered
@@ -57,7 +57,29 @@ The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across
 - **WHEN** `a1` owes a reply and the store is reopened
 - **THEN** `a1` still owes a reply
 
+### Requirement: The store records whether a reply to the parent is owed
+The store SHALL record that a reply is owed in the same transaction that delivers a non-empty message from the agent's parent, by a step or after a `wait`'s result. It SHALL clear the record in the same transaction that saves a response with no tool calls. The record SHALL survive closing and reopening.
+
+#### Scenario: Owed after delivery
+- **WHEN** a message from the parent is delivered and the store is reopened
+- **THEN** a reply is owed
+
+#### Scenario: Cleared by the reply
+- **WHEN** a reply is owed and a response with no tool calls is saved
+- **THEN** no reply is owed
+
 ## ADDED Requirements
+
+### Requirement: Answering a wait delivers the inbox after its result
+The store SHALL answer a `wait` call in one transaction: it SHALL save the call's result, then move every inbox message, empty ones included, into the conversation in arrival order, then save the message from `runtime` when anything is still outstanding. A crash SHALL leave either all of that done or none of it.
+
+#### Scenario: Answering a wait
+- **WHEN** two messages are in the inbox and a `wait` call is answered from it
+- **THEN** the call's result is followed by both messages, in arrival order, and the inbox is empty
+
+#### Scenario: Failure while answering
+- **WHEN** answering a `wait` fails partway through
+- **THEN** the inbox still holds its messages, and the call has no result
 
 ### Requirement: The store records outstanding jobs with their commands
 The store SHALL keep the agent's outstanding jobs, each with its ID, its command cut to 80 characters, and the call it holds open when it runs in the foreground, beside the sub-agents that owe a reply, across closing and reopening. Delivering a message from a job SHALL remove it in the same transaction, as for a sub-agent. Answering a held call from its job's message SHALL save the result, remove the message from the inbox and remove the job, in one transaction. Moving a held call to the background SHALL save its result and keep the job outstanding with no call, in one transaction. Stopping a job SHALL save a given result for the call it holds, if any, and remove the job, in one transaction. A job's number SHALL count from 1 for each agent and never be reused.
@@ -92,3 +114,9 @@ The store SHALL record, in the same transaction that queues a reply, whether tha
 #### Scenario: Only once
 - **WHEN** empty messages are dropped again after that
 - **THEN** nothing more is queued
+
+## REMOVED Requirements
+
+### Requirement: The inbox can be delivered as a wait's result
+**Reason**: A `wait`'s result no longer holds its messages; they follow it in the conversation.
+**Migration**: See "Answering a wait delivers the inbox after its result".

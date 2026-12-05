@@ -81,7 +81,7 @@ When the agent saves a model response with no tool calls, the turn ends, and its
 - **THEN** nothing is posted, and its event stream holds the assistant message "Canberra"
 
 ### Requirement: An empty message never wakes the agent
-An accepted message with empty text SHALL NOT cause a model call by itself. One not marked working SHALL clear its sender's row when it's accepted, since it may never be delivered. It SHALL be shown in a `wait` result, or delivered together with the next non-empty message. One still in the inbox when the agent saves a response with no tool calls, or accepted while the agent's conversation ends with an assistant message and has no outstanding call, or after it gave up on its model, SHALL be dropped. When dropping it leaves nothing outstanding, and the last reply the parent got was marked working, the agent SHALL send its parent an empty reply not marked working.
+An accepted message with empty text SHALL NOT cause a model call by itself. One not marked working SHALL clear its sender's row when it's accepted, since it may never be delivered. It SHALL be delivered after a `wait`'s result, or together with the next non-empty message. One still in the inbox when the agent saves a response with no tool calls, or accepted while the agent's conversation ends with an assistant message and has no outstanding call, or after it gave up on its model, SHALL be dropped. When dropping it leaves nothing outstanding, and the last reply the parent got was marked working, the agent SHALL send its parent an empty reply not marked working.
 
 #### Scenario: An empty reply after a thank-you
 - **WHEN** a root has ended its turn and its sub-agent sends it an empty message
@@ -93,22 +93,45 @@ An accepted message with empty text SHALL NOT cause a model call by itself. One 
 
 #### Scenario: An empty reply while others still work
 - **WHEN** the agent waits on `a1` and `a2`, and `a1` sends an empty message
-- **THEN** the `wait` stays open, and is answered with both messages once `a2` replies
+- **THEN** the `wait` stays open until `a2` replies, and both messages follow its result
 
 #### Scenario: The last work ends empty
 - **WHEN** a sub-agent replied "Here's the draft." marked working while only `a2` worked, and `a2` then sends an empty message
 - **THEN** the sub-agent's model isn't called, and its parent receives a message with empty text, not marked working
+
+### Requirement: Replies are posted from the outbox
+After every save, and on start before the loop runs, the agent SHALL post its outbox entries to its parent in order, through the runtime, deleting each one once the runtime answers `202`. A failed post SHALL be retried after 1, 5 and 25 seconds. If every retry fails, the entry SHALL stay in the outbox, the agent's event stream SHALL show a notice that its reply wasn't sent, and each later save and each start SHALL try again, as SHALL a timer a minute later, and a minute after each try that fails the same way, since an agent that has ended its turn may never save again. A post the runtime answers `404` SHALL delete the entry.
+
+#### Scenario: A post fails once
+- **WHEN** the first post of a reply fails and its retry succeeds
+- **THEN** the parent receives the reply once, and the outbox is empty
+
+#### Scenario: Crash before the post
+- **WHEN** the agent crashes after saving a reply to its outbox and before posting it, and starts again
+- **THEN** it posts the reply before its loop runs
+
+#### Scenario: The parent is down
+- **WHEN** every post of a reply fails
+- **THEN** the reply stays in the outbox, the event stream shows the notice, and the next save posts it
+
+#### Scenario: An idle agent's unsent reply
+- **WHEN** every post of a sub-agent's final reply fails, the sub-agent then makes no save, and the runtime accepts posts again
+- **THEN** the parent receives the reply within a minute, and the outbox is empty
+
+#### Scenario: The parent was deleted
+- **WHEN** the runtime answers a post with `404`
+- **THEN** the entry is deleted and not posted again
 
 ### Requirement: A wait is answered from the inbox
 The loop SHALL answer a `wait` call itself, never running it as a tool. When the `wait` comes up, the loop SHALL answer it at once if the inbox holds a non-empty message or nothing is outstanding, and otherwise SHALL stop with the call open, holding nothing in memory. Each accepted message SHALL start the loop, which SHALL answer an open `wait` under the same rule.
 
 #### Scenario: Waiting on a sub-agent
 - **WHEN** the agent calls `wait` while `a1` owes a reply and the inbox is empty
-- **THEN** the loop stops with the call open and no model call, and when `a1`'s reply is accepted, the call's result holds the reply and the model is called
+- **THEN** the loop stops with the call open and no model call, and when `a1`'s reply is accepted, the call is answered, the reply follows its result, and the model is called
 
 #### Scenario: Waiting on a job
 - **WHEN** the agent calls `wait` while `job-1` runs and the inbox is empty
-- **THEN** the loop stops with the call open, and when `job-1` ends, the call's result holds its message
+- **THEN** the loop stops with the call open, and when `job-1` ends, the call is answered and the job's message follows its result
 
 #### Scenario: Nothing to wait for
 - **WHEN** the agent calls `wait` while nothing is outstanding and the inbox is empty
@@ -116,62 +139,55 @@ The loop SHALL answer a `wait` call itself, never running it as a tool. When the
 
 #### Scenario: A working reply
 - **WHEN** the agent waits on `a1` only, and `a1` replies "391, still building" marked working
-- **THEN** the `wait` is answered with the reply, `a1` is still outstanding, and a second `wait` stays open until `a1` replies unmarked
+- **THEN** the `wait` is answered and the reply follows its result, `a1` is still outstanding, and a second `wait` stays open until `a1` replies unmarked
 
 #### Scenario: The parent interrupts a wait
 - **WHEN** the agent waits on `a1`, and its parent sends it a message
-- **THEN** the `wait` is answered with the parent's message
+- **THEN** the `wait` is answered, and the parent's message follows its result
 
 #### Scenario: Urgent message during a wait
 - **WHEN** the agent waits on `a1`, and a message arrives whose body still sets `urgent`
-- **THEN** the `wait` is answered with the message, as any message
-
-### Requirement: A wait's result shows the messages and who still owes a reply
-A `wait` result SHALL show each message it answers with, in arrival order, as `From: <sender>`, a blank line, then the text, separated by `---` lines. A message from the parent SHALL be shown as its text alone, and an empty message as its `From:` line alone. A `---` line and a status line SHALL end the result.
-
-#### Scenario: One reply of two
-- **WHEN** the agent waits on `a1` and `a2`, and `a1` replies "first"
-- **THEN** the result is `From: a1`, a blank line, `first`, a `---` line, and the status line naming `a2`
-
-#### Scenario: An empty reply
-- **WHEN** the agent waits on `a1` only, and `a1` sends an empty message
-- **THEN** the result is `From: a1`, a `---` line, and the status that everything started has reported back
-
-#### Scenario: A message from the parent
-- **WHEN** the agent waits on `a1`, and its parent sends "stop and report"
-- **THEN** the result is `stop and report`, a `---` line, and the status line naming `a1`
-
-### Requirement: A wait's status line says who still owes a reply
-A `wait` result's status line SHALL be `Still working: <ids>.` naming every sub-agent and job still outstanding, followed by the line that says to answer now (see "Every delivery ends with what's outstanding") when the messages hold a non-empty one from an agent. When nothing is outstanding it SHALL be `Every sub-agent and job you started has reported back. End your turn with your result for your parent.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get only `Nothing to wait for: no sub-agent or job is outstanding.`
-
-#### Scenario: The last reply
-- **WHEN** the agent waits on `a1` only, and `a1` replies "done"
-- **THEN** the result ends with `Every sub-agent and job you started has reported back. End your turn with your result for your parent.`
-
-#### Scenario: A job still running
-- **WHEN** the agent waits on `a1` and `job-1`, and `a1` replies "done"
-- **THEN** the result ends with `Still working: job-1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, which still wakes you when it ends.`
-
-#### Scenario: A job's message
-- **WHEN** the agent waits on `job-1` and `job-2`, and `job-1` ends
-- **THEN** the result ends with `Still working: job-2.`
-
-#### Scenario: Nothing owed, nothing waiting
-- **WHEN** the agent calls `wait` while nothing is outstanding and the inbox is empty
-- **THEN** the result is `Nothing to wait for: no sub-agent or job is outstanding.`
+- **THEN** the `wait` is answered, and the message follows its result, as any message
 
 ### Requirement: An open wait survives a restart
 When the agent starts and its only outstanding calls are a `wait` and commands held in the foreground, the calls SHALL stay open, and be answered as any open `wait` or held command is.
 
 #### Scenario: Restart during a wait
 - **WHEN** the agent stops with an open `wait` while `a1` owes a reply, starts again, and then accepts `a1`'s reply
-- **THEN** no model call is made before the reply, and the `wait`'s result holds the reply
+- **THEN** no model call is made before the reply, and the reply follows the `wait`'s result
 
 #### Scenario: Restart during a held command
 - **WHEN** the agent stops while its `run_command` call is held on `job-1`, and starts again
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ## ADDED Requirements
+
+### Requirement: A wait's messages follow its result
+A `wait` call's result SHALL NOT hold the messages that answer it. When messages answer it, its result SHALL be `Messages arrived. They follow.` while anything is still outstanding after them, and otherwise `Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get `Nothing to wait for: no sub-agent or job is outstanding.` In the transaction that saves the result, every inbox message, empty ones too, SHALL be delivered after it in arrival order, as a step delivers them, followed by the message from `runtime` when anything is still outstanding (see "Every delivery ends with what's outstanding").
+
+#### Scenario: One reply of two
+- **WHEN** the agent waits on `a1` and `a2`, and `a1` replies "first"
+- **THEN** the call's result is `Messages arrived. They follow.`, followed by `first` from `a1`, then `Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends.` from `runtime`
+
+#### Scenario: The last reply
+- **WHEN** the agent waits on `a1` only, and `a1` replies "done"
+- **THEN** the call's result is `Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.`, followed by `done` from `a1`, and nothing from `runtime`
+
+#### Scenario: An empty reply
+- **WHEN** the agent waits on `a1` only, and `a1` sends an empty message
+- **THEN** the call's result says everything started has reported back, followed by a message from `a1` with empty text
+
+#### Scenario: A message from the parent
+- **WHEN** the agent waits on `a1`, and its parent sends "stop and report"
+- **THEN** the call's result is `Messages arrived. They follow.`, followed by the parent's message and the line from `runtime` naming `a1`
+
+#### Scenario: A job's message
+- **WHEN** the agent waits on `job-1` and `job-2`, running `npm run lint`, and `job-1` ends
+- **THEN** `job-1`'s message follows the call's result, then `Still running: job-2 (npm run lint).` from `runtime`
+
+#### Scenario: Nothing owed, nothing waiting
+- **WHEN** the agent calls `wait` while nothing is outstanding and the inbox is empty
+- **THEN** the result is `Nothing to wait for: no sub-agent or job is outstanding.`, and no message follows
 
 ### Requirement: A command in the foreground holds its call
 A `run_command` call in the foreground SHALL stay open until its job's message arrives, and that message SHALL be its result. When a non-empty message arrives first, from anyone other than the job, the call SHALL be answered at once with a result saying only what happened to it: the command is still running, as its job, now in the background, since a message arrived; and not to run it again. The message itself SHALL NOT be in that result: it SHALL be delivered after it, as any message, followed by the line from `runtime` (see "Every delivery ends with what's outstanding"). The job SHALL then stay outstanding, and its message SHALL be delivered as any message. An empty message SHALL leave the call open.
@@ -219,7 +235,7 @@ When a model response with no tool calls holds no assistant message, such as rea
 - **THEN** its event stream holds an assistant message with empty text, and the model isn't called again until a message arrives
 
 ### Requirement: Every delivery ends with what's outstanding
-When a step delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. When the delivered messages hold a non-empty one from an agent, not a job or `runtime`, it SHALL go on: `If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
+When a step or a `wait` delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. When the delivered messages hold a non-empty one from an agent, not a job or `runtime`, it SHALL go on: `If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
 
 #### Scenario: One job reports, another runs
 - **WHEN** `job-1` and `job-2`, running `npm run lint`, are outstanding, and `job-1`'s message is delivered
@@ -242,7 +258,7 @@ When the agent starts, each job still outstanding SHALL get its message saying i
 
 #### Scenario: An open wait on a lost job
 - **WHEN** an agent stopped during a `wait` on `job-1` alone is started again
-- **THEN** the `wait` is answered with `job-1`'s message saying it ended without a result
+- **THEN** the `wait` is answered, and `job-1`'s message saying it ended without a result follows its result
 
 ### Requirement: The agent says whether it's working
 The agent SHALL be working while anything is outstanding, its inbox holds a non-empty message, or its conversation is non-empty and doesn't end with an assistant message, unless its start is held until a message arrives or it gave up on its model and no non-empty message has arrived since.
@@ -272,3 +288,11 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 ### Requirement: An urgent message skips the rest of a batch
 **Reason**: Urgent messages are removed, along with the not-run result they gave.
 **Migration**: None. Every call in a batch runs, and a message reaches the model at the next step.
+
+### Requirement: A wait's result shows the messages and who still owes a reply
+**Reason**: A wait's result no longer holds its messages: they follow it, as any delivery, so a message reaches the model as a message however it arrives. Given the owner's question inside a `wait` result, Luna read it as news about the work it waited on and waited again; `sub-busy` passed 58 runs in 60 with the messages on their own, against 51 (`evals/2026-12-05T1255-c033c4`).
+**Migration**: See "A wait's messages follow its result".
+
+### Requirement: A wait's status line says who still owes a reply
+**Reason**: What's still outstanding after a wait is the message from `runtime` that follows its messages, as after any delivery.
+**Migration**: See "A wait's messages follow its result" and "Every delivery ends with what's outstanding".

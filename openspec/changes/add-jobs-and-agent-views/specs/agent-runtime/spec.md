@@ -38,6 +38,21 @@ The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/me
 - **WHEN** the owner posts `{"text": "stop", "urgent": true}`, a field no agent reads any more, to a running root agent
 - **THEN** the agent receives the body unchanged, from `owner`
 
+### Requirement: The runtime tells a parent its child's restarts ran out
+When an agent's container exits and won't be restarted, the runtime SHALL send its parent, from the agent itself, `My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.`, starting the parent first if it's stopped. It comes from the agent, as its last word, so the parent stops counting it as outstanding, as a sub-agent's own notice that it gave up on its model does. A root agent's exhausted restarts SHALL send nothing.
+
+#### Scenario: A child keeps crashing
+- **WHEN** a sub-agent's process keeps exiting until its restarts run out
+- **THEN** its parent receives that notice from the sub-agent's ID, not marked working
+
+#### Scenario: A parent waiting on the child
+- **WHEN** a parent waits on its sub-agent `a1` alone, and `a1`'s restarts run out
+- **THEN** the parent's `wait` is answered, and `a1` is no longer outstanding
+
+#### Scenario: A root keeps crashing
+- **WHEN** a root agent's restarts run out
+- **THEN** no message is sent, and the owner sees it as `stopped`
+
 ## ADDED Requirements
 
 ### Requirement: Reading a stopped agent's conversation starts it held

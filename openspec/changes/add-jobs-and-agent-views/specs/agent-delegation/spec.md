@@ -91,6 +91,17 @@ A sub-agent SHALL owe its parent a reply from the time the parent sends it a mes
 
 ## ADDED Requirements
 
+### Requirement: Stopping, starting and deleting act only on the agent's own sub-agents
+Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_agent` SHALL look its ID up through the runtime and go on only if that agent's parent is this agent. One that fails the check, or whose lookup the runtime answers `404`, SHALL call nothing else and fail with `Error: you have no sub-agent <id>. To answer your parent, end your turn with your reply.` The runtime lets an agent act on any descendant, but only a sub-agent's parent waits on it, so stopping a grandchild would leave its parent waiting for good.
+
+#### Scenario: Stopping a grandchild
+- **WHEN** a root's model calls `stop_agent` with the ID of its sub-agent's sub-agent
+- **THEN** nothing is stopped, and the call's result is the no-sub-agent error
+
+#### Scenario: Stopping a sub-agent
+- **WHEN** a root's model calls `stop_agent` with its sub-agent's ID
+- **THEN** the runtime stops the sub-agent, and the call's result is the runtime's answer
+
 ### Requirement: An agent views a sub-agent's conversation
 `view_sub_agent` SHALL take `id` and an optional `before`, a position. It SHALL read the sub-agent's conversation through the runtime, newest last, backwards from `before` or from the end, until its rendering reaches about 8 KB, and return that rendering. It SHALL fail like `message_sub_agent` for anyone but a direct sub-agent.
 

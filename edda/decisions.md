@@ -2,6 +2,10 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-05
+
+- **A `wait`'s messages follow its result on their own**, after a result that says only `Messages arrived. They follow.` or that everything reported back, as a moved command's do. Set with the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32). *Why:* given the owner's question inside a `wait` result, Luna read it as news about the work it waited on and waited again; `sub-busy` passed 58 runs in 60 with the messages on their own, against 51 (`evals/2026-12-05T1255-c033c4`).
+
 ## 2026-12-04
 
 Set with the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), from evaluations of `sub-busy` on Luna. The reasons are in `add-jobs-and-agent-views`' design, decisions 2 and 7:

@@ -128,7 +128,7 @@ When the messages delivered hold a non-empty one from an agent, not a job or `ru
 
 ### 8. `wait` is offered with anything that answers later
 
-`wait` is offered to an agent with `spawn` or `workspace`. It's answered from the inbox once it holds a non-empty message, or at once when nothing is outstanding, and reads the same record, so a job's message ends a wait as a sub-agent's reply does. Its status line names what's still outstanding.
+`wait` is offered to an agent with `spawn` or `workspace`. It's answered from the inbox once it holds a non-empty message, or at once when nothing is outstanding, and reads the same record, so a job's message ends a wait as a sub-agent's reply does. Its result says only that messages arrived, or that everything reported back, and the messages follow on their own, then the line from `runtime`, as a moved command's are (decision 2). Given the owner's question inside a `wait` result, Luna read it as news about the work it waited on and waited again: `sub-busy` passed 58 runs in 60 with the messages on their own, against 51 (`evals/2026-12-05T1255-c033c4`).
 
 Evaluated three times on Luna, and kept each time:
 
@@ -176,7 +176,7 @@ The evaluation compares the build against `main` on `openai/gpt-6-luna`, with ev
 
 ## Risks / Trade-offs
 
-- **[An agent waits instead of acting on a question]** → `sub-busy` passes 55 runs in 60 on Luna, against 45 with the message as the held call's result (`evals/2026-12-05T0407-80a4e7`). What fails is now mostly the root: given the owner's question in a `wait` result, it calls `wait` again rather than forwarding it, and asks the sub-agent only once its command has ended. The answer still arrives, just late.
+- **[An agent waits instead of acting on a question]** → `sub-busy` passes 58 runs in 60 on Luna (`evals/2026-12-05T1255-c033c4`). What fails is the sub-agent: given its parent's question just after its command moved to the background, it calls `wait` and answers only once the command has ended. The answer still arrives, just late.
 - **[Agents poll: they view a sub-agent, or read a job's output file, again and again]** → the descriptions say not to, and the evaluation counts `view_sub_agent` and `read_file` calls per run.
 - **[A request held open for up to an hour]** → a live check ran a 20-minute command through the route.
 - **[A command orphaned by a runtime restart runs on, untimed, until its workspace stops]** → the same as before. The agent is told its result is unknown.
@@ -197,4 +197,8 @@ Where the implementation departed from the design, or settled what it left open.
 - **An agent that gave up on its model stays stopped until a non-empty message arrives.** Found in review: an empty message called the model again, and a sub-agent whose last outstanding work then ended empty never told its parent it had stopped working. Now it sends its parent the empty reply instead.
 - **The evaluation's `meanwhile` message is sent once any agent in the run's tree has started a command**, so `sub-busy`'s question reaches the sub-agent while its command runs.
 - **A held call moved by a message says only that, and the message follows on its own**, with the line from `runtime` after it. Settled by evaluation on 2026-12-04; decisions 2 and 7 give the reasons.
+- **A wait's messages follow its result on their own**, as a moved command's do. Settled by evaluation on 2026-12-05; decision 8 gives the reason.
+- **An unsent reply is tried again every minute.** Found in review of the harness: a sub-agent whose reply failed every retry, and then sat idle, never tried again, so its parent waited for good.
+- **`stop_agent`, `start_agent` and `delete_agent` act only on the agent's own sub-agents.** The runtime allows any descendant, and a root that stopped a grandchild left the grandchild's parent waiting on it for good.
+- **A crash-looping sub-agent's notice comes from the sub-agent**, so its parent stops counting it as outstanding. From `runtime`, it left the parent's `wait` open for good.
 - **A sub-agent's short reply with a digit in it, such as `391`, isn't filler.** `sub-busy` failed runs whose sub-agent answered exactly as asked.
