@@ -14,7 +14,7 @@ import { createServer as createAgentServer } from "../agent/server.ts";
 import { PAGE, TEXTBOX } from "../agent/ui.ts";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
-import { Runtime } from "./runtime.ts";
+import { Runtime, STILL_STOPPED } from "./runtime.ts";
 import { createRuntimeServer, MAX_BODY, MAX_COMMAND_BODY, MAX_MODEL_BODY } from "./server.ts";
 
 const ownerToken = "owner-secret";
@@ -421,7 +421,7 @@ test("no caller reaches the owner or the runtime through the API", async () => {
   }
 });
 
-test("a message to a stopped agent starts it, then delivers the message and then the runtime's notice", async () => {
+test("a message to a stopped agent starts it, then delivers the message and then its stopped sub-agent's notice", async () => {
   const { body: root } = await spawn({ spawn: true });
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   await call(`/agents/${root.id}/stop`, { method: "POST" });
@@ -432,29 +432,21 @@ test("a message to a stopped agent starts it, then delivers the message and then
   const auth = `Bearer ${tokenOf(root.id)}`;
   expect(received).toEqual([
     { from: "owner", auth, body: JSON.stringify({ text: "wake up" }) },
-    {
-      from: "runtime",
-      auth,
-      body: JSON.stringify({ text: `You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.` }),
-    },
+    { from: child.id, auth, body: JSON.stringify({ text: STILL_STOPPED }) },
   ]);
   const env = docker.find(`jen-agent-${root.id}`)!.env;
   expect(env.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
   expect((await runtime.get(null, child.id)).state).toBe("stopped");
 });
 
-test("an explicit start with a stopped child sends the notice alone", async () => {
+test("an explicit start with a stopped child sends the child's notice alone", async () => {
   const { body: root } = await spawn({ spawn: true });
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   await call(`/agents/${root.id}/stop`, { method: "POST" });
   const received = await recordingAgent(root.id);
   expect((await call(`/agents/${root.id}/start`, { method: "POST" })).status).toBe(200);
   expect(received).toEqual([
-    {
-      from: "runtime",
-      auth: `Bearer ${tokenOf(root.id)}`,
-      body: JSON.stringify({ text: `You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.` }),
-    },
+    { from: child.id, auth: `Bearer ${tokenOf(root.id)}`, body: JSON.stringify({ text: STILL_STOPPED }) },
   ]);
 });
 

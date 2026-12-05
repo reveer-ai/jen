@@ -53,6 +53,17 @@ When an agent's container exits and won't be restarted, the runtime SHALL send i
 - **WHEN** a root agent's restarts run out
 - **THEN** no message is sent, and the owner sees it as `stopped`
 
+### Requirement: The runtime tells a started agent its sub-agents are stopped
+When the runtime starts an agent that has stopped children, for a message or an explicit start, it SHALL send the agent, from each stopped child in turn, `I was stopped, and I'm still stopped. Message me to start me again.`, so the agent stops counting that child as outstanding. When it starts a parent to report a child whose restarts ran out, that child's notice SHALL be the one above, and the parent's other stopped children SHALL each send this one after it. That start SHALL always hold the agent's loop until the first notice arrives, and the runtime SHALL give up on the rest at the first that fails.
+
+#### Scenario: Explicit start with stopped children
+- **WHEN** the owner stops a root agent with children `a1` and `a2` and then starts the root
+- **THEN** the root is started with `JEN_WAKE`, receives that notice from `a1` and then from `a2` as its only messages, and both stay stopped
+
+#### Scenario: A message wakes an agent whose sub-agent was working
+- **WHEN** the owner stops a root while it waits on `a1`, then messages the root
+- **THEN** the root receives the owner's message, then `a1`'s notice, its `wait` is answered, and `a1` is no longer outstanding
+
 ## ADDED Requirements
 
 ### Requirement: Reading a stopped agent's conversation starts it held

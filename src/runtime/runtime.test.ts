@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
-import { postMessage, Runtime, RuntimeError, STOPPED, waitForConnection, type RuntimeOptions } from "./runtime.ts";
+import { postMessage, Runtime, RuntimeError, STILL_STOPPED, STOPPED, waitForConnection, type RuntimeOptions } from "./runtime.ts";
 import { MAX_FILE, READ_SCRIPT, WRITE_SCRIPT, type CommandResult } from "./workspace.ts";
 
 const model = "m";
@@ -15,7 +15,7 @@ async function setup(options: Partial<RuntimeOptions> = {}) {
   const docker = new FakeDocker();
   const self = docker.add({ name: "jen-runtime" });
   const sent: { to: string; text: string; wake?: string; from?: string }[] = [];
-  const send = async (url: string, token: string, text: string, from = "runtime") => {
+  const send = async (url: string, token: string, text: string, from: string) => {
     const c = [...docker.containers.values()].find((c) => url === `http://${c.name}:8080` && c.env.includes(`JEN_TOKEN=${token}`))!;
     sent.push({ to: c.labels["jen.agent"]!, text, wake: envOf(c.env, "JEN_WAKE"), ...(from === "runtime" ? {} : { from }) });
   };
@@ -740,18 +740,18 @@ describe("a message to a stopped agent starts it", () => {
     container(docker, root.id)!.state = "exited";
     const target = await runtime.messageTarget(as(child.id), root.id);
     expect((await runtime.get(null, root.id)).state).toBe("running");
-    expect(target).toEqual({ url: `http://jen-agent-${root.id}:8080`, token: tokenOf(docker, root.id), notice: undefined });
+    expect(target).toEqual({ url: `http://jen-agent-${root.id}:8080`, token: tokenOf(docker, root.id), stopped: [] });
     expect(wakeOf(docker, root.id)).toMatch(/^[0-9a-f]{32}$/);
     expect(sent).toEqual([]);
   });
 
-  test("a woken agent with stopped children is told which, to send after the message, and they stay stopped", async () => {
+  test("a woken agent's stopped children are named, to tell it of after the message, and they stay stopped", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
     const child = await runtime.spawn(as(root.id), { spawn: false });
     await runtime.stop(null, root.id);
     const target = await runtime.messageTarget(null, root.id);
-    expect(target.notice).toBe(`You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.`);
+    expect(target.stopped).toEqual([child.id]);
     expect(wakeOf(docker, root.id)).toBeDefined();
     expect((await runtime.get(null, child.id)).state).toBe("stopped");
   });
@@ -825,18 +825,21 @@ describe("a start tells an agent its sub-agents are stopped", () => {
     expect(sent).toEqual([]);
   });
 
-  test("an explicit start with a stopped child holds the agent and sends the notice as its only message", async () => {
+  test("an explicit start with stopped children holds the agent, and each tells it so, as from itself, as its only messages", async () => {
     const { docker, runtime, as, sent } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const a = await runtime.spawn(as(root.id), { spawn: false });
+    const b = await runtime.spawn(as(root.id), { spawn: false });
     await runtime.stop(null, root.id);
     await runtime.start(null, root.id);
     const wake = wakeOf(docker, root.id);
     expect(wake).toBeDefined();
     expect(sent).toEqual([
-      { to: root.id, text: `You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.`, wake },
+      { to: root.id, text: STILL_STOPPED, from: a.id, wake },
+      { to: root.id, text: STILL_STOPPED, from: b.id, wake },
     ]);
-    expect((await runtime.get(null, child.id)).state).toBe("stopped");
+    expect((await runtime.get(null, a.id)).state).toBe("stopped");
+    expect((await runtime.get(null, b.id)).state).toBe("stopped");
   });
 });
 
@@ -864,11 +867,13 @@ describe("the runtime tells a parent its child's restarts ran out", () => {
     expect((await runtime.get(null, root.id)).state).toBe("stopped");
   });
 
-  test("a stopped parent is started for the report, then told its sub-agents are stopped", async () => {
+  test("a stopped parent is started for the report, then told its other sub-agents are stopped", async () => {
     const { docker, runtime, as, sent } = await setup();
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true }, named());
     const a = await runtime.spawn(as(root.id), { spawn: false });
+    const b = await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.stop(as(root.id), b.id);
     // The root's own restarts ran out first, which isn't reported to the owner.
     docker.exit(`jen-agent-${root.id}`, { restart: false });
     docker.exit(`jen-agent-${a.id}`, { restart: false });
@@ -877,7 +882,7 @@ describe("the runtime tells a parent its child's restarts ran out", () => {
     expect(wake).toBeDefined();
     expect(sent).toEqual([
       { to: root.id, text: STOPPED, from: a.id, wake },
-      { to: root.id, text: `You were stopped and have been started again. Your sub-agents ${a.id} are still stopped. Messaging one starts it.`, wake },
+      { to: root.id, text: STILL_STOPPED, from: b.id, wake },
     ]);
   });
 
@@ -942,7 +947,7 @@ describe("a notice from the runtime can't hold the queue", () => {
     const server = http.createServer((req) => req.resume());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    const { runtime, as } = await setup({ send: (_url, token, text) => postMessage(`http://127.0.0.1:${port}`, token, text, "runtime", 200) });
+    const { runtime, as } = await setup({ send: (_url, token, text, from) => postMessage(`http://127.0.0.1:${port}`, token, text, from, 200) });
     const root = await runtime.spawn(null, { spawn: true }, named());
     await runtime.spawn(as(root.id), { spawn: false });
     await runtime.stop(null, root.id);
@@ -1111,7 +1116,7 @@ describe("the workspace follows what's done to its agent", () => {
     expect(sent).toEqual([]);
     // The root is started again for the report, with a workspace.
     docker.exit(agentName(child.id), { restart: false });
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(docker.find(ws(child.id))).toBeUndefined();
     expect(docker.find(ws(root.id))!.state).toBe("running");
     expect(docker.volumes.has(ws(root.id)) && docker.volumes.has(ws(child.id))).toBe(true);
