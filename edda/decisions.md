@@ -2,6 +2,13 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-04
+
+Set with the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), from evaluations of `sub-busy` on Luna. The reasons are in `add-jobs-and-agent-views`' design, decisions 2 and 7:
+
+- **A message that moves a held command is delivered on its own, after a result that says only what happened to the call.** The result is `This command is still running, as job-1, now in the background, since a message arrived. Don't run it again.` *Why:* with the message inside the call's result, Luna more often took it for news about the command and called `wait`; on its own, `sub-busy` passed 55 runs in 60 against 45 (`evals/2026-12-05T0407-80a4e7`). The approach follows OpenCode's, which delivers a message that moves blocking work as a user message of its own.
+- **The line that says to answer now says that ending the turn doesn't stop what's outstanding.** The instructions say it too, and that `wait` is for when the agent has nothing for its parent yet. *Why:* Luna held answers back to send with its result, believing that ending its turn would end its work. Saying it doesn't took `sub-busy` from 8 runs in 30 to 23 (`evals/2026-12-04T1229-cf6916`).
+
 ## 2026-12-03
 
 Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), after the evaluations of build A. The reasons are in `add-jobs-and-agent-views`' design, decisions 2, 6, 7, 8 and 11:

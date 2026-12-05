@@ -789,7 +789,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime"), waitCall("w1")]);
     expect(store.load().slice(3)).toEqual([result("w1", `From: a1\n\nHerons wait in reeds\n\n---\n\n${ALL_REPLIED}`), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
@@ -811,7 +811,7 @@ describe("a wait is answered from the inbox", () => {
     a.accept(fromParent("stop and report"));
     await a.idle();
     expect(store.load()[2]).toEqual(
-      result("w1", "stop and report\n\n---\n\nStill working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends."),
+      result("w1", "stop and report\n\n---\n\nStill working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends."),
     );
   });
 
@@ -824,7 +824,7 @@ describe("a wait is answered from the inbox", () => {
     await a.idle();
     expect(store.load().slice(2, 4)).toEqual([
       user("17 times 23?"),
-      user(`Still running: ${job} (sleep 90). If a message needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends.`, "runtime"),
+      user(`Still running: ${job} (sleep 90). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
     ]);
   });
 
@@ -849,7 +849,7 @@ describe("a wait is answered from the inbox", () => {
     a.start();
     a.accept(plain("first", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2. If a message needs an answer, answer it now, rather than waiting: a2 still wakes you when it ends."));
+    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\nfirst\n\n---\n\nStill working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends."));
   });
 
   test("an empty reply, with nothing else owed, answers it as a bare From: line", async () => {
@@ -941,7 +941,7 @@ describe("a command in the foreground holds its call open", () => {
       run1("c1", "sleep 30"),
       result("c1", MOVED("job-1")),
       user("17 times 23?"),
-      user("Still running: job-1 (sleep 30). If a message needs an answer, answer it now, rather than waiting: job-1 still wakes you when it ends.", "runtime"),
+      user("Still running: job-1 (sleep 30). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, which still wakes you when it ends.", "runtime"),
       assistant("391"),
     ]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
@@ -950,10 +950,8 @@ describe("a command in the foreground holds its call open", () => {
     expect(store.load().slice(6)).toEqual([user("`sleep 30` exited with code 0.", "job-1"), assistant("slept")]);
   });
 
-  test("the moved result says to answer the message now", () => {
-    expect(MOVED("job-1")).toBe(
-      "job-1 is still running, now in the background, since a message arrived for you. If it needs an answer, answer it now, rather than waiting: job-1 still wakes you when it ends, and its output comes to you as a message from job-1. Don't run it again.",
-    );
+  test("the moved result says the job carries on", () => {
+    expect(MOVED("job-1")).toBe("This command is still running, as job-1, now in the background, since a message arrived. Don't run it again.");
   });
 
   test("commands in one response are answered together, each by its own job", async () => {
@@ -980,7 +978,25 @@ describe("a command in the foreground holds its call open", () => {
     store.accept(plain("a done", "job-1"));
     a.accept(plain("status?"));
     await a.idle();
-    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If a message needs an answer, answer it now, rather than waiting: job-2 still wakes you when it ends.", "runtime")]);
+    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-2, which still wakes you when it ends.", "runtime")]);
+  });
+
+  test("a message that arrives before either ends moves both, and is delivered after their results", async () => {
+    const model = new ScriptedModel([[run1("c1", "a"), run1("c2", "b")], [assistant("ok")]]);
+    const a = agent(model, [holder()]);
+    a.start();
+    a.accept(plain("go"));
+    await a.idle();
+    a.accept(plain("status?"));
+    await a.idle();
+    expect(store.load().slice(3, 7)).toEqual([
+      result("c1", MOVED("job-1")),
+      result("c2", MOVED("job-2")),
+      user("status?"),
+      user("Still running: job-1 (a), job-2 (b). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, job-2, which still wake you as each ends.", "runtime"),
+    ]);
+    expect(store.owed()).toEqual([{ id: "job-1", label: "a" }, { id: "job-2", label: "b" }]);
+    expect(store.inbox()).toEqual([]);
   });
 
   test("an empty message leaves it held", async () => {
@@ -1033,7 +1049,7 @@ describe("a sub-agent's reply while it still works keeps its parent waiting", ()
     a.start();
     a.accept({ from: "a1", text: "391, still building", working: true });
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\n391, still building\n\n---\n\nStill working: a1. If a message needs an answer, answer it now, rather than waiting: a1 still wakes you when it ends."));
+    expect(store.load()[2]).toEqual(result("w1", "From: a1\n\n391, still building\n\n---\n\nStill working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends."));
     // The second wait stays open: a1 is still working.
     expect(store.load().at(-1)).toEqual(waitCall("w2"));
     expect(a.working).toBe(true);
@@ -1065,7 +1081,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     const job = store.startJob("npm test");
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}. If a message needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends.`));
+    expect(store.load()[2]).toEqual(result("w1", `From: a1\n\ndone\n\n---\n\nStill working: ${job}. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`));
   });
 
   test("with nothing outstanding, a wait says so", async () => {
@@ -1236,7 +1252,7 @@ describe("every delivery ends with what's outstanding", () => {
     store.owe("a2");
     a.accept(plain("what are you running?"));
     await a.idle();
-    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If a message needs an answer, answer it now, rather than waiting: ${job}, a2 still wake you as each ends.`, "runtime"));
+    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, a2, which still wake you as each ends.`, "runtime"));
   });
 
   test("with nothing outstanding, nothing follows the message", async () => {

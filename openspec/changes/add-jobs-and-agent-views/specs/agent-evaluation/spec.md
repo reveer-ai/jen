@@ -57,3 +57,22 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 #### Scenario: A changed task
 - **WHEN** a task's check is edited
 - **THEN** the next evaluation records a different hash for that task
+
+### Requirement: Runs fail as the behavior check's did
+A run SHALL fail with a fault of each kind it shows: `replies`, the wrong number of owner replies; `list_agents`, any such call; `tool_error`, a refused or failed tool call other than a `read_file` of a file that doesn't exist; `repeat_message`, the same text sent twice to one receiver; `filler_reply`, a sub-agent reply of 1 to 9 characters with no digit in it; `model_error`, a model error event; `publish_ui`, any such call; and `check`, its task's own check.
+
+#### Scenario: Checking before creating
+- **WHEN** a root calls `read_file` on a file that doesn't exist yet, then creates it
+- **THEN** the not-found error isn't a fault
+
+#### Scenario: An edit that doesn't match
+- **WHEN** the file task's root calls `edit_file` with an `old_string` the file doesn't hold
+- **THEN** the run fails with a `tool_error` fault, even if a later call succeeds
+
+#### Scenario: An unasked-for UI
+- **WHEN** a root publishes a UI in a run whose task asked for none
+- **THEN** the run fails with a `publish_ui` fault
+
+#### Scenario: A short answer
+- **WHEN** a sub-agent replies `391` to a question
+- **THEN** the reply isn't a `filler_reply` fault, though `On it.` would be

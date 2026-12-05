@@ -462,15 +462,17 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/Never acknowledge/);
     expect(text).not.toMatch(/urgent/i);
     expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
-    expect(text).toMatch(/end your turn only when you have something for the user/);
-    expect(text).toMatch(/To wait for a command or sub-agent you started, don't end your turn: call wait\./);
+    expect(text).toMatch(/end your turn when you have something for the user/);
+    expect(text).toMatch(/Ending your turn doesn't stop what you started/);
+    expect(text).toMatch(/the answer to a question the user asked, as soon as you have it, even while other work runs/);
+    expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
     expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
     expect(text).toMatch(/"runtime" report what happened to the tree of agents, and what you started that's still outstanding/);
     expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
   });
 
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
-    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn only when you have something for/);
+    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn when you have something for/);
     expect(instructions(child)).not.toMatch(/job-<n>/);
     expect(instructions({ ...child, grant: { spawn: false, workspace: true } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
   });

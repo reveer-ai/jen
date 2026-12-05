@@ -8,7 +8,7 @@
 // while it's open the loop holds nothing in memory. So is a command run in
 // the foreground: its call stays open until its job's result arrives, or,
 // when any other message arrives first, it's answered that the job carries on
-// in the background.
+// in the background, and the message follows on its own.
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
@@ -25,10 +25,11 @@ export interface Held {
   job: string;
 }
 
-// A held call's result when a message arrives before its job ends. It says to
-// answer the message now, where the model looks first.
-export const MOVED = (job: string) =>
-  `${job} is still running, now in the background, since a message arrived for you. If it needs an answer, answer it now, rather than waiting: ${job} still wakes you when it ends, and its output comes to you as a message from ${job}. Don't run it again.`;
+// What a held call's result says once a message ends it before its job does:
+// only what happened to the call. The message follows on its own, and after it
+// the status line, which says what's outstanding and that it still wakes the
+// agent.
+export const MOVED = (job: string) => `This command is still running, as ${job}, now in the background, since a message arrived. Don't run it again.`;
 
 export const WAIT: ToolSpec = {
   name: "wait",
@@ -62,8 +63,8 @@ export function outstanding(owed: readonly Owed[]): string {
 // outstanding: answer it now rather than wait.
 export function answerNow(owed: readonly Owed[]): string {
   const ids = owed.map((o) => o.id);
-  const wakes = ids.length === 1 ? `${ids[0]} still wakes you when it ends` : `${ids.join(", ")} still wake you as each ends`;
-  return `If a message needs an answer, answer it now, rather than waiting: ${wakes}.`;
+  const wakes = ids.length === 1 ? `${ids[0]}, which still wakes you when it ends` : `${ids.join(", ")}, which still wake you as each ends`;
+  return `If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${wakes}.`;
 }
 
 // How long to wait before each retry of a failed model call.
