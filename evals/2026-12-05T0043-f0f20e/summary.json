@@ -1,0 +1,153 @@
+{
+ "id": "f0f20e",
+ "command": "npm run eval -- --tasks sub-busy,busy --runs 30 --against a7312a7c6766124898b21c00af645207348743e1 --parallel 12",
+ "started": "2026-12-05T00:43:37.688Z",
+ "ended": "2026-12-05T01:04:56.890Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "4eeec80f47414229fb0a60d35f547c1d3c6d9752",
+    "commit": "a63a9a6d195f9f74bc3ca808511e85828fc75a4b",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "a7312a7c6766124898b21c00af645207348743e1",
+    "tree": "0f3d0fd9db7fd04b4c51b37554fd3a50d88e0d38",
+    "commit": "a7312a7c6766124898b21c00af645207348743e1",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  },
+  {
+   "name": "busy",
+   "hash": "587caf0c158bbf1e"
+  }
+ ],
+ "results": [
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 30,
+   "passes": 24,
+   "errored": 0,
+   "interval": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "faults": {
+    "tool_error": 2,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 96322,
+    "calls": 10,
+    "tokens": 23996.5
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 30,
+   "passes": 25,
+   "errored": 0,
+   "interval": [
+    0.6643564949358398,
+    0.9266345762815145
+   ],
+   "faults": {
+    "check": 5
+   },
+   "median": {
+    "durationMs": 96511,
+    "calls": 10.5,
+    "tokens": 24689.5
+   }
+  },
+  {
+   "task": "busy",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 91778.5,
+    "calls": 4,
+    "tokens": 7484
+   }
+  },
+  {
+   "task": "busy",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 91879.5,
+    "calls": 4,
+    "tokens": 7472.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 2115
+   },
+   "duration": {
+    "p": 0.7505838999270529,
+    "direction": "unclear",
+    "ratio": 0.9980416740060718
+   },
+   "tokens": {
+    "p": 0.9941016721470096,
+    "direction": "unclear",
+    "ratio": 0.9719313878369348
+   }
+  },
+  {
+   "task": "busy",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.19324220322157398,
+    "direction": "unclear",
+    "ratio": 0.9989007341137033
+   },
+   "tokens": {
+    "p": 0.7618155335240927,
+    "direction": "unclear",
+    "ratio": 1.0015389762462361
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}

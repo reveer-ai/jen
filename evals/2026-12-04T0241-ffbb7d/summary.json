@@ -1,0 +1,50 @@
+{
+ "id": "ffbb7d",
+ "command": "npm run eval -- --tasks sub-busy --runs 5",
+ "started": "2026-12-04T02:41:36.910Z",
+ "ended": "2026-12-04T02:43:50.605Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "a3ddbf0d1dc2eab4add16d8587fd6e310ef1da8a",
+    "commit": "a63a9a6d195f9f74bc3ca808511e85828fc75a4b",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  }
+ ],
+ "results": [
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 5,
+   "passes": 1,
+   "errored": 0,
+   "interval": [
+    0.03622410863243014,
+    0.6244653702374747
+   ],
+   "faults": {
+    "filler_reply": 1,
+    "check": 3
+   },
+   "median": {
+    "durationMs": 96751,
+    "calls": 9,
+    "tokens": 20899
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}
