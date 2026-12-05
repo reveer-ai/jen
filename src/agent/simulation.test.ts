@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { Agent } from "./loop.ts";
-import { instructions, offersWait, toolsFor, type Grant, type Identity, type RuntimeClient } from "./delegation.ts";
+import { instructions, offersWait, toolsFor, unreachable, type Grant, type Identity, type RuntimeClient } from "./delegation.ts";
 import { openStore, type Store } from "./store.ts";
 
 // A small seeded generator, so a failing seed can be run again.
@@ -171,6 +171,7 @@ async function simulate(seed: number): Promise<Sim> {
       store,
       model: modelFor(identity, born),
       tools: toolsFor(identity, runtimeFor(node.id, born), store, (message) => agent.accept(message)),
+      unreachable: unreachable(runtimeFor(node.id, born)),
       instructions: instructions(identity),
       parent: node.parent,
       wait: offersWait(node.grant),

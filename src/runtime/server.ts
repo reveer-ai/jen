@@ -259,8 +259,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
   }
 
   // Relays a message, an event stream, a UI or a page. A message carries its
-  // true sender, and a stopped agent is started for it, then told of its
-  // stopped sub-agents, if any, once the message is saved. A page has no caller.
+  // true sender, and a stopped agent is started for it. A page has no caller.
   // query is passed on only to /conversation, the one relayed route that
   // reads one.
   async function relay(
@@ -271,7 +270,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     path: "/messages" | "/events" | "/conversation" | "/ui" | "/page",
     query = "",
   ) {
-    const target: Address & { stopped?: string[] } =
+    const target: Address =
       path === "/messages"
         ? await runtime.messageTarget(caller!, id)
         : path === "/ui"
@@ -289,10 +288,6 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     if (path === "/messages") headers["jen-from"] = caller === null ? "owner" : caller!.id;
     const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });
     upstream.on("response", (answer) => {
-      const { stopped = [] } = target;
-      if (stopped.length > 0 && answer.statusCode === 202) {
-        runtime.stillStopped(target, stopped).catch((error) => process.stderr.write(`jen-runtime: agent ${id} wasn't sent its notices: ${error.message}\n`));
-      }
       const passed = Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name));
       res.writeHead(answer.statusCode ?? 502, Object.fromEntries(passed));
       // An event stream may stay empty for a while, so send the headers now.

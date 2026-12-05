@@ -95,14 +95,20 @@ export interface AgentOptions {
   delays?: readonly number[];
   // How long one post may take before it counts as failed.
   postDeadline?: number;
-  // How long after a post fails every retry the outbox is tried again.
-  postLater?: number;
+  // How long after a post fails every retry the outbox is tried again, and
+  // after a failed ask the sub-agents are asked about again.
+  later?: number;
+  // What each of these sub-agents, which owe the agent a reply, says if it
+  // can't give one, being stopped or gone. Rejects if the runtime can't say.
+  unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
 }
 
 export const POST_DEADLINE_MS = 60_000;
-// An outbox entry that fails every retry is tried again this often, so a reply
-// reaches a parent that's waiting on it even when nothing else happens here.
-export const POST_LATER_MS = 60_000;
+// An outbox entry that fails every retry, and an ask about sub-agents the
+// runtime couldn't answer, are tried again this often, so a reply reaches a
+// parent waiting on it, and a sub-agent that can't reply is found, even when
+// nothing else happens here.
+export const LATER_MS = 60_000;
 
 // Emits "saved" after each save, "failure" with the message of each failed
 // model call, "gaveUp" with a root's notice that it stopped trying after its
@@ -121,6 +127,7 @@ export class Agent extends EventEmitter {
   #unsent?: string;
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
+  #asking: Promise<void> = Promise.resolve();
 
   constructor(options: AgentOptions) {
     super();
@@ -174,6 +181,35 @@ export class Agent extends EventEmitter {
     for (const job of store.owed().filter(isJob)) if (!reported.has(job.id)) store.accept({ from: job.id, text: jobEnded(job.label!, LOST) });
     this.#started = true;
     this.#kick();
+    this.#asking = this.#ask();
+  }
+
+  // Saves a message from each sub-agent that owes a reply and can't give it,
+  // stopped or gone, unless one from it already waits, since a sub-agent is
+  // stopped with its parent or while it's stopped, and no message says so.
+  // Asks again every minute while the runtime can't answer. Like a lost
+  // job's message, it doesn't end a hold.
+  async #ask() {
+    const { store, unreachable, later = LATER_MS } = this.#o;
+    const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
+    if (!unreachable || owing.length === 0) return;
+    let found: Inbound[];
+    for (;;) {
+      try {
+        found = await unreachable(owing);
+        break;
+      } catch {
+        if (!Number.isFinite(later)) return;
+        await new Promise((resolve) => setTimeout(resolve, later).unref());
+      }
+    }
+    const still = new Set(store.owed().map((o) => o.id));
+    const waiting = new Set(store.inbox().map((m) => m.from));
+    const told = found.filter((m) => still.has(m.from) && !waiting.has(m.from));
+    for (const m of told) store.accept(m);
+    if (told.length === 0) return;
+    this.emit("saved");
+    this.#kick();
   }
 
   // Saves a message to the inbox, ending any hold. An empty one that arrives
@@ -197,6 +233,7 @@ export class Agent extends EventEmitter {
   // Resolves once the loop has nothing left to do and the outbox nothing it
   // can post.
   async idle(): Promise<void> {
+    await this.#asking;
     await this.#loop;
     await this.#outbox;
   }
@@ -363,7 +400,7 @@ export class Agent extends EventEmitter {
   }
 
   // Posts the outbox to the parent, in order, unless a post is under way. An
-  // entry that fails every retry stays, and is tried again after postLater,
+  // entry that fails every retry stays, and is tried again after later,
   // or at the next save or start if that comes first.
   #post() {
     if (this.#posting || !this.#o.post) return;
@@ -371,7 +408,7 @@ export class Agent extends EventEmitter {
   }
 
   async #drain() {
-    const { store, post, delays, postDeadline = POST_DEADLINE_MS, postLater = POST_LATER_MS } = this.#o;
+    const { store, post, delays, postDeadline = POST_DEADLINE_MS, later = LATER_MS } = this.#o;
     this.#posting = true;
     try {
       for (let next = store.outbox()[0]; next !== undefined; next = store.outbox()[0]) {
@@ -383,7 +420,7 @@ export class Agent extends EventEmitter {
             if (failures === delays.length) {
               this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is tried again every minute. Error: ${message(error)}.`;
               this.emit("notice", this.#unsent);
-              if (Number.isFinite(postLater)) setTimeout(() => this.#post(), postLater).unref();
+              if (Number.isFinite(later)) setTimeout(() => this.#post(), later).unref();
               return;
             }
             await new Promise((resolve) => setTimeout(resolve, delays[failures]!));

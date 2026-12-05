@@ -63,7 +63,7 @@ afterEach(() => {
 
 function agent(model: Model, tools: Tool[] = [], options: Partial<AgentOptions> = {}) {
   // No later retry of the outbox unless a test asks, so no timer outlives it.
-  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], postLater: Infinity, ...options });
+  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], later: Infinity, ...options });
   made.on("failure", () => {});
   return made;
 }
@@ -331,10 +331,10 @@ describe("a waking start holds the loop until a message arrives", () => {
     a.start();
     a.accept(plain("hello"));
     const first = await model.called(1);
-    a.accept(plain("Your sub-agents x are still stopped.", "runtime"));
+    a.accept(plain("Still running: job-1 (make).", "runtime"));
     first.answer([assistant("hi")]);
     const second = await model.called(2);
-    expect(second.items.at(-1)).toEqual(user("Your sub-agents x are still stopped.", "runtime"));
+    expect(second.items.at(-1)).toEqual(user("Still running: job-1 (make).", "runtime"));
     second.answer([assistant("noted")]);
     await a.idle();
   });
@@ -659,7 +659,7 @@ describe("replies are posted from the outbox", () => {
   test("a reply that fails every retry is tried again later, with nothing else happening", async () => {
     const down = new Error("runtime restarting");
     const { sent, post } = poster([down, down, down, down]);
-    const a = agent(new ScriptedModel([[assistant("done")]]), [], { parent: P, post, postLater: 10 });
+    const a = agent(new ScriptedModel([[assistant("done")]]), [], { parent: P, post, later: 10 });
     a.start();
     a.accept(fromParent("go"));
     await a.idle();
@@ -1283,5 +1283,60 @@ describe("every delivery ends with what's outstanding", () => {
     const model = new ScriptedModel([[assistant("hi")]]);
     await run(model, [], "hello");
     expect(model.calls[0]!.items).toEqual([user("hello")]);
+  });
+});
+
+describe("a start finds the sub-agents that owe a reply and can't give it", () => {
+  const stopped = { from: "a1a1a1a1a1a1", text: "I was stopped." };
+
+  test("a held start saves each one's message without ending the hold, and the waking message brings it", async () => {
+    store.owe(stopped.from);
+    const asked: string[][] = [];
+    const model = new ScriptedModel([[assistant("ok")]]);
+    const a = agent(model, [], { wake: "w1", unreachable: async (ids) => (asked.push([...ids]), [stopped]) });
+    a.start();
+    await a.idle();
+    expect(asked).toEqual([[stopped.from]]);
+    expect(model.calls).toEqual([]);
+    expect(store.inbox()).toEqual([stopped]);
+    a.accept(plain("hello"));
+    await a.idle();
+    expect(model.calls[0]!.items).toContainEqual(user(stopped.text, stopped.from));
+    expect(model.calls[0]!.items).toContainEqual(user("hello"));
+    expect(store.owed()).toEqual([]);
+  });
+
+  test("a sub-agent whose message already waits isn't given another, and nothing is asked when only jobs are owed", async () => {
+    store.owe(stopped.from);
+    store.accept({ from: stopped.from, text: "done" });
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", unreachable: async () => [stopped] });
+    a.start();
+    await a.idle();
+    expect(store.inbox()).toEqual([{ from: stopped.from, text: "done" }]);
+
+    const only = mkdtempSync(join(tmpdir(), "jen-loop-"));
+    const jobs = openStore(join(only, "agent.db"));
+    jobs.startJob("sleep 1");
+    let calls = 0;
+    const b = new Agent({ store: jobs, model: new ScriptedModel([]), tools: [], instructions: "", wake: "w2", later: Infinity, unreachable: async () => (calls++, []) });
+    b.start();
+    await b.idle();
+    expect(calls).toBe(0);
+    jobs.close();
+    rmSync(only, { recursive: true, force: true });
+  });
+
+  test("an ask the runtime can't answer is tried again later", async () => {
+    store.owe(stopped.from);
+    let tries = 0;
+    const unreachable = async () => {
+      if (++tries === 1) throw new Error("the runtime is down");
+      return [stopped];
+    };
+    const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", later: 10, unreachable });
+    a.start();
+    await a.idle();
+    expect(tries).toBe(2);
+    expect(store.inbox()).toEqual([stopped]);
   });
 });

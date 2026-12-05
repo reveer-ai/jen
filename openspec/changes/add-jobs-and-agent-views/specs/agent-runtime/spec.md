@@ -39,7 +39,7 @@ The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/me
 - **THEN** the agent receives the body unchanged, from `owner`
 
 ### Requirement: The runtime tells a parent its child's restarts ran out
-When an agent's container exits and won't be restarted, the runtime SHALL send its parent, from the agent itself, `My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.`, starting the parent first if it's stopped. It comes from the agent, as its last word, so the parent stops counting it as outstanding, as a sub-agent's own notice that it gave up on its model does. A root agent's exhausted restarts SHALL send nothing.
+When an agent's container exits and won't be restarted, and its parent is running, the runtime SHALL send the parent, from the agent itself, `My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.` It comes from the agent, as its last word, so the parent stops counting it as outstanding, as a sub-agent's own notice that it gave up on its model does. A stopped parent SHALL NOT be started for it, since it finds the agent stopped when it next starts. A root agent's exhausted restarts SHALL send nothing.
 
 #### Scenario: A child keeps crashing
 - **WHEN** a sub-agent's process keeps exiting until its restarts run out
@@ -49,20 +49,31 @@ When an agent's container exits and won't be restarted, the runtime SHALL send i
 - **WHEN** a parent waits on its sub-agent `a1` alone, and `a1`'s restarts run out
 - **THEN** the parent's `wait` is answered, and `a1` is no longer outstanding
 
+#### Scenario: A stopped parent
+- **WHEN** a sub-agent's restarts run out while its parent is stopped
+- **THEN** nothing is sent, and the parent stays stopped
+
 #### Scenario: A root keeps crashing
 - **WHEN** a root agent's restarts run out
 - **THEN** no message is sent, and the owner sees it as `stopped`
 
-### Requirement: The runtime tells a started agent its sub-agents are stopped
-When the runtime starts an agent that has stopped children, for a message or an explicit start, it SHALL send the agent, from each stopped child in turn, `I was stopped, and I'm still stopped. Message me to start me again.`, so the agent stops counting that child as outstanding. When it starts a parent to report a child whose restarts ran out, that child's notice SHALL be the one above, and the parent's other stopped children SHALL each send this one after it. That start SHALL always hold the agent's loop until the first notice arrives, and the runtime SHALL give up on the rest at the first that fails.
+### Requirement: A start with messages holds the agent until they arrive
+When the runtime starts an agent to deliver a message, it SHALL give the container a new random `JEN_WAKE`, and relay the waking message. A start with nothing to deliver SHALL set no `JEN_WAKE`. The runtime SHALL send a started agent nothing of its stopped sub-agents: the agent asks about those that owe it a reply as it starts.
 
-#### Scenario: Explicit start with stopped children
-- **WHEN** the owner stops a root agent with children `a1` and `a2` and then starts the root
-- **THEN** the root is started with `JEN_WAKE`, receives that notice from `a1` and then from `a2` as its only messages, and both stay stopped
+#### Scenario: Woken by a message
+- **WHEN** a stopped agent with stopped children is sent a message
+- **THEN** it is started with `JEN_WAKE`, receives the message alone, and its children stay stopped
 
-#### Scenario: A message wakes an agent whose sub-agent was working
-- **WHEN** the owner stops a root while it waits on `a1`, then messages the root
-- **THEN** the root receives the owner's message, then `a1`'s notice, its `wait` is answered, and `a1` is no longer outstanding
+#### Scenario: Plain start
+- **WHEN** the owner starts a stopped agent, with or without stopped children
+- **THEN** it is started without `JEN_WAKE`, and is sent nothing
+
+### Requirement: A message from the runtime has a deadline
+The runtime SHALL give up on a message it sends to an agent if the agent hasn't answered within 10 seconds, and treat it as a message that couldn't be sent, so no tree operation waits on an agent that never answers.
+
+#### Scenario: An agent takes a notice and never answers
+- **WHEN** a parent accepts the request for its sub-agent's crash notice and never responds
+- **THEN** the report still ends, and the next tree operation runs
 
 ## ADDED Requirements
 
@@ -76,3 +87,9 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 #### Scenario: A message after the read
 - **WHEN** a sub-agent started by a read is then sent a message
 - **THEN** its loop runs, and the message reaches its model
+
+## REMOVED Requirements
+
+### Requirement: The runtime tells a started agent its sub-agents are stopped
+**Reason**: An agent started again could keep waiting for good on a sub-agent stopped with it, whichever way the runtime sent the notice: from `runtime`, which cleared nothing, or from each child, which a start by a read of the conversation skipped and a failed send lost. An agent now asks about the sub-agents that owe it a reply as it starts.
+**Migration**: None. A sub-agent that owes a reply and is stopped or gone says so as the agent starts (`agent-loop`, "A start finds the sub-agents that owe a reply and can't give it").

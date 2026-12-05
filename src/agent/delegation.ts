@@ -53,6 +53,29 @@ export const DELIVERED = "delivered. The reply will come to you. Call wait when 
 // is after.
 export const notSubAgent = (to: string) => `you have no sub-agent ${to}. To answer your parent, end your turn with your reply.`;
 
+// What a sub-agent that owes a reply says when its parent starts and finds it
+// stopped, or gone, so the parent stops waiting on it.
+export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
+export const GONE = "I was deleted, so no reply is coming from me.";
+
+// Asks the runtime about each of these sub-agents, and returns what each one
+// that's stopped or gone says. Rejects if the runtime can't answer.
+export function unreachable(runtime: RuntimeClient) {
+  return async (ids: readonly string[]): Promise<Inbound[]> => {
+    const found: Inbound[] = [];
+    for (const id of ids) {
+      try {
+        const agent = await runtime.request("GET", `/agents/${encodeURIComponent(id)}`);
+        if (field(agent ?? null, "state") !== "running") found.push({ from: id, text: STILL_STOPPED });
+      } catch (error) {
+        if (!(error instanceof RuntimeRefusal && error.status === 404)) throw error;
+        found.push({ from: id, text: GONE });
+      }
+    }
+    return found;
+  };
+}
+
 // A refusal from the runtime, with its status.
 export class RuntimeRefusal extends Error {
   readonly status: number;
@@ -157,14 +180,6 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     }
   };
 
-  // Ends what the sub-agent named by key owes, for a call a stop cut short:
-  // what it did may never have reached the sub-agent, so a reply might never
-  // come. One that does is delivered as any message is: late, not lost.
-  const forget = (key: "to" | "id") => (input: Json) => {
-    const sub = (input as Record<string, unknown>)[key];
-    if (typeof sub === "string") debts.clear(sub);
-  };
-
   const send: Tool = {
     name: "message_sub_agent",
     description:
@@ -195,7 +210,14 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       }
       return DELIVERED;
     },
-    interrupted: forget("to"),
+    // A message a stop cut short may never have reached the sub-agent, which
+    // would then never reply, so it owes nothing. A reply that does come is
+    // delivered as any message is: late, not lost. A stop or delete cut short
+    // needs nothing: the start finds the sub-agent stopped or gone if it took.
+    interrupted(input) {
+      const to = (input as { to?: unknown }).to;
+      if (typeof to === "string") debts.clear(to);
+    },
   };
 
   const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID." } }, required: ["id"] };
@@ -240,7 +262,6 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       description: "Stop a sub-agent and everything under it, keeping their conversations. Messaging a stopped agent starts it again.",
       inputSchema: byId,
       run: (input, signal) => ending(input, signal, () => runtime.request("POST", agentPath(input, "/stop"), undefined, signal)),
-      interrupted: forget("id"),
     },
     {
       name: "start_agent",
@@ -253,7 +274,6 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       description: "Delete a sub-agent and everything under it, with their conversations. This can't be undone.",
       inputSchema: byId,
       run: (input, signal) => ending(input, signal, () => runtime.request("DELETE", agentPath(input), undefined, signal)),
-      interrupted: forget("id"),
     },
     {
       name: "view_sub_agent",

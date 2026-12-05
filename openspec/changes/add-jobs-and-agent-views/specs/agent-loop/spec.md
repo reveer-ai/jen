@@ -161,7 +161,7 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ### Requirement: A start settles an old batch without running it
-When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, `stop_agent` or `delete_agent`, the agent SHALL stop counting that sub-agent as owing a reply, since what the call did may never have reached it. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. A reply that does come is delivered as any message is. The next step SHALL then call the model.
 
 #### Scenario: Crash after a saved call with a message waiting
 - **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
@@ -182,10 +182,6 @@ When the agent starts with outstanding tool calls, other than a lone `wait`, it 
 #### Scenario: Crash while a message to a sub-agent is on its way
 - **WHEN** the agent stops while its `message_sub_agent` call to `a1` is under way, before the message reaches `a1`, starts again, and calls `wait`
 - **THEN** the call gets the interrupted error, `a1` owes nothing, and the `wait` is answered `Nothing to wait for: no sub-agent or job is outstanding.`
-
-#### Scenario: Crash while deleting a sub-agent
-- **WHEN** the agent stops while its `delete_agent` call on `a1`, which owes a reply, is under way, starts again, and calls `wait`
-- **THEN** `a1` owes nothing, and the `wait` is answered at once
 
 ## ADDED Requirements
 
@@ -305,6 +301,25 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 #### Scenario: Started held
 - **WHEN** an agent stopped while `job-1` ran is started held
 - **THEN** it isn't working, until a message arrives
+
+### Requirement: A start finds the sub-agents that owe a reply and can't give it
+When the agent starts and sub-agents owe it a reply, it SHALL ask the runtime about each, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless a message from it already waits in the inbox. Each message ends that sub-agent's debt as any message from it does, and, like a lost job's message, doesn't end a hold. If the runtime can't answer, the agent SHALL ask again every minute until it does.
+
+#### Scenario: Stopped with its sub-agent
+- **WHEN** the owner stops a root while it waits on `a1`, then messages the root
+- **THEN** the root's `wait` is answered with the owner's message and `a1`'s, and `a1` is no longer outstanding
+
+#### Scenario: A delete cut short after it took
+- **WHEN** the agent stops while its `delete_agent` call on `a1`, which owes a reply, is under way, after the runtime deleted `a1`, starts again, and calls `wait`
+- **THEN** the `wait` is answered with `a1`'s message that it was deleted, and `a1` is no longer outstanding
+
+#### Scenario: Started by a read
+- **WHEN** an agent owed a reply by its stopped sub-agent `a1` is started by a read of its conversation
+- **THEN** `a1`'s message is saved, no model call is made, and the message reaches the model with the next message
+
+#### Scenario: The runtime can't answer
+- **WHEN** the agent starts while the runtime can't answer
+- **THEN** it asks again a minute later
 
 ## REMOVED Requirements
 

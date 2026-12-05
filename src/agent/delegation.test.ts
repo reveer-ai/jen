@@ -5,8 +5,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DELIVERED, delegationTools, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, toolsFor, type Identity } from "./delegation.ts";
-import { Agent, INTERRUPTED, NOTHING_TO_WAIT_FOR, type Tool } from "./loop.ts";
+import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, type Identity } from "./delegation.ts";
+import { Agent, ALL_REPLIED, INTERRUPTED, NOTHING_TO_WAIT_FOR, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
@@ -509,49 +509,110 @@ describe("the agent is told how to work in a tree", () => {
   });
 });
 
-describe("a call on a sub-agent that a stop cut short", () => {
-  const cut: Record<string, Json> = {
-    message_sub_agent: { to: "d1d1d1d1d1d1", text: "do it" },
-    stop_agent: { id: "d1d1d1d1d1d1" },
-    delete_agent: { id: "d1d1d1d1d1d1" },
-  };
-  test.each(Object.keys(cut))("%s leaves no reply owed, so a wait after the restart doesn't wait for good", async (name) => {
-    const dir = mkdtempSync(join(tmpdir(), "jen-delegation-"));
-    const store = openStore(join(dir, "agent.db"));
-    try {
-      const sub = "d1d1d1d1d1d1";
-      // The sub-agent owes a reply, and the process dies while the call is on
-      // its way, so whether it landed is unknown.
-      store.owe(sub);
-      let posting = false;
-      const runtime = {
-        async request(method: string) {
-          if (method === "GET") return { id: sub, parent: root.id, grant: { spawn: false }, state: "running" };
-          posting = true;
-          return new Promise(() => {});
-        },
-      } as unknown as RuntimeClient;
-      const call: Item = { type: "tool_call", id: "c1", name, input: cut[name]! };
-      const first = new Agent({ store, model: new ScriptedModel([[call]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
-      first.start();
-      first.accept({ from: root.parent, text: "go" });
-      await vi.waitFor(() => expect(posting).toBe(true));
-      expect(store.owed()).toEqual([{ id: sub }]);
+describe("a start asks the runtime about sub-agents that owe a reply", () => {
+  test("each one stopped or gone says so, as itself, and one running says nothing", async () => {
+    lookup = (id) =>
+      id === "b1b1b1b1b1b1"
+        ? { status: 200, body: { id, parent: root.id, grant: { spawn: false }, state: "stopped" } }
+        : id === "c1c1c1c1c1c1"
+          ? { status: 404, body: { error: `no agent ${id}` } }
+          : subAgentOf(root.id)(id);
+    expect(await unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
+      { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
+      { from: "c1c1c1c1c1c1", text: GONE },
+    ]);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents/a0a0a0a0a0a0", "GET /agents/b1b1b1b1b1b1", "GET /agents/c1c1c1c1c1c1"]);
+  });
 
-      // The next process starts on the same store, and the model waits.
-      const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
-      const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
-      const second = new Agent({ store, model, tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
-      second.start();
-      await second.idle();
-      const results = store.load().filter((i) => i.type === "tool_result");
-      expect(results.find((r) => r.callId === "c1")).toMatchObject({ output: INTERRUPTED });
-      expect(results.find((r) => r.callId === "w1")).toMatchObject({ output: NOTHING_TO_WAIT_FOR });
-      expect(store.owed()).toEqual([]);
-      expect(second.working).toBe(false);
-    } finally {
-      store.close();
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test("it rejects when the runtime can't say", async () => {
+    lookup = () => ({ status: 502, body: { error: "agent unreachable" } });
+    await expect(unreachable(client)(["a0a0a0a0a0a0"])).rejects.toThrow(/502/);
+  });
+});
+
+describe("a call on a sub-agent that a stop cut short", () => {
+  const sub = "d1d1d1d1d1d1";
+  let dir: string;
+  let store: Store;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "jen-delegation-"));
+    store = openStore(join(dir, "agent.db"));
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Runs call until the runtime has it, where the process dies, then starts
+  // a new process on the same store whose model waits. landed says whether
+  // the runtime acted on the call before the process died; after says what a
+  // look at the sub-agent then finds.
+  async function cutShort(call: Item, after: () => Json | undefined) {
+    let reached = false;
+    let landed = false;
+    const runtime = {
+      async request(method: string) {
+        if (method === "GET") {
+          const found = landed ? after() : { id: sub, parent: root.id, grant: { spawn: false }, state: "running" };
+          if (found === undefined) throw new RuntimeRefusal(404, `no agent ${sub}`);
+          return found;
+        }
+        reached = true;
+        return new Promise(() => {});
+      },
+    } as unknown as RuntimeClient;
+    const first = new Agent({ store, model: new ScriptedModel([[call]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
+    first.start();
+    first.accept({ from: root.parent, text: "go" });
+    await vi.waitFor(() => expect(reached).toBe(true));
+    return {
+      restart(took: boolean) {
+        landed = took;
+        const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
+        const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
+        const second = new Agent({ store, model, tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true, unreachable: unreachable(runtime) });
+        second.start();
+        return second;
+      },
+    };
+  }
+  const resultOf = (id: string) => store.load().find((i) => i.type === "tool_result" && i.callId === id);
+
+  test("a message leaves no reply owed, so a wait after the restart doesn't wait for good", async () => {
+    const run = await cutShort({ type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } }, () => undefined);
+    expect(store.owed()).toEqual([{ id: sub }]);
+    const second = run.restart(false);
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("w1")).toMatchObject({ output: NOTHING_TO_WAIT_FOR });
+    expect(store.owed()).toEqual([]);
+    expect(second.working).toBe(false);
+  });
+
+  test.each([
+    ["stop_agent", { id: sub, parent: root.id, grant: { spawn: false }, state: "stopped" }, STILL_STOPPED],
+    ["delete_agent", undefined, GONE],
+  ] as const)("a %s that took is found at the restart, and the sub-agent's notice ends the wait", async (name, after, notice) => {
+    store.owe(sub);
+    const run = await cutShort({ type: "tool_call", id: "c1", name, input: { id: sub } }, () => after);
+    const second = run.restart(true);
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("w1")).toMatchObject({ output: ALL_REPLIED });
+    expect(store.load()).toContainEqual({ type: "message", role: "user", from: sub, text: notice });
+    expect(store.owed()).toEqual([]);
+    expect(second.working).toBe(false);
+  });
+
+  test("a stop that didn't take leaves the running sub-agent's reply owed", async () => {
+    store.owe(sub);
+    const run = await cutShort({ type: "tool_call", id: "c1", name: "stop_agent", input: { id: sub } }, () => undefined);
+    const second = run.restart(false);
+    await second.idle();
+    expect(store.owed()).toEqual([{ id: sub }]);
+    expect(resultOf("w1")).toBeUndefined();
+    second.accept({ from: sub, text: "here it is" });
+    await second.idle();
+    expect(resultOf("w1")).toMatchObject({ output: ALL_REPLIED });
   });
 });
