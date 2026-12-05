@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Item } from "../agent/model/port.ts";
 import { replies } from "../agent/model/replies.ts";
+import { STILL_STOPPED } from "./runtime.ts";
 
 const apiKey = process.env.JEN_LIVE_API_KEY;
 const model = process.env.JEN_LIVE_MODEL;
@@ -110,12 +111,12 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
     expect([exists("container", container(rootId)), exists("container", container(childId))]).toEqual([false, false]);
     expect([exists("volume", volume(rootId)), exists("volume", volume(childId))]).toEqual([true, true]);
 
-    // Starting the root leaves the child stopped, tells the root so, and
-    // resumes its memory.
+    // Starting the root leaves the child stopped, the child tells the root
+    // so, and the root resumes its memory.
     expect(await call(base, `/agents/${rootId}/start`, { method: "POST" })).toMatchObject({ status: 200, body: { state: "running" } });
     expect((await call(base, `/agents/${childId}`)).body.state).toBe("stopped");
     const notice = await readEvents(`${base}/agents/${rootId}/events`, ownerToken, 0, (all) =>
-      all.some(({ item }) => item.type === "message" && item.role === "user" && item.from === "runtime" && item.text.includes(childId)),
+      all.some(({ item }) => item.type === "message" && item.role === "user" && item.from === childId && item.text === STILL_STOPPED),
     );
     const recall = await call(base, `/agents/${rootId}/messages`, {
       method: "POST",
