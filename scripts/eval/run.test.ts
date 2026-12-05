@@ -283,6 +283,36 @@ describe("running a task against a runtime", () => {
     expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
   }, 20_000);
 
+  test("a run's time limit counts from its first message, so a slow spawn takes nothing from it", async () => {
+    const api = await stub((req, res) => {
+      // Creating the root takes longer than the whole limit.
+      if (req.method === "POST" && req.url === "/agents") return void setTimeout(() => res.writeHead(201).end('{"id":"r1"}'), 3_500);
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      if (req.method === "GET" && req.url === "/agents") return res.writeHead(200).end('[{"id":"r1","parent":null,"state":"running"}]');
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+        const synced = (seq: number, working: boolean) => res.write(`event: synced\ndata: ${JSON.stringify({ seq, working })}\n\n`);
+        send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        send(2, { type: "tool_call", id: "c1", name: "run_command", input: { command: "grep", background: true } });
+        send(3, { type: "tool_result", callId: "c1", output: "Started job-1 in the background." });
+        send(4, { type: "message", role: "assistant", text: "" });
+        synced(4, true);
+        // Still working at the first poll, and done before the second.
+        setTimeout(() => {
+          send(5, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(6, { type: "message", role: "assistant", text: "Canberra." });
+          synced(6, false);
+        }, 2_500);
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 3_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+  }, 20_000);
+
   test("a sub-agent deleted before it replied doesn't hold the run open", async () => {
     let listed = 0;
     const api = await stub((req, res) => {
