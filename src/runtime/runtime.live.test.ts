@@ -1,6 +1,6 @@
 // Runs the runtime against real Docker, under a runtime name of its own, and
 // walks the tree through its API: spawn, a refused spawn, the relay, a crash,
-// stop, start and its notice, a replaced runtime, a second runtime, and
+// stop, start and its notice, a read of a stopped agent, a replaced runtime, a second runtime, and
 // delete. Replies are read from the event stream. Uses the
 // same JEN_LIVE_* variables as the other live checks. Skipped when the key or
 // model is missing; with them set, a missing Docker fails the check.
@@ -123,6 +123,14 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
     expect(recall.status).toBe(202);
     const recalled = await reply(`${base}/agents/${rootId}/events`, ownerToken, notice.at(-1)!.id);
     expect(recalled.text).toContain(word);
+
+    // Reading the stopped child's conversation starts its reader, which
+    // serves the read, runs no loop and leaves the child listed as stopped.
+    const read = await call(base, `/agents/${childId}/conversation?limit=1`);
+    expect(read.status).toBe(200);
+    expect(Array.isArray(read.body.items)).toBe(true);
+    expect((await call(base, `/agents/${childId}`)).body.state).toBe("stopped");
+    expect(docker(["inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container(childId)])).toContain("JEN_READ_ONLY=1");
 
     // A replaced runtime reads back the same tree, and relays to it.
     // Docker lists volumes in no fixed order, so compare the trees by ID.
