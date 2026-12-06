@@ -3,6 +3,12 @@
 ### Requirement: Requests to an agent are relayed
 `POST /agents/:id/messages`, `GET /agents/:id/events`, `GET /agents/:id/conversation` and `GET /agents/:id/ui` SHALL be relayed to that agent's `agent-protocol` `/messages`, `/events`, `/conversation` and `/ui`, passing the body, the query and `Last-Event-ID` through and streaming the agent's response back unchanged. The caller SHALL NOT need, or ever receive, the agent's token. If the agent's response breaks off, the caller's response SHALL end too. `GET /agents/:id/ui` SHALL be refused with `403` unless the agent is a root whose grant has `workspace`.
 
+The runtime SHALL also relay `GET /agents/:id/reply-status` to `/reply-status` under the same authorization and running-only rule as `/events`, without starting a stopped agent.
+
+#### Scenario: Checking a stopped agent's reply status
+- **WHEN** its parent requests the reply status of a stopped child
+- **THEN** the runtime answers `409` and starts nothing
+
 #### Scenario: The owner talks to a root agent
 - **WHEN** the owner posts a message to `/agents/:id/messages` for a running root agent
 - **THEN** it gets `202` once the message is saved, and `/agents/:id/events` streams the conversation, including the agent's reply

@@ -258,16 +258,16 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     });
   }
 
-  // Relays a message, an event stream, a UI or a page. A message carries its
-  // true sender, and a stopped agent is started for it. A page has no caller.
-  // query is passed on only to /conversation, the one relayed route that
+  // Relays agent protocol requests. A message carries its true sender, and a
+  // stopped agent is started for it. A page has no caller.
+  // The query is passed on only to /conversation, the one relayed route that
   // reads one.
   async function relay(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     caller: Caller | undefined,
     id: string,
-    path: "/messages" | "/events" | "/conversation" | "/ui" | "/page",
+    path: "/messages" | "/events" | "/conversation" | "/reply-status" | "/ui" | "/page",
     query = "",
   ) {
     const target: Address =
@@ -339,6 +339,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
         if (method === "POST" && action === "messages") return relay(req, res, caller, id, "/messages");
         if (method === "GET" && action === "events") return relay(req, res, caller, id, "/events");
         if (method === "GET" && action === "conversation") return relay(req, res, caller, id, "/conversation", query);
+        if (method === "GET" && action === "reply-status") return relay(req, res, caller, id, "/reply-status");
         if (method === "GET" && action === "ui") return relay(req, res, caller, id, "/ui");
       }
     }

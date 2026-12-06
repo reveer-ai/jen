@@ -47,7 +47,7 @@ A `POST /messages` whose body isn't JSON, whose `text` isn't a string, or whose 
 - **THEN** it gets 202, the tool call runs to its end, and the message reaches the model at the next step
 
 ### Requirement: Unknown routes are not found
-A request with a valid token to any route other than `POST /messages`, `GET /events`, `GET /conversation`, `GET /page` and `GET /ui` SHALL get status 404 with a JSON error body.
+A request with a valid token to any route other than `POST /messages`, `GET /events`, `GET /conversation`, `GET /reply-status`, `GET /page` and `GET /ui` SHALL get status 404 with a JSON error body.
 
 Any request that fails unexpectedly SHALL end with that request, and SHALL NOT stop the agent.
 
@@ -83,6 +83,13 @@ Whenever `GET /events` has sent every item saved so far, it SHALL send an event 
 - **THEN** the client receives `synced` with the same `seq` and `working` true before any new item
 
 ## ADDED Requirements
+
+### Requirement: The agent reports whether a hold prevents its reply
+Authenticated `GET /reply-status` SHALL return `{"heldWithoutFinalReply": <bool>}`. The value SHALL be true only while the agent is held waiting for a message and its outbox contains no reply not marked working. Reading the status SHALL NOT end the hold.
+
+#### Scenario: A saved reply can still be delivered
+- **WHEN** a held agent with a final reply in its outbox is asked for its reply status
+- **THEN** `heldWithoutFinalReply` is false and the outbox is unchanged
 
 ### Requirement: The agent serves its conversation in pages
 `GET /conversation` SHALL answer `200` with `{"items": [{"seq", "item"}, …]}`: the saved items before position `before`, or the latest when `before` is left out, at most `limit` of them, from 1 to 200 and 50 when left out, oldest first. It SHALL get `400` when `before` or `limit` isn't a whole number in range.
