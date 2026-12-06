@@ -8,7 +8,9 @@
 // runtime, and a message with its sender in Jen-From. POST /workspace/commands
 // runs a command in the caller's own workspace, and in no other, and GET and
 // PUT /workspace/files?path=<path> read and write a file's raw bytes there.
-// GET /agents/:id/ui is relayed like /events, only for a root with
+// GET /agents/:id/conversation is relayed like /events, with its query, and
+// starts a stopped agent held first, so a parent can read a sub-agent that's
+// stopped. GET /agents/:id/ui is relayed like /events, only for a root with
 // workspace. GET /agents/:id/page is the one request with no token, since a
 // browser opening a URL can't send a header: it's relayed only to a running
 // root with workspace, and serves jen's fixed page, which then reads the
@@ -70,7 +72,7 @@ export const MAX_COMMAND_BODY = 64 * 1024;
 // The longest path the file route takes, in bytes. Linux's own is 4096.
 export const MAX_PATH = 4096;
 // A command's timeout when the body names none, in seconds.
-const DEFAULT_TIMEOUT = 120;
+export const DEFAULT_TIMEOUT = 600;
 
 // One agent's model usage, as GET /usage reports it. cost is present only
 // once a provider has reported one.
@@ -190,7 +192,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
   // agent may call it. The body sent is the checked one serialized again, so
   // nothing the runtime's parser and the provider's would read differently,
   // such as a duplicate key, carries past the check. A caller that hangs up
-  // aborts the call, as when an urgent message cancels it.
+  // aborts the call.
   async function modelCall(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller) {
     if (caller === null) throw new RuntimeError(403, "only an agent may call the model");
     const hangUp = new AbortController();
@@ -257,29 +259,35 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
   }
 
   // Relays a message, an event stream, a UI or a page. A message carries its
-  // true sender, and a stopped agent is started for it, then sent the
-  // runtime's notice, if any, once the message is saved. A page has no caller.
-  async function relay(req: http.IncomingMessage, res: http.ServerResponse, caller: Caller | undefined, id: string, path: "/messages" | "/events" | "/ui" | "/page") {
-    const target: Address & { notice?: string } =
+  // true sender, and a stopped agent is started for it. A page has no caller.
+  // query is passed on only to /conversation, the one relayed route that
+  // reads one.
+  async function relay(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    caller: Caller | undefined,
+    id: string,
+    path: "/messages" | "/events" | "/conversation" | "/ui" | "/page",
+    query = "",
+  ) {
+    const target: Address =
       path === "/messages"
         ? await runtime.messageTarget(caller!, id)
         : path === "/ui"
           ? await runtime.uiTarget(caller!, id)
           : path === "/page"
             ? await runtime.pageTarget(id)
-            : await runtime.target(caller!, id);
+            : path === "/conversation"
+              ? await runtime.conversationTarget(caller!, id)
+              : await runtime.target(caller!, id);
     // A caller that hung up while the target was looked up gets nothing opened
     // for it. From here on, its close handler is in place before any wait.
     if (res.destroyed) return;
     const headers: http.OutgoingHttpHeaders = { authorization: `Bearer ${target.token}` };
     for (const name of FORWARDED) if (req.headers[name] !== undefined) headers[name] = req.headers[name];
     if (path === "/messages") headers["jen-from"] = caller === null ? "owner" : caller!.id;
-    const upstream = http.request(new URL(path, target.url), { method: req.method, headers });
+    const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });
     upstream.on("response", (answer) => {
-      const { notice } = target;
-      if (notice !== undefined && answer.statusCode === 202) {
-        runtime.notify(target, notice).catch((error) => process.stderr.write(`jen-runtime: agent ${id} wasn't sent its notice: ${error.message}\n`));
-      }
       const passed = Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name));
       res.writeHead(answer.statusCode ?? 502, Object.fromEntries(passed));
       // An event stream may stay empty for a while, so send the headers now.
@@ -330,6 +338,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
         if (method === "POST" && action === "start") return json(res, 200, await runtime.start(caller, id));
         if (method === "POST" && action === "messages") return relay(req, res, caller, id, "/messages");
         if (method === "GET" && action === "events") return relay(req, res, caller, id, "/events");
+        if (method === "GET" && action === "conversation") return relay(req, res, caller, id, "/conversation", query);
         if (method === "GET" && action === "ui") return relay(req, res, caller, id, "/ui");
       }
     }

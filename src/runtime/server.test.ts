@@ -382,7 +382,7 @@ test("a relayed message carries its true sender, whatever the caller claims, and
   const { body: root } = await spawn({ spawn: true });
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   const received = await recordingAgent(child.id);
-  const body = JSON.stringify({ text: "stop", urgent: true });
+  const body = JSON.stringify({ text: "stop", extra: true });
   await fetch(`${base}/agents/${child.id}/messages`, { method: "POST", headers: { ...as(tokenOf(root.id)), "Jen-From": "owner" }, body });
   await call(`/agents/${child.id}/messages`, { method: "POST", headers: { "Jen-From": "runtime" }, body });
   expect(received).toEqual([
@@ -421,41 +421,29 @@ test("no caller reaches the owner or the runtime through the API", async () => {
   }
 });
 
-test("a message to a stopped agent starts it, then delivers the message and then the runtime's notice", async () => {
+test("a message to a stopped agent starts it and delivers the message alone, its sub-agents staying stopped", async () => {
   const { body: root } = await spawn({ spawn: true });
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   await call(`/agents/${root.id}/stop`, { method: "POST" });
   const received = await recordingAgent(root.id);
   const res = await call(`/agents/${root.id}/messages`, message("wake up"));
   expect(res.status).toBe(202);
-  await vi.waitFor(() => expect(received).toHaveLength(2));
-  const auth = `Bearer ${tokenOf(root.id)}`;
-  expect(received).toEqual([
-    { from: "owner", auth, body: JSON.stringify({ text: "wake up" }) },
-    {
-      from: "runtime",
-      auth,
-      body: JSON.stringify({ text: `You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.` }),
-    },
-  ]);
+  await vi.waitFor(() => expect(received).toHaveLength(1));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(received).toEqual([{ from: "owner", auth: `Bearer ${tokenOf(root.id)}`, body: JSON.stringify({ text: "wake up" }) }]);
   const env = docker.find(`jen-agent-${root.id}`)!.env;
   expect(env.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
   expect((await runtime.get(null, child.id)).state).toBe("stopped");
 });
 
-test("an explicit start with a stopped child sends the notice alone", async () => {
+test("an explicit start with a stopped child sends the agent nothing", async () => {
   const { body: root } = await spawn({ spawn: true });
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   await call(`/agents/${root.id}/stop`, { method: "POST" });
   const received = await recordingAgent(root.id);
   expect((await call(`/agents/${root.id}/start`, { method: "POST" })).status).toBe(200);
-  expect(received).toEqual([
-    {
-      from: "runtime",
-      auth: `Bearer ${tokenOf(root.id)}`,
-      body: JSON.stringify({ text: `You were stopped and have been started again. Your sub-agents ${child.id} are still stopped. Messaging one starts it.` }),
-    },
-  ]);
+  expect(received).toEqual([]);
+  expect((await runtime.get(null, child.id)).state).toBe("stopped");
 });
 
 test("the agent's own errors pass through unchanged", async () => {
@@ -500,7 +488,7 @@ test("a relayed event stream carries the agent's synced events unchanged", async
     text += value;
   }
   await reader.cancel();
-  expect(text).toMatch(/^id: 1\nevent: item\n.*\n\nid: 2\nevent: item\n.*\n\nevent: synced\ndata: \{"seq":2\}\n/s);
+  expect(text).toMatch(/^id: 1\nevent: item\n.*\n\nid: 2\nevent: item\n.*\n\nevent: synced\ndata: \{"seq":2,"working":false\}\n/s);
 });
 
 test("an event stream opens before the agent has anything to send", async () => {
@@ -555,6 +543,63 @@ test("a caller that hangs up while its relay's target is looked up opens nothing
   await closed;
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(connections).toBe(0);
+});
+
+describe("reading an agent's conversation", () => {
+  // Serves an agent that answers each read of its conversation, whatever its
+  // token, and records the path and query it was sent.
+  async function conversationAgent(id: string) {
+    const reads: string[] = [];
+    const server = http.createServer((req, res) => {
+      reads.push(req.url!);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ items: [{ seq: 4, item: assistant("done") }] }));
+    });
+    agents.set(`jen-agent-${id}`, await listen(server));
+    return reads;
+  }
+
+  test("a parent reads its sub-agent's conversation with its own token, and the query is passed on", async () => {
+    const { body: root } = await spawn({ spawn: true });
+    const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
+    await serveAgent(child.id, [[assistant("Herons wait in reeds")]]);
+    await call(`/agents/${child.id}/messages`, message("write a haiku"));
+    await vi.waitFor(async () => {
+      const res = await fetch(`${base}/agents/${child.id}/conversation?limit=10`, { headers: as(tokenOf(root.id)) });
+      expect(res.status).toBe(200);
+      expect((await res.json()).items.map((e: { item: Item }) => e.item)).toEqual([
+        { type: "message", role: "user", from: "owner", text: "write a haiku" },
+        assistant("Herons wait in reeds"),
+      ]);
+    });
+    const page = await (await fetch(`${base}/agents/${child.id}/conversation?limit=1`, { headers: as(tokenOf(root.id)) })).json();
+    expect(page.items.map((e: { item: Item }) => e.item)).toEqual([assistant("Herons wait in reeds")]);
+  });
+
+  test("a stopped agent is started held, with a new JEN_WAKE, and its sub-agents stay stopped", async () => {
+    const { body: root } = await spawn({ spawn: true });
+    const { body: child } = await spawn({ spawn: true }, as(tokenOf(root.id)));
+    const { body: grandchild } = await spawn({ spawn: false }, as(tokenOf(child.id)));
+    await call(`/agents/${child.id}/stop`, { method: "POST" });
+    const reads = await conversationAgent(child.id);
+    const res = await fetch(`${base}/agents/${child.id}/conversation?before=5&limit=2`, { headers: as(tokenOf(root.id)) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [{ seq: 4, item: assistant("done") }] });
+    expect(reads).toEqual(["/conversation?before=5&limit=2"]);
+    expect((await runtime.get(null, child.id)).state).toBe("running");
+    expect(docker.find(`jen-agent-${child.id}`)!.env.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
+    expect((await runtime.get(null, grandchild.id)).state).toBe("stopped");
+  });
+
+  test("an agent that isn't an ancestor gets 404, and a sub-agent can't read its parent", async () => {
+    const { body: root } = await spawn({ spawn: true });
+    const { body: other } = await spawn({ spawn: true });
+    const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
+    await conversationAgent(root.id);
+    await conversationAgent(child.id);
+    expect((await fetch(`${base}/agents/${child.id}/conversation`, { headers: as(tokenOf(other.id)) })).status).toBe(404);
+    expect((await fetch(`${base}/agents/${root.id}/conversation`, { headers: as(tokenOf(child.id)) })).status).toBe(404);
+    expect((await call(`/agents/${child.id}/conversation`)).status).toBe(200);
+  });
 });
 
 test("watching a stopped agent gets 409 and doesn't wake it", async () => {
@@ -661,12 +706,12 @@ describe("POST /workspace/commands", () => {
     expect(body).toEqual({ exitCode: 1, output: "x".repeat(8192), timedOut: false, cut: { bytes: 9000, file: expect.stringMatching(/^\/home\/agent\/\.jen\/output\//) } });
   });
 
-  test("a missing timeout is 120 seconds, and extra fields change nothing", async () => {
+  test("a missing timeout is 600 seconds, and extra fields change nothing", async () => {
     const { post } = await workspace();
     const run = vi.spyOn(runtime, "runCommand");
     await post(JSON.stringify({ command: "true" }));
     await post(JSON.stringify({ command: "true", user: "root", image: "evil", workdir: "/" }));
-    expect(run.mock.calls.map(([, command, timeout]) => [command, timeout])).toEqual([["true", 120], ["true", 120]]);
+    expect(run.mock.calls.map(([, command, timeout]) => [command, timeout])).toEqual([["true", 600], ["true", 600]]);
     const [first, second] = docker.execs.filter((e) => e.spec.cmd[0] === "bash");
     expect({ ...second!.spec, cmd: second!.spec.cmd.slice(0, 5) }).toEqual({ ...first!.spec, cmd: first!.spec.cmd.slice(0, 5) });
   });
@@ -682,10 +727,10 @@ describe("POST /workspace/commands", () => {
   test("a body that isn't JSON, a command that isn't a string, or a timeout out of range gets 400, and nothing runs", async () => {
     const { post } = await workspace();
     expect((await post("{")).status).toBe(400);
-    for (const body of [{}, { command: 5 }, { command: null }, { command: "true", timeout: 0 }, { command: "true", timeout: 601 }, { command: "true", timeout: "5" }]) {
+    for (const body of [{}, { command: 5 }, { command: null }, { command: "true", timeout: 0 }, { command: "true", timeout: 3601 }, { command: "true", timeout: "5" }]) {
       expect((await post(JSON.stringify(body))).status, JSON.stringify(body)).toBe(400);
     }
-    expect((await post(JSON.stringify({ command: "true", timeout: 600 }))).status).toBe(200);
+    expect((await post(JSON.stringify({ command: "true", timeout: 3600 }))).status).toBe(200);
     expect(docker.execs.filter((e) => e.spec.cmd[0] === "bash")).toHaveLength(1);
   });
 

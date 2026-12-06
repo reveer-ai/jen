@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
-import { faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
+import { busy, callOpen, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
 import { promptTask, TASKS } from "./tasks.ts";
 
 // A recorded run: the root replies once, and a1, a sub-agent, replies to it.
@@ -93,6 +93,9 @@ describe("the fault rules", () => {
     const events = clean();
     events.splice(6, 1, say("a1", "Done."));
     expect(faults(observe(events))).toEqual([{ kind: "filler_reply", detail: 'filler replies: "Done."' }]);
+    // A short reply that carries a number isn't filler.
+    events.splice(6, 1, say("a1", "391"));
+    expect(faults(observe(events))).toEqual([]);
     // A root's short reply to the owner isn't filler.
     events.splice(6, 1, say("a1", "A haiku of some length"));
     events.splice(-1, 1, say("root", "Canberra."));
@@ -130,6 +133,30 @@ describe("a prompt run", () => {
   });
   test("fails with replies when there's none", () => {
     expect(faults(observe(clean().slice(0, -1), { task: prompt }))).toEqual([{ kind: "replies", detail: "the owner got 0 replies, not one or more" }]);
+  });
+});
+
+describe("an agent at work", () => {
+  const items = (events: Event[]) => events.map((e) => (e as Extract<Event, { kind: "item" }>).item);
+
+  test("a reply while a job runs counts as a reply, as does the one after", () => {
+    const events = [user("root", "owner", "Run the tests."), say("root", "Running the tests."), user("root", "job-1", "`npm test` exited with code 0."), say("root", "They pass.")];
+    expect(kinds(observe(events, { ids: ["root"], task: promptTask("Run the tests.") }))).toEqual([]);
+    expect(kinds(observe(events, { ids: ["root"] }))).toEqual(["replies"]);
+  });
+
+  test("an agent is busy as its synced events say, or with a call open when they don't say", () => {
+    const open: Item[] = [{ type: "tool_call", id: "c1", name: "run_command", input: {} }];
+    expect(busy([], true)).toBe(true);
+    expect(busy(open, false)).toBe(false);
+    expect(busy(open, undefined)).toBe(true);
+    expect(busy([], undefined)).toBe(false);
+  });
+
+  test("an agent with a tool call that has no result yet is still at work", () => {
+    expect(callOpen([{ type: "tool_call", id: "c1", name: "run_command", input: {} }])).toBe(true);
+    expect(callOpen([{ type: "tool_call", id: "c1", name: "run_command", input: {} }, { type: "tool_result", callId: "c1", output: "ok" }])).toBe(false);
+    expect(callOpen([])).toBe(false);
   });
 });
 
@@ -225,6 +252,98 @@ describe("running a task against a runtime", () => {
     const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "errored", error: 'GET /agents/c1/events answered 502: {"error":"agent c1 could not be reached"}' });
   });
+
+  test("a long job holds a run open past its quiet time until the answer arrives", async () => {
+    const api = await stub((req, res) => {
+      if (req.method === "POST" && req.url === "/agents") return res.writeHead(201).end('{"id":"r1"}');
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      if (req.method === "GET" && req.url === "/agents") return res.writeHead(200).end('[{"id":"r1","parent":null,"state":"running"}]');
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+        send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        send(2, { type: "tool_call", id: "c1", name: "run_command", input: { command: "grep", background: true } });
+        send(3, { type: "tool_result", callId: "c1", output: "Started job-1 in the background." });
+        const synced = (seq: number, working: boolean) => res.write(`event: synced\ndata: ${JSON.stringify({ seq, working })}\n\n`);
+        send(4, { type: "message", role: "assistant", text: "" });
+        synced(4, true);
+        // Quiet for longer than a poll and the quiet time, then the job reports.
+        setTimeout(() => {
+          send(5, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(6, { type: "message", role: "assistant", text: "Canberra." });
+          synced(6, false);
+        }, 4_500);
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+    expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
+  }, 20_000);
+
+  test("a run's time limit counts from its first message, so a slow spawn takes nothing from it", async () => {
+    const api = await stub((req, res) => {
+      // Creating the root takes longer than the whole limit.
+      if (req.method === "POST" && req.url === "/agents") return void setTimeout(() => res.writeHead(201).end('{"id":"r1"}'), 3_500);
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      if (req.method === "GET" && req.url === "/agents") return res.writeHead(200).end('[{"id":"r1","parent":null,"state":"running"}]');
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+        const synced = (seq: number, working: boolean) => res.write(`event: synced\ndata: ${JSON.stringify({ seq, working })}\n\n`);
+        send(1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        send(2, { type: "tool_call", id: "c1", name: "run_command", input: { command: "grep", background: true } });
+        send(3, { type: "tool_result", callId: "c1", output: "Started job-1 in the background." });
+        send(4, { type: "message", role: "assistant", text: "" });
+        synced(4, true);
+        // Still working at the first poll, and done before the second.
+        setTimeout(() => {
+          send(5, { type: "message", role: "user", from: "job-1", text: "`grep` exited with code 0." });
+          send(6, { type: "message", role: "assistant", text: "Canberra." });
+          synced(6, false);
+        }, 2_500);
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 3_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+  }, 20_000);
+
+  test("a sub-agent deleted before it replied doesn't hold the run open", async () => {
+    let listed = 0;
+    const api = await stub((req, res) => {
+      if (req.method === "POST" && req.url === "/agents") return res.writeHead(201).end('{"id":"r1"}');
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      // c1 is running at the first look, and gone after.
+      if (req.method === "GET" && req.url === "/agents") {
+        const child = listed++ < 1 ? ',{"id":"c1","parent":"r1","state":"running"}' : "";
+        return res.writeHead(200).end(`[{"id":"r1","parent":null,"state":"running"}${child}]`);
+      }
+      const send = (res: http.ServerResponse, seq: number, item: Item) => res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`);
+      if (req.url === "/agents/c1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        send(res, 1, { type: "message", role: "assistant", text: "Still looking." });
+        return;
+      }
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        send(res, 1, { type: "message", role: "user", from: "owner", text: "What's the capital of Australia?" });
+        // The root waits on c1, which is deleted without replying.
+        send(res, 2, { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "c1", text: "look it up" } });
+        send(res, 3, { type: "tool_result", callId: "m1", output: "delivered." });
+        send(res, 4, { type: "message", role: "assistant", text: "Canberra." });
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 7_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    expect(run).toMatchObject({ outcome: "passed", faults: [] });
+  }, 20_000);
 
   test("a run against a runtime with no usage route has no tokens, and isn't errored for it", async () => {
     let messaged = false;

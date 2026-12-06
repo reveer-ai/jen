@@ -25,6 +25,7 @@ import {
   GRACE_MS,
   HOME,
   MAX_FILE,
+  MAX_COMMANDS,
   MAX_TIMEOUT,
   parseHead,
   parseReport,
@@ -78,8 +79,9 @@ export interface RuntimeOptions {
   // Resolves once an agent at url accepts connections, and rejects if it
   // never does.
   ready?: (url: string) => Promise<void>;
-  // Posts a message from the runtime to the agent at url, with its token.
-  send?: (url: string, token: string, text: string) => Promise<void>;
+  // Posts a message to the agent at url, with its token, as from the
+  // sub-agent the runtime speaks for.
+  send?: (url: string, token: string, text: string, from: string) => Promise<void>;
 }
 
 // Where to reach a running agent's protocol, and its current token.
@@ -132,6 +134,8 @@ export class Runtime {
   readonly #o: Required<RuntimeOptions>;
   // Tree operations run one at a time, in order.
   #queue: Promise<unknown> = Promise.resolve();
+  // How many commands each workspace container is running, by its name.
+  readonly #commands = new Map<string, number>();
 
   constructor(options: RuntimeOptions) {
     this.#o = {
@@ -301,19 +305,13 @@ export class Runtime {
   }
 
   // Starts a stopped agent from its state. Its descendants are left as they
-  // are, and an agent with stopped children is told so, as its only message.
+  // are: the agent finds any that owe it a reply stopped as it starts.
   start(caller: Caller, id: string): Promise<Agent> {
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
       if (running(target)) return describe(target);
-      const notice = stoppedChildren(nodes, id);
-      await this.#start(target, notice !== undefined);
-      // The agent is running either way. One that never gets its notice
-      // stays held until its next message.
-      if (notice !== undefined) {
-        await this.#notify(id, notice).catch((error) => process.stderr.write(`jen-runtime: agent ${id} wasn't sent its notice: ${message(error)}\n`));
-      }
+      await this.#start(target, false);
       return describe(target, "running");
     });
   }
@@ -329,7 +327,9 @@ export class Runtime {
 
   // Runs command in the caller's own workspace, with timeout in seconds, and
   // answers once its shell exits. It runs outside the queue, since it can take
-  // minutes. signal is the caller hanging up, which kills the command.
+  // up to an hour. signal is the caller hanging up, which kills the command.
+  // A workspace runs at most MAX_COMMANDS at once, counted here, in memory,
+  // from the check to the answer; a further one is refused with 429.
   //
   // The wrapper and the command run as the same user, so the command can write
   // to the exec's stream directly, forge the wrapper's report, stop the
@@ -340,6 +340,21 @@ export class Runtime {
     const { container, stopped } = await this.#callerWorkspace(caller, () => {
       if (!(timeout >= 1 && timeout <= MAX_TIMEOUT)) throw new RuntimeError(400, `timeout must be from 1 to ${MAX_TIMEOUT} seconds`);
     });
+    const running = this.#commands.get(container) ?? 0;
+    if (running >= MAX_COMMANDS) {
+      throw new RuntimeError(429, `${MAX_COMMANDS} commands are already running in this workspace, the most it runs at once. Wait for one to end, or stop one.`);
+    }
+    this.#commands.set(container, running + 1);
+    try {
+      return await this.#runCommand(container, stopped, command, timeout, signal);
+    } finally {
+      const left = this.#commands.get(container)! - 1;
+      if (left === 0) this.#commands.delete(container);
+      else this.#commands.set(container, left);
+    }
+  }
+
+  async #runCommand(container: string, stopped: () => Promise<boolean>, command: string, timeout: number, signal: AbortSignal): Promise<CommandResult> {
     const file = `${HOME}/.jen/output/${randomBytes(8).toString("hex")}.log`;
     const { docker } = this.#o;
     // Kills the given processes, or process groups by their negated ID, and
@@ -599,8 +614,8 @@ export class Runtime {
 
   // Where to relay a message to an agent the caller may message: a descendant
   // or its parent. A stopped one is started first, holding its loop until the
-  // message arrives, and notice is what the runtime sends it after the message.
-  async messageTarget(caller: Caller, id: string): Promise<Address & { notice?: string }> {
+  // message arrives.
+  async messageTarget(caller: Caller, id: string): Promise<Address> {
     const { nodes } = await this.#read();
     if (running(reachMessage(nodes, caller, id))) return this.#address(id);
     return this.#serial(async () => {
@@ -608,13 +623,22 @@ export class Runtime {
       const target = reachMessage(nodes, caller, id);
       if (running(target)) return this.#address(id);
       await this.#start(target, true);
-      return { ...(await this.#address(id)), notice: stoppedChildren(nodes, id) };
+      return this.#address(id);
     });
   }
 
-  // Sends text from the runtime to the agent at address.
-  notify(address: Address, text: string): Promise<void> {
-    return this.#o.send(address.url, address.token, text);
+  // Where to relay a read of the conversation of an agent the caller can
+  // reach. A stopped one is started first, holding its loop until a message
+  // arrives, so reading it calls no model; its sub-agents stay stopped.
+  async conversationTarget(caller: Caller, id: string): Promise<Address> {
+    const { nodes } = await this.#read();
+    if (running(reach(nodes, caller, id))) return this.#address(id);
+    return this.#serial(async () => {
+      const { nodes } = await this.#read();
+      const target = reach(nodes, caller, id);
+      if (!running(target)) await this.#start(target, true);
+      return this.#address(id);
+    });
   }
 
   // Watches the engine for agents whose process exits and won't be restarted,
@@ -640,13 +664,11 @@ export class Runtime {
       // The agent counts as stopped now, and so its workspace stops too.
       if (node.grant.workspace) await this.#o.docker.removeContainer(this.#workspace(node.id));
       const parent = nodes.get(node.parent ?? "");
-      // A root's parent is the owner, who sees it as stopped.
-      if (!parent) return;
-      const woken = !running(parent);
-      if (woken) await this.#start(parent, true);
-      await this.#notify(parent.id, `Your sub-agent ${id} stopped: its process kept exiting and its restarts ran out. Message it to start it again.`);
-      const notice = woken ? stoppedChildren(nodes, parent.id) : undefined;
-      if (notice !== undefined) await this.#notify(parent.id, notice);
+      // A root's parent is the owner, who sees it as stopped, and a stopped
+      // parent finds the sub-agent stopped as it starts.
+      if (!parent || !running(parent)) return;
+      // From the sub-agent, as its last word, so its parent stops waiting on it.
+      await this.#notify(parent.id, STOPPED, id);
     });
   }
 
@@ -664,8 +686,9 @@ export class Runtime {
     }
   }
 
-  async #notify(id: string, text: string) {
-    await this.notify(await this.#address(id), text);
+  async #notify(id: string, text: string, from: string) {
+    const { url, token } = await this.#address(id);
+    await this.#o.send(url, token, text, from);
   }
 
   async #address(id: string): Promise<Address> {
@@ -849,23 +872,19 @@ function reachMessage(nodes: Map<string, Node>, caller: Caller, id: string): Nod
 
 const running = (node: Node) => !!node.container && alive(node.container.state);
 
-// The notice for an agent started while its sub-agents are stopped, or
-// undefined when none is.
-function stoppedChildren(nodes: Map<string, Node>, id: string): string | undefined {
-  const stopped = [...nodes.values()].filter((n) => n.parent === id && !running(n)).map((n) => n.id);
-  if (stopped.length === 0) return undefined;
-  return `You were stopped and have been started again. Your sub-agents ${stopped.join(", ")} are still stopped. Messaging one starts it.`;
-}
+// What the runtime sends a parent, as from its sub-agent, once the
+// sub-agent's process kept exiting and its restarts ran out.
+export const STOPPED = "My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.";
 
-// Posts text to the agent at url as a message from the runtime, failing if
-// the agent hasn't accepted it within timeoutMs.
-export function postMessage(url: string, token: string, text: string, timeoutMs = SEND_MS): Promise<void> {
+// Posts text to the agent at url as a message from the sub-agent the runtime
+// speaks for, failing if the agent hasn't accepted it within timeoutMs.
+export function postMessage(url: string, token: string, text: string, from: string, timeoutMs = SEND_MS): Promise<void> {
   const body = JSON.stringify({ text });
   return new Promise((resolve, reject) => {
     const req = http.request(new URL("/messages", url), {
       method: "POST",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { authorization: `Bearer ${token}`, "jen-from": "runtime", "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      headers: { authorization: `Bearer ${token}`, "jen-from": from, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
     });
     req.on("response", (res) => {
       res.resume();

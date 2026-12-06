@@ -2,13 +2,18 @@
 // and answers 202. GET /events streams the conversation's saved items as
 // Server-Sent Events, resuming after Last-Event-ID, along with an error event
 // for each failed model call and each notice, marked {"gaveUp": true} when
-// it's a root's that it stopped trying, and a synced event, {"seq": <n>}, each time it
-// has sent every item saved so far: when it opens, and after each later step.
-// n is the position of the last item sent, or 0. GET /page serves jen's fixed page, which runs
+// it's a root's that it stopped trying, and a synced event, {"seq": <n>,
+// "working": <bool>}, each time it has sent every item saved so far: when it
+// opens, after each later step, and when whether the agent is working
+// changes. n is the position of the last item sent, or 0, and working is
+// whether the agent is in a turn or has work it started outstanding. GET /conversation answers a
+// page of the saved items, read backwards from before or from the end, each
+// with its position. GET /page serves jen's fixed page, which runs
 // the agent's UI in a sandboxed frame (see ui/page.html), and GET /ui the
 // latest UI the agent published, or the textbox, version 0, before it has
 // published any. Every request needs the agent's bearer token, and a message
-// needs its sender in Jen-From, which only the runtime sets.
+// needs its sender in Jen-From, which only the runtime sets. A message may say
+// {"working": true}: its sender, a sub-agent, still has work outstanding.
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
@@ -19,6 +24,9 @@ import { PAGE, TEXTBOX } from "./ui.ts";
 const KEEPALIVE_MS = 15_000;
 // How many items a stream reads from the store at a time.
 const BATCH = 100;
+// How many items a page of the conversation holds unless asked, and at most.
+export const PAGE_SIZE = 50;
+export const MAX_PAGE = 200;
 // The most a message body may hold. A child can message its parent, so no
 // agent may make another buffer an arbitrary upload.
 export const MAX_MESSAGE = 1024 * 1024;
@@ -37,7 +45,7 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
   // Each open stream, with the position of the last item it was sent, the
   // error events waiting until it has every item saved before them, and the
   // position its last synced event named, if it has been sent one.
-  const streams = new Map<http.ServerResponse, { seq: number; errors: Problem[]; synced?: number }>();
+  const streams = new Map<http.ServerResponse, { seq: number; errors: Problem[]; synced?: number; working?: boolean }>();
 
   // Sends a stream the items saved since its last one, then its waiting error
   // events, then, once it has every item saved so far and has been sent any
@@ -64,9 +72,11 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     while (!res.writableNeedDrain && stream.errors.length > 0) {
       res.write(`event: error\ndata: ${JSON.stringify(stream.errors.shift())}\n\n`);
     }
-    if (caughtUp && !res.writableNeedDrain && stream.synced !== stream.seq) {
+    const working = agent.working;
+    if (caughtUp && !res.writableNeedDrain && (stream.synced !== stream.seq || stream.working !== working)) {
       stream.synced = stream.seq;
-      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq })}\n\n`);
+      stream.working = working;
+      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working })}\n\n`);
     }
   }
 
@@ -93,19 +103,38 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     }
     const from = req.headers["jen-from"];
     if (typeof from !== "string" || from === "") return json(res, 400, { error: "Jen-From must name the sender" });
-    let parsed: { text?: unknown; urgent?: unknown };
+    let parsed: { text?: unknown; working?: unknown };
     try {
       parsed = JSON.parse(body) ?? {};
     } catch {
       return json(res, 400, { error: "the body is not JSON" });
     }
-    const { text, urgent = false } = parsed;
+    // Any other field, such as an old urgent, is ignored.
+    const { text, working } = parsed;
     // Empty text is an empty reply.
     if (typeof text !== "string") return json(res, 400, { error: "text must be a string" });
-    if (typeof urgent !== "boolean") return json(res, 400, { error: "urgent must be a boolean" });
+    // A sub-agent's reply says whether it's still working.
+    if (working !== undefined && typeof working !== "boolean") return json(res, 400, { error: "working must be true or false" });
 
-    agent.accept({ from, text, urgent });
+    agent.accept(working ? { from, text, working } : { from, text });
     res.writeHead(202).end();
+  }
+
+  // A page of the conversation, read backwards: the items before position
+  // before, or the latest, at most limit of them, oldest first.
+  function conversation(req: http.IncomingMessage, res: http.ServerResponse) {
+    const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+    const number = (name: string, max: number) => {
+      const value = query.get(name);
+      if (value === null) return undefined;
+      const n = /^\d+$/.test(value) ? Number(value) : NaN;
+      return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : null;
+    };
+    const before = number("before", Number.MAX_SAFE_INTEGER);
+    const limit = number("limit", MAX_PAGE);
+    if (before === null) return json(res, 400, { error: "before must be a whole number from 1" });
+    if (limit === null) return json(res, 400, { error: `limit must be a whole number from 1 to ${MAX_PAGE}` });
+    json(res, 200, { items: store.before(before, limit ?? PAGE_SIZE) });
   }
 
   function events(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -139,6 +168,7 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     const path = (req.url ?? "/").split("?")[0];
     if (req.method === "POST" && path === "/messages") return messages(req, res);
     if (req.method === "GET" && path === "/events") return events(req, res);
+    if (req.method === "GET" && path === "/conversation") return conversation(req, res);
     if (req.method === "GET" && path === "/page") {
       return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-store" }).end(PAGE);
     }

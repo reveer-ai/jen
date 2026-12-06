@@ -1,10 +1,14 @@
 // Runs one task against a side's runtime, as the owner: a root of its own,
 // a stream open on every running agent in its tree, the owner's messages one
-// at a time, each once the run has settled, and the task's answer once the
-// root first replies. A run settles after 30 seconds with no new event on any
-// of its tree's streams, and fails with a settle fault if it hasn't within its
-// task's limit. Once settled, the task's check runs, the root's usage is read
-// and the root is deleted.
+// at a time, each once the run has settled, the task's answer once the root
+// first replies, and its meanwhile message once an agent in its tree has
+// started a command. A run settles after 30 seconds with no new event on
+// any of its tree's streams, once no running agent in its tree is working,
+// as its stream's synced events say (a build without the flag counts an
+// agent with a tool call open as working), and fails with a settle fault if
+// it hasn't within its task's limit. A reply is
+// a turn's final text. Once settled, the
+// task's check runs, the root's usage is read and the root is deleted.
 //
 // A run that the harness can't carry out, such as an API call the runtime
 // refuses or a docker command that can't run, is errored, never failed: it
@@ -106,7 +110,8 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   const sends = calls.filter(({ item }) => item.name === "message_sub_agent").map(({ agent, item }) => `${agent} ${JSON.stringify(item.input)}`);
   const repeats = sends.length - new Set(sends).size;
   if (repeats > 0) found.push({ kind: "repeat_message", detail: `${repeats} messages sent twice` });
-  const filler = ids.slice(1).flatMap((id) => repliesOf(events, id)).filter((text) => text.length < 10);
+  // A short reply that carries a number, such as "391", answers something.
+  const filler = ids.slice(1).flatMap((id) => repliesOf(events, id)).filter((text) => text.length < 10 && !/\d/.test(text));
   if (filler.length > 0) found.push({ kind: "filler_reply", detail: `filler replies: ${filler.map((text) => JSON.stringify(text)).join(", ")}` });
   const modelErrors = events.filter((e) => e.kind === "error").length;
   if (modelErrors > 0) found.push({ kind: "model_error", detail: `${modelErrors} model error events` });
@@ -144,8 +149,29 @@ export function sumUsage(entries: (Usage & { root: string })[] | null, root: str
 
 // What an agent replied to its parent, read from its stream.
 export function repliesOf(events: Event[], agent: string): string[] {
-  return repliesIn(events.flatMap((e) => (e.agent === agent && e.kind === "item" ? [e.item] : [])));
+  return repliesIn(itemsOf(events, agent));
 }
+
+const itemsOf = (events: Event[], agent: string): Item[] => events.flatMap((e) => (e.agent === agent && e.kind === "item" ? [e.item] : []));
+
+// Whether the agent has a tool call with no result yet: a command it's
+// running, or a wait.
+export function callOpen(items: readonly Item[]): boolean {
+  const open = new Set<string>();
+  for (const item of items) {
+    if (item.type === "tool_call") open.add(item.id);
+    else if (item.type === "tool_result") open.delete(item.callId);
+  }
+  return open.size > 0;
+}
+
+// Whether the agent is still at work, and so will wake again: what its last
+// synced event said, or, from a build whose synced events don't say, whether
+// it has a tool call open.
+export const busy = (items: readonly Item[], working: boolean | undefined): boolean => working ?? callOpen(items);
+
+// Whether the agent has started a command.
+export const startedCommand = (items: readonly Item[]): boolean => items.some((item) => item.type === "tool_call" && item.name === "run_command");
 
 // The owner's client of a side's runtime. Any answer but a success is a
 // HarnessError naming the call.
@@ -213,6 +239,8 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
   // refusal, or one for an agent still running at the end, means the run
   // wasn't watched, which is the harness's failure.
   const states = new Map<string, string>();
+  // Whether each agent's last synced event said it's working.
+  const working = new Map<string, boolean>();
   const refused = new Map<string, { status: number; reason: string }>();
   const ids: string[] = [];
   let root: string | undefined;
@@ -243,6 +271,10 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           const data = block.match(/^data: (.*)$/m)?.[1];
           const eventId = block.match(/^id: (.*)$/m)?.[1];
           if (eventId !== undefined) seen.set(id, eventId);
+          if (kind === "synced" && data) {
+            const flag = JSON.parse(data).working;
+            if (typeof flag === "boolean") working.set(id, flag);
+          }
           if ((kind === "item" || kind === "error") && data) {
             events.push({ t: Date.now() - start, agent: id, kind, item: JSON.parse(data) } as Event);
             last = Date.now();
@@ -298,6 +330,7 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
       }
     }
     let answered = false;
+    let interjected = false;
     for (const [i, text] of task.steps(seed).entries()) {
       last = Date.now();
       if (i === 0) firstMessageAt = last - start;
@@ -312,8 +345,16 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
           last = Date.now();
           await api.request("POST", `/agents/${root}/messages`, { text: task.answer }, signal);
         }
-        if (Date.now() - last > quietMs) break;
-        if (Date.now() - start > limitMs) {
+        if (task.meanwhile && !interjected && Date.now() - last > POLL_MS && ids.some((id) => startedCommand(itemsOf(events, id)))) {
+          interjected = true;
+          last = Date.now();
+          await api.request("POST", `/agents/${root}/messages`, { text: task.meanwhile }, signal);
+        }
+        // An agent stopped or deleted can't go on, so it holds nothing open.
+        if (Date.now() - last > quietMs && !ids.some((id) => states.get(id) === "running" && busy(itemsOf(events, id), working.get(id)))) break;
+        // Counted from the first message, so a slow engine creating the root
+        // and running the setup takes nothing from the agents' time.
+        if (Date.now() - start - firstMessageAt > limitMs) {
           unsettledAt = i + 1;
           break;
         }
@@ -325,7 +366,13 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
     const unwatched = ids.map((id) => ({ id, refusal: refused.get(id) })).find(({ id, refusal }) => refusal && (![404, 409].includes(refusal.status) || states.get(id) === "running"));
     if (unwatched !== undefined) throw new HarnessError(unwatched.refusal!.reason);
     if (task.check) {
-      const input: CheckInput = { replies: repliesOf(events, root), seed, exec: workspace };
+      const agents = ids.map((id) => ({
+        id,
+        parent: id === root ? "owner" : (parents.get(id) ?? "owner"),
+        items: itemsOf(events, id),
+        exec: (argv: string[], stdin?: string) => exec(`${runtime}-workspace-${id}`, argv, stdin),
+      }));
+      const input: CheckInput = { replies: repliesOf(events, root), seed, exec: workspace, agents };
       checked = await task.check(input);
     }
   } catch (caught) {

@@ -1,0 +1,98 @@
+{
+ "id": "c033c4",
+ "command": "npm run eval -- --tasks sub-busy --runs 60 --build jen-32-reliability --against 0ae2ff7 --parallel 6",
+ "started": "2026-12-05T12:55:14.532Z",
+ "ended": "2026-12-05T13:38:20.824Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "jen-32-reliability",
+    "tree": "40c750a7874fc236f831faef9a3f89d4c757c513",
+    "commit": "c05446f8db1c35a3d5d5d34f306943cff2f30791",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "0ae2ff7",
+    "tree": "1a2887bf11b39c4cd7136e0ec4374c87150922c4",
+    "commit": "0ae2ff7d00acda037e276098f9dd27519274948f",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  }
+ ],
+ "results": [
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 60,
+   "passes": 58,
+   "errored": 0,
+   "interval": [
+    0.886362257256914,
+    0.9908106807438021
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 97004,
+    "calls": 10,
+    "tokens": 23873
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 60,
+   "passes": 51,
+   "errored": 0,
+   "interval": [
+    0.7388541093022145,
+    0.9190255941983225
+   ],
+   "faults": {
+    "list_agents": 1,
+    "check": 9
+   },
+   "median": {
+    "durationMs": 96041,
+    "calls": 10,
+    "tokens": 23846.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 0.05347288921287669,
+    "verdict": "unclear",
+    "runsPerSide": 95
+   },
+   "duration": {
+    "p": 3.657759566197205e-7,
+    "direction": "higher",
+    "ratio": 1.010026967649233
+   },
+   "tokens": {
+    "p": 0.05952520724760766,
+    "direction": "unclear",
+    "ratio": 1.0011112741911812
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

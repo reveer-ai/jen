@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="describes" content="src/agent src/agent/ui.ts src/agent/ui src/runtime src/cli src/machine Dockerfile">
-<meta name="checked" content="2026-11-25">
+<meta name="checked" content="2026-12-05">
 <title>jen Agent Components</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 :root {
-  --bg: #f7f8fa; --fg: #1b2230; --muted: #5a6475; --line: #b9c1ce; --surface: #ffffff; --accent: #2f6fd6; --warn: #c2541b;
+  --bg: #f7f8fa; --fg: #1b2230; --muted: #5a6475; --line: #b9c1ce; --surface: #ffffff; --accent: #2f6fd6;
   --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #12161d; --fg: #e3e8f0; --muted: #98a3b5; --line: #3a4352; --surface: #1a1f28; --accent: #6ea2f5; --warn: #f0905a; color-scheme: dark } }
+  --bg: #12161d; --fg: #e3e8f0; --muted: #98a3b5; --line: #3a4352; --surface: #1a1f28; --accent: #6ea2f5; color-scheme: dark } }
 :root[data-theme="dark"] {
-  --bg: #12161d; --fg: #e3e8f0; --muted: #98a3b5; --line: #3a4352; --surface: #1a1f28; --accent: #6ea2f5; --warn: #f0905a; color-scheme: dark }
+  --bg: #12161d; --fg: #e3e8f0; --muted: #98a3b5; --line: #3a4352; --surface: #1a1f28; --accent: #6ea2f5; color-scheme: dark }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
 main { max-width: 1240px; margin: 0 auto; padding: 32px 16px 48px; display: grid; gap: 28px; }
@@ -34,14 +34,12 @@ figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; max-width
 .zone { fill: none; stroke: var(--accent); stroke-width: 1.6; }
 .edge { fill: none; stroke: currentColor; stroke-width: 1.4; }
 .dash { stroke-dasharray: 5 4; }
-.urgent { stroke: var(--warn); color: var(--warn); stroke-dasharray: 5 4; }
 .port { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 2 4; }
 .t { font: 600 13.5px var(--sans); fill: var(--fg); text-anchor: middle; }
 .st { font: 600 12.5px var(--sans); fill: var(--fg); text-anchor: middle; }
 .f { font: 11px var(--mono); fill: var(--muted); text-anchor: middle; }
 .d { font: 11.5px var(--sans); fill: var(--muted); text-anchor: middle; }
 .lbl { font: 11px var(--mono); fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
-.lbl.w { fill: var(--warn); }
 .zl { font: 600 16px var(--sans); fill: var(--accent); }
 .hl { font: 600 14px var(--sans); fill: var(--muted); }
 .zs { font: 11px var(--mono); fill: var(--muted); }
@@ -60,7 +58,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
 
   <figure>
     <div class="scroll">
-      <svg viewBox="0 0 1280 1060" role="img" aria-label="Component diagram of jen. The jen command, on the user's machine, keeps its settings in a Docker volume of its own and starts the runtime's container through the docker command, then calls the runtime's API as the owner, which checks tokens, stamps Jen-From and relays messages and event streams to an agent's HTTP server. The runtime's tree module applies grants and bounds in one operation queue and drives the Docker engine through its engine client, which also watches for container exits. The engine runs each agent's container and keeps its volume. Inside an agent, the server inserts messages into the store's inbox and streams saved items; the loop reads its state from the store and repeats three saved steps: settle tool calls, deliver the inbox, call the model through the Model port and Responses adapter, which calls the runtime's model route with the agent's own token; the runtime checks the request against the adapter's shape, sets the model, adds the owner's key and sends it to the model provider, the only thing outside the engine it reaches. Agents' network is internal, so an agent reaches nothing but the runtime and other agents. A turn's final text is the agent's reply: a sub-agent posts it from its outbox to its parent through the runtime, and a root's is read on its stream. An urgent message aborts the step in flight. Delegation tools and the workspace tools call the runtime API with the agent's own token, and sub-agents, the same image one level deeper, do the same. For an agent with the workspace grant, the engine also runs a workspace container with no network and a home volume of its own, where the runtime runs the agent's commands and moves its files by exec, as the agent.">
+      <svg viewBox="0 0 1280 1060" role="img" aria-label="Component diagram of jen. The jen command, on the user's machine, keeps its settings in a Docker volume of its own and starts the runtime's container through the docker command, then calls the runtime's API as the owner, which checks tokens, stamps Jen-From and relays messages and event streams to an agent's HTTP server. The runtime's tree module applies grants and bounds in one operation queue and drives the Docker engine through its engine client, which also watches for container exits. The engine runs each agent's container and keeps its volume. Inside an agent, the server inserts messages into the store's inbox and streams saved items; the loop reads its state from the store and repeats three saved steps: settle tool calls, deliver the inbox, call the model through the Model port and Responses adapter, which calls the runtime's model route with the agent's own token; the runtime checks the request against the adapter's shape, sets the model, adds the owner's key and sends it to the model provider, the only thing outside the engine it reaches. Agents' network is internal, so an agent reaches nothing but the runtime and other agents. A turn's final text is the agent's reply, marked working while a sub-agent or job it started is still outstanding: a sub-agent posts its reply from its outbox to its parent through the runtime, and a root's is read on its stream. Delegation tools and the workspace tools call the runtime API with the agent's own token, and sub-agents, the same image one level deeper, do the same. For an agent with the workspace grant, the engine also runs a workspace container with no network and a home volume of its own, where the runtime runs the agent's commands and moves its files by exec, as the agent.">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
@@ -190,7 +188,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <rect class="inner" x="570" y="315" width="82" height="70" rx="4"/>
         <text class="st" x="611" y="343">inbox</text>
         <text class="d" x="611" y="362">waiting</text>
-        <text class="d" x="611" y="376">· urgent?</text>
+        <text class="d" x="611" y="376">· with sender</text>
         <rect class="inner" x="662" y="315" width="78" height="70" rx="4"/>
         <text class="st" x="701" y="343">items</text>
         <text class="d" x="701" y="362">the</text>
@@ -227,8 +225,6 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <!-- server -> loop -->
         <line class="edge" x1="755" y1="160" x2="843" y2="160" marker-end="url(#arrow)"/>
         <text class="lbl" x="800" y="153" text-anchor="middle">wake</text>
-        <line class="edge urgent" x1="755" y1="198" x2="843" y2="198" marker-end="url(#arrow)"/>
-        <text class="lbl w" x="800" y="191" text-anchor="middle">abort</text>
 
         <!-- loop <-> store -->
         <line class="edge" x1="845" y1="330" x2="757" y2="330" marker-end="url(#arrow)"/>
@@ -309,7 +305,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <text class="lbl" x="360" y="933" text-anchor="middle">runs · exec, for the runtime</text>
       </svg>
     </div>
-    <figcaption>Blue outlines are containers. The <code>jen</code> command is the owner: it reaches the engine only through a <code>docker</code> command, the user's on Linux and its own on a Mac, to read and write its settings volume with a short-lived container, start the runtime and remove everything at uninstall, and everything else through the runtime's API. The runtime gets the settings in its environment and never reads the volume; dashed arrows link a parent to its children, which it reaches only through the runtime. An agent never calls another agent directly: its tools (and every sub-agent's) call the runtime's API, which relays to the target with the target's token. The orange arrow is an urgent message cancelling the step in flight. The dotted blue line is the Model port (<code>port.ts</code>): nothing above it sees an SDK type. The adapter's calls go to the runtime's <code>POST /model/responses</code> with the agent's own token in the key's place; the runtime refuses anything but the request the adapter builds (text, function tools and their calls, storage off), so a call can't name a URL for the provider to fetch, and sends it on with the owner's key. As each answer passes back, it adds the call and its tokens to that agent's count, which only the owner reads, at <code>GET /usage</code>. A workspace has no network, so the only way into it is the runtime's exec: an agent's <code>run_command</code> and file tools ask the runtime, which runs the command, or reads or writes the file's bytes, in the caller's own workspace and no other, as the agent.</figcaption>
+    <figcaption>Blue outlines are containers. The <code>jen</code> command is the owner: it reaches the engine only through a <code>docker</code> command, the user's on Linux and its own on a Mac, to read and write its settings volume with a short-lived container, start the runtime and remove everything at uninstall, and everything else through the runtime's API. The runtime gets the settings in its environment and never reads the volume; dashed arrows link a parent to its children, which it reaches only through the runtime. An agent never calls another agent directly: its tools (and every sub-agent's) call the runtime's API, which relays to the target with the target's token. The dotted blue line is the Model port (<code>port.ts</code>): nothing above it sees an SDK type. The adapter's calls go to the runtime's <code>POST /model/responses</code> with the agent's own token in the key's place; the runtime refuses anything but the request the adapter builds (text, function tools and their calls, storage off), so a call can't name a URL for the provider to fetch, and sends it on with the owner's key. As each answer passes back, it adds the call and its tokens to that agent's count, which only the owner reads, at <code>GET /usage</code>. A workspace has no network, so the only way into it is the runtime's exec: an agent's <code>run_command</code> and file tools ask the runtime, which runs the command, or reads or writes the file's bytes, in the caller's own workspace and no other, as the agent.</figcaption>
   </figure>
 
   <section>
@@ -341,9 +337,9 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
       <li><code>jen</code>, the <code>jen-ai</code> package installed from npm or a checkout linked with <code>npm link</code>, first refuses Node older than 26, then reaches the engine. On Linux that's through the user's <code>docker</code> command: it starts Docker Desktop when the engine doesn't answer, and refuses an engine older than 28.0. On a Mac it's jen's machine, through the <code>docker</code> command jen's package holds, started when it doesn't answer.</li>
       <li><code>jen @&lt;name&gt; &lt;query&gt;</code> checks the three images, then finds the runtime. A checkout uses the images it builds, <code>jen-runtime</code>, <code>jen-agent</code> and <code>jen-workspace</code>. An installed <code>jen</code> uses its own release's, <code>ghcr.io/reveer-ai/jen-&lt;target&gt;:&lt;version&gt;</code>, which each release publishes, and pulls any that's missing. A running one gives the owner token from its container's environment and its port from <code>docker port</code>, with no container started. Otherwise <code>jen</code> reads the settings volume with a short-lived container of the runtime's image, asks for the settings in the terminal if there are none, and runs <code>&lt;name&gt;-runtime</code> with the socket, the settings passed by name and the port it had before, on <code>127.0.0.1</code>. The runtime keeps running after the query. If any of jen's containers is on an image its name no longer refers to, <code>jen</code> first stops every root through the runtime, and each starts on the new image at its next message. Upgrading the package changes the version in the names, so this carries every agent onto the upgrade, and <code>jen</code> then removes the registry's images of other versions.</li>
       <li>It finds the root by its name in <code>GET /agents</code>, starts it if it's stopped, and opens the root's <code>/events</code> through the runtime's relay.</li>
-      <li>The stream sends the saved items, then <code>synced</code> with the last item's position. Everything before that first <code>synced</code> is history, and isn't shown. Only then does <code>jen</code> post the query to <code>/messages</code>.</li>
-      <li>Each later step's items arrive followed by one <code>synced</code>, never split by one. <code>jen</code> prints a line to stderr for each tool call, each message from a sub-agent and each <code>error</code> event, once the query's own message has arrived.</li>
-      <li>The reply is the text of the first model response after the query's message with no tool call, read once a <code>synced</code> or another item says the response has ended. It goes to stdout, and <code>jen</code> exits.</li>
+      <li>The stream sends the saved items, then <code>synced</code> with the last item's position and whether the root is working. Everything before that first <code>synced</code> is history, and isn't shown. Only then does <code>jen</code> post the query to <code>/messages</code>.</li>
+      <li>Each later step's items arrive followed by one <code>synced</code>, never split by one. <code>jen</code> prints a line to stderr for each tool call, each message from a sub-agent or job and each <code>error</code> event, once the query's own message has arrived. A <code>synced</code> is also sent whenever the root starts or stops working.</li>
+      <li>The reply is the text of the first turn end after the query's message, a model response with no tool call, read once a <code>synced</code> or another item says the response has ended. It goes to stdout, and <code>jen</code> exits, saying on stderr when the root is still working and may reply again. A reply with no text ends it too, with a line on stderr saying so.</li>
       <li>If the stream ends first, <code>jen</code> waits for the runtime, which may be being replaced, and resumes with <code>Last-Event-ID</code> while the root runs, or reports that it stopped. A root that gives up on its model ends the query with its notice, an <code>error</code> event marked <code>gaveUp</code>. Ctrl-C leaves the root working.</li>
     </ol>
   </section>
@@ -354,21 +350,22 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
       <ol>
         <li>The owner sends <code>POST /agents/&lt;id&gt;/messages</code> to the runtime with the owner token. An agent messaging a sub-agent does the same through <code>message_sub_agent</code>, with its own token.</li>
         <li>The runtime checks the target is the caller's descendant (or parent), starting it first if it's stopped, and relays with the agent's token and <code>Jen-From</code> set to the caller.</li>
-        <li>The agent's server inserts the message into the inbox and answers <code>202</code>. Acknowledged means saved. It wakes the loop, or aborts the step in flight if the message is urgent.</li>
+        <li>The agent's server inserts the message into the inbox and answers <code>202</code>. Acknowledged means saved. It wakes the loop, and reaches the model after the step in flight.</li>
         <li>The loop settles any outstanding tool calls, delivers the inbox into the conversation in one transaction, and calls the model with its instructions.</li>
         <li>The response is saved at once, and every saved item streams out on <code>GET /events</code> through the runtime's relay.</li>
-        <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, <code>run_command</code> posts to <code>/workspace/commands</code>, which runs the command in the agent's workspace, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>, beside it. A <code>wait</code> runs last, and the loop answers it from the inbox once a message arrives or no sub-agent owes a reply; until then the loop stops with the call open.</li>
-        <li>A response with no tool calls ends the turn, and its text is the reply. A sub-agent's goes into its outbox in the same transaction and is posted to its parent through the runtime. A root's is the assistant message on its stream, where the owner reads it.</li>
-        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply wakes it again.</li>
+        <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>. <code>run_command</code> records a job, <code>job-&lt;n&gt;</code>, and posts the command to <code>/workspace/commands</code>, which runs it in the agent's workspace (10 minutes by default, at most 60, and at most 16 at once in a workspace). The runtime's answer reaches the inbox as a message from <code>job-&lt;n&gt;</code>. In the foreground the loop stops with the call held open, and that message is its result; any other message that arrives first answers the call at once, saying only that the command carries on in the background as its job, and the message is delivered after it. With <code>background</code> set, the call returns at once. Either way, a job in the background reports as a sub-agent does, by its message. Commands in one response run at the same time. <code>stop_command</code> hangs up instead, which kills the command. <code>view_sub_agent</code> reads a sub-agent's conversation through the runtime's <code>GET /agents/&lt;id&gt;/conversation</code>, a page at a time, starting it held if it's stopped. A <code>wait</code> runs last, and the loop answers it from the inbox once a message arrives or nothing is outstanding; until then the loop stops with the call open.</li>
+        <li>A delivery that leaves a sub-agent or job outstanding is followed by a message from <code>runtime</code> naming each one, saved with it. When the delivery holds an agent's message, it also says to reply to a message that needs an answer as soon as it has one, since ending its turn doesn't stop what's outstanding.</li>
+        <li>A response with no tool calls ends the turn, and its text is the reply. A response with no message, such as reasoning alone, is saved as an empty one, so the turn's end is on the stream. A sub-agent's reply goes into its outbox in the same transaction and is posted to its parent through the runtime, marked working while a sub-agent or job it started is outstanding; the parent keeps waiting on it until a reply that isn't. A sender stays outstanding until its message is delivered, so a reply isn't marked done before the model has read what it waited for. A root's reply is the assistant message on its stream, where the owner reads it, and its stream says whether it's still working.</li>
+        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again. An empty reply never wakes it; when one clears the last of its work after it told its parent it was working, it sends its parent an empty reply that isn't.</li>
       </ol>
     </section>
     <section>
       <h2>When things go wrong</h2>
       <ul>
-        <li><strong>Restart:</strong> all state is in the store, so the loop resumes. A call that may have been running is reported as unknown; later calls in its batch are marked not run. The model decides what to retry.</li>
+        <li><strong>Restart:</strong> all state is in the store, so the loop resumes. A call that may have been running is reported as unknown; later calls in its batch are marked not run. A job still outstanding has lost its request, and so its command, so each becomes a message from that job saying it ended without a result. The model decides what to retry.</li>
         <li><strong>Woken by a message:</strong> the runtime starts the agent with <code>JEN_WAKE</code>, which holds the loop until its first message is saved, so recovery never calls the model without it.</li>
         <li><strong>Model failing:</strong> retried after 1, 5 and 25 s, each failure an <code>error</code> event. Then, unless a message has arrived meanwhile, which it retries for instead, the agent puts a notice in its outbox for its parent (a root shows it on its stream, marked <code>gaveUp</code>, until it's messaged again) and waits; any message retries.</li>
-        <li><strong>Runtime notices:</strong> the runtime sends as <code>runtime</code> only what it alone saw: a child whose restarts ran out, or sub-agents still stopped when an agent starts.</li>
+        <li><strong>Stopped sub-agents:</strong> the runtime tells a running parent of a child whose restarts ran out, as from the child, so the parent stops waiting on it. An agent asks the runtime about each sub-agent that owes it a reply as it starts and every minute after, and saves a message from each that's stopped or gone, as from that sub-agent.</li>
         <li><strong>Stop and delete:</strong> both act on the whole subtree. Stop removes the agent's container and then its workspace's, ending every process in it, and keeps both volumes; delete removes them too.</li>
         <li><strong>Workspace:</strong> a crash of the agent's process leaves its workspace running. A workspace whose first process dies comes back with its files. When an agent's restarts run out, its workspace container is removed. A file write goes to a temporary file and is renamed over its target only once every byte has arrived, so one cut short leaves the file as it was.</li>
       </ul>

@@ -119,6 +119,47 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
   for (const line of log) expect([...line.slice(4)].length).toBeLessThanOrEqual(40);
 });
 
+test("a reply from a root that's still working ends it, saying so", async () => {
+  const { log, run } = await setup("run the tests", (id) => {
+    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true })]);
+    runtime.save(id, [result("c1", "Started job-1 in the background. Its output comes to you as a message from job-1 once it ends.")]);
+    runtime.working.add(id);
+    runtime.save(id, [assistant("Running the tests.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual(["err → run_command npm test true", "out Running the tests.\n", "err @home is still working, and may reply again. To see it, run: jen @home open"]);
+});
+
+test("a reply that only the next step's items end says the root is still working", async () => {
+  const { log, run } = await setup("go", (id) => {
+    runtime.save(id, [assistant("Running the tests.")], { partly: 1 });
+    runtime.save(id, [from("job-1", "`npm test` exited with code 0.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log.slice(-2)).toEqual(["out Running the tests.\n", "err @home is still working, and may reply again. To see it, run: jen @home open"]);
+});
+
+test("a reply from a root that's done ends it with the reply alone", async () => {
+  const { log, run } = await setup("go", (id) => {
+    runtime.working.add(id);
+    runtime.save(id, [call("c1", "run_command", { command: "npm test", background: true })]);
+    runtime.save(id, [result("c1", "Started job-1 in the background.")]);
+    runtime.working.delete(id);
+    runtime.save(id, [from("job-1", "`npm test` exited with code 0."), assistant("Tests pass.")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log.at(-1)).toBe("out Tests pass.\n");
+});
+
+test("an empty reply ends it, saying so, with nothing on stdout", async () => {
+  const { log, run } = await setup("run it", (id) => {
+    runtime.save(id, [from("job-1", "`true` exited with code 0.")]);
+    runtime.save(id, [assistant("")]);
+  });
+  expect(await run()).toBe(0);
+  expect(log).toEqual(["err ← job-1: `true` exited with code 0.", "err @home answered with no text."]);
+});
+
 test("a stream cut mid-turn resumes after the last item, repeating no line", async () => {
   const { log, run } = await setup("work", (id) => {
     runtime.save(id, [call("c1", "run_command", { command: "make" })]);

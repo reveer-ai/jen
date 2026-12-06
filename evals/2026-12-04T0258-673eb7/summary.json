@@ -1,0 +1,71 @@
+{
+ "id": "673eb7",
+ "command": "npm run eval -- --tasks sub-busy,busy --runs 10",
+ "started": "2026-12-04T02:58:51.477Z",
+ "ended": "2026-12-04T03:01:23.686Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "5da140ea246521adfcce471803b57d42850870a1",
+    "commit": "a63a9a6d195f9f74bc3ca808511e85828fc75a4b",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  },
+  {
+   "name": "busy",
+   "hash": "587caf0c158bbf1e"
+  }
+ ],
+ "results": [
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 10,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.236593090512564,
+    0.7634069094874361
+   ],
+   "faults": {
+    "filler_reply": 3,
+    "check": 3
+   },
+   "median": {
+    "durationMs": 106573,
+    "calls": 10.5,
+    "tokens": 24681
+   }
+  },
+  {
+   "task": "busy",
+   "side": "a",
+   "runs": 10,
+   "passes": 10,
+   "errored": 0,
+   "interval": [
+    0.7224672001371107,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 92315.5,
+    "calls": 4,
+    "tokens": 7418.5
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

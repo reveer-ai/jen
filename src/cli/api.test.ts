@@ -63,9 +63,9 @@ test("opens the event stream, resuming after Last-Event-ID", async () => {
   expect(await read()).toEqual([
     { type: "item", seq: 1, item: user("a") },
     { type: "item", seq: 2, item: assistant("b") },
-    { type: "synced", seq: 2 },
+    { type: "synced", seq: 2, working: false },
   ]);
-  expect(await read(1)).toEqual([{ type: "item", seq: 2, item: assistant("b") }, { type: "synced", seq: 2 }]);
+  expect(await read(1)).toEqual([{ type: "item", seq: 2, item: assistant("b") }, { type: "synced", seq: 2, working: false }]);
   expect(runtime.opened).toEqual([undefined, "1"]);
 });
 
