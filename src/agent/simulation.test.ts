@@ -100,6 +100,9 @@ async function simulate(seed: number): Promise<Sim> {
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {
         await survive(id, born);
+        if (method === "GET" && path === "/agents") {
+          return TREE.map((node) => ({ id: node.id, parent: node.parent, grant: node.grant, state: "running" }));
+        }
         const agentPath = path.match(/^\/agents\/([^/]+)(\/messages)?$/);
         if (method === "GET" && agentPath && !agentPath[2]) {
           const node = TREE.find((n) => n.id === decodeURIComponent(agentPath[1]!));
