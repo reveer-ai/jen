@@ -127,11 +127,13 @@ function staleImages(ids: Images, names: Names, runtime: ContainerInfo | undefin
   return [...stale];
 }
 
-// Stops every running root, which stops everything under it.
+// Stops every root, which stops everything under it, and answers how many
+// were running. A stopped root is stopped too, since a stopped agent's reader
+// may be running under it.
 export async function stopRoots(api: Api): Promise<number> {
-  const roots = (await api.list()).filter((a) => a.parent === null && a.state === "running");
+  const roots = (await api.list()).filter((a) => a.parent === null);
   for (const root of roots) await api.stop(root.id);
-  return roots.length;
+  return roots.filter((a) => a.state === "running").length;
 }
 
 // A client of the runtime that's running, or being started by another jen,

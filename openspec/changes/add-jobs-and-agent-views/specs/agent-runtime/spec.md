@@ -39,11 +39,15 @@ The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/me
 - **THEN** the agent receives the body unchanged, from `owner`
 
 ### Requirement: A start with messages holds the agent until they arrive
-When the runtime starts an agent to deliver a message, it SHALL give the container a new random `JEN_WAKE`, and relay the waking message. A start with nothing to deliver SHALL set no `JEN_WAKE`. The runtime SHALL send a started agent nothing of its stopped sub-agents: the agent asks about those that owe it a reply as it starts.
+When the runtime starts an agent to deliver a message, it SHALL give the container a new random `JEN_WAKE`, and relay the waking message. Before it starts anything, it SHALL read the whole message and refuse one the agent would refuse, as the agent would: `413` over 1 MiB, and `400` for a body that isn't JSON, a `text` that isn't a string or a `working` that isn't true or false, after any refusal of the caller. A message it reads whole SHALL be relayed even if its caller hangs up. A start with nothing to deliver SHALL set no `JEN_WAKE`. The runtime SHALL send a started agent nothing of its stopped sub-agents: the agent asks about those that owe it a reply as it starts.
 
 #### Scenario: Woken by a message
 - **WHEN** a stopped agent with stopped children is sent a message
 - **THEN** it is started with `JEN_WAKE`, receives the message alone, and its children stay stopped
+
+#### Scenario: A message the agent would refuse
+- **WHEN** the owner posts a body that isn't JSON to a stopped agent
+- **THEN** it gets `400`, and the agent stays stopped
 
 #### Scenario: Plain start
 - **WHEN** the owner starts a stopped agent, with or without stopped children
@@ -52,7 +56,7 @@ When the runtime starts an agent to deliver a message, it SHALL give the contain
 ## ADDED Requirements
 
 ### Requirement: Reading a stopped agent's conversation leaves it stopped
-When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL start a reader for it, in the same order as every other tree operation, and then relay the request. A reader SHALL be the agent's container started with `JEN_READ_ONLY=1`, no `JEN_WAKE`, no credential and no workspace container, and SHALL serve only `GET /conversation`. While it runs, the agent SHALL be listed and described as stopped, its token SHALL authorize nothing at the runtime, and a later read SHALL reuse it. A message or a start SHALL replace it with the agent, as for any stopped agent, and a stop SHALL remove it. Its sub-agents SHALL stay stopped. If starting it fails, the request SHALL fail as a failed start does.
+When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL start a reader for it, in the same order as every other tree operation, and then relay the request. A reader SHALL be the agent's container started with `JEN_READ_ONLY=1`, no `JEN_WAKE`, no credential and no workspace container, and SHALL serve only `GET /conversation`. While it runs, the agent SHALL be listed and described as stopped, its token SHALL authorize nothing at the runtime, and a later read SHALL reuse it. A message or a start SHALL replace it with the agent, as for any stopped agent, and a stop SHALL remove it, as SHALL a stop of an ancestor already stopped. A reader that has served nothing for 10 minutes SHALL end, and the next read SHALL start another. Its sub-agents SHALL stay stopped. If starting it fails, the request SHALL fail as a failed start does.
 
 #### Scenario: A parent reads a stopped sub-agent
 - **WHEN** an agent requests the conversation of its stopped sub-agent
@@ -63,7 +67,7 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 - **THEN** the reader is replaced by the agent, started with `JEN_WAKE`, and the message reaches its model
 
 ### Requirement: The runtime nudges a parent when its sub-agent stops or goes
-When an agent stops, is deleted, or exits with no restart left, and its parent is a running agent, the runtime SHALL send `POST /check` to the parent's protocol with the parent's token, outside the order of tree operations, giving up after 10 seconds. A stop or delete of a subtree SHALL nudge only the running parent outside it, and none when that parent is the caller, whose own call clears what it was owed. Stopping an agent that was already stopped, and a reader's exit, SHALL nudge nothing. A nudge SHALL carry nothing else, and a failed one SHALL be reported to the runtime's log and hold up nothing.
+When an agent stops, is deleted, or exits with no restart left, and its parent is a running agent, the runtime SHALL send `POST /check` to the parent's protocol with the parent's token, outside the order of tree operations, giving up after 10 seconds. A stop or delete of a subtree SHALL nudge only the running parent outside it, and none when that parent is the caller, whose own call clears what it was owed. A read that replaces the container of an agent that exited for good SHALL nudge as that exit does, since the read may come before the runtime sees the exit. Stopping an agent that was already stopped, and a reader's exit, SHALL nudge nothing. A nudge SHALL carry nothing else, and a failed one SHALL be reported to the runtime's log and hold up nothing.
 
 #### Scenario: A child's restarts run out
 - **WHEN** a sub-agent's process exits for good while its parent runs

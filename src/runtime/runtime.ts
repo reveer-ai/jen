@@ -623,10 +623,13 @@ export class Runtime {
 
   // Where to relay a message to an agent the caller may message: a descendant
   // or its parent. A stopped one is started first, holding its loop until the
-  // message arrives.
-  async messageTarget(caller: Caller, id: string): Promise<Address> {
+  // message arrives. refusal, given for a message the agent would refuse, is
+  // thrown once the caller is known to reach the agent, and nothing starts.
+  async messageTarget(caller: Caller, id: string, refusal?: RuntimeError): Promise<Address> {
     const { nodes } = await this.#read();
-    if (running(reachMessage(nodes, caller, id))) return this.#address(id);
+    const node = reachMessage(nodes, caller, id);
+    if (refusal) throw refusal;
+    if (running(node)) return this.#address(id);
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reachMessage(nodes, caller, id);
@@ -645,10 +648,14 @@ export class Runtime {
     const { nodes } = await this.#read();
     const node = reach(nodes, caller, id);
     if (node.container && alive(node.container.state)) return this.#address(id);
-    return this.#serial(async () => {
+    let parent: string | undefined;
+    const address = await this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
       if (!(target.container && alive(target.container.state))) {
+        // An agent whose process exited for good is removed here, perhaps
+        // before the watch saw it go, so its parent is nudged here too.
+        if (target.container && !reading(target)) parent = runningParent(nodes, target);
         await this.#halt(target);
         try {
           await this.#run(target, { read: true });
@@ -658,7 +665,8 @@ export class Runtime {
         }
       }
       return this.#address(id);
-    });
+    }).finally(() => this.#nudge(parent));
+    return address;
   }
 
   // Watches for agents whose process exits and won't be restarted: stops each

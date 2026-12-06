@@ -897,6 +897,21 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     }
   });
 
+  test("a read that finds a child exited before the watch saw it nudges the running parent, but a reader's exit doesn't", async () => {
+    const { docker, runtime, as, nudged } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: false });
+    // Not watching, as when the read is queued ahead of the exit.
+    docker.exit(container(docker, child.id)!.id, { restart: false });
+    await runtime.conversationTarget(as(root.id), child.id);
+    await vi.waitFor(() => expect(nudged).toEqual([root.id]));
+    expect(container(docker, child.id)!.env).toContain("JEN_READ_ONLY=1");
+    docker.exit(container(docker, child.id)!.id, { restart: false });
+    await runtime.conversationTarget(as(root.id), child.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(nudged).toEqual([root.id]);
+  });
+
   test("the owner's stop and delete of a child nudge its running parent, once each", async () => {
     const { runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());

@@ -31,6 +31,8 @@ export const MAX_PAGE = 200;
 // The most a message body may hold. A child can message its parent, so no
 // agent may make another buffer an arbitrary upload.
 export const MAX_MESSAGE = 1024 * 1024;
+// How long a reader waits for another read before it ends.
+export const READER_IDLE_MS = 10 * 60_000;
 // The page's policy. A srcdoc frame inherits it, so it allows whatever the
 // frame needs but network access, which only the page has (connect-src
 // 'self'). frame-ancestors 'none' stops another site framing the page.
@@ -165,14 +167,34 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
 
 // The server of a stopped agent's reader: GET /conversation alone, with the
 // same token. Nothing here runs the loop or changes the store.
-export function createReaderServer({ store, token }: { store: Store; token: string }): http.Server {
+// A reader that has served nothing for idleMs calls onIdle, which by default
+// ends its process, so a reader lasts only as long as someone reads.
+export function createReaderServer({
+  store,
+  token,
+  idleMs = READER_IDLE_MS,
+  onIdle = () => process.exit(0),
+}: {
+  store: Store;
+  token: string;
+  idleMs?: number;
+  onIdle?: () => void;
+}): http.Server {
   const expected = digest(`Bearer ${token}`);
-  return serve(async (req, res) => {
+  let idle: NodeJS.Timeout | undefined;
+  const rest = () => {
+    clearTimeout(idle);
+    idle = setTimeout(onIdle, idleMs);
+  };
+  const server = serve(async (req, res) => {
+    rest();
     if (!authorized(req, res, expected)) return;
     const path = pathOf(req);
     if (req.method === "GET" && path === "/conversation") return conversation(store, req, res);
     json(res, 404, { error: `no route for ${req.method} ${path} while the agent is stopped` });
   });
+  server.on("listening", rest).on("close", () => clearTimeout(idle));
+  return server;
 }
 
 // A request that fails unexpectedly ends with that request, never the agent.

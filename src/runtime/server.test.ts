@@ -15,7 +15,7 @@ import { PAGE, TEXTBOX } from "../agent/ui.ts";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
 import { Runtime } from "./runtime.ts";
-import { createRuntimeServer, MAX_BODY, MAX_COMMAND_BODY, MAX_MODEL_BODY } from "./server.ts";
+import { createRuntimeServer, MAX_BODY, MAX_COMMAND_BODY, MAX_MESSAGE, MAX_MODEL_BODY } from "./server.ts";
 
 const ownerToken = "owner-secret";
 const owner = { Authorization: `Bearer ${ownerToken}` };
@@ -434,6 +434,47 @@ test("a message to a stopped agent starts it and delivers the message alone, its
   const env = docker.find(`jen-agent-${root.id}`)!.env;
   expect(env.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
   expect((await runtime.get(null, child.id)).state).toBe("stopped");
+});
+
+test("a message its agent would refuse gets the agent's refusal, and its stopped agent isn't started for it", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  await call(`/agents/${root.id}/stop`, { method: "POST" });
+  const received = await recordingAgent(root.id);
+  for (const [body, error] of [
+    ["not json", "the body is not JSON"],
+    [JSON.stringify({ text: 5 }), "text must be a string"],
+    [JSON.stringify({ text: "hi", working: "yes" }), "working must be true or false"],
+  ]) {
+    const res = await call(`/agents/${root.id}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    expect(res.status, body).toBe(400);
+    expect((await res.json()).error).toBe(error);
+  }
+  const big = await call(`/agents/${root.id}/messages`, message("x".repeat(MAX_MESSAGE)));
+  expect(big.status).toBe(413);
+  expect((await runtime.get(null, root.id)).state).toBe("stopped");
+  expect(docker.find(`jen-agent-${root.id}`)).toBeUndefined();
+  expect(received).toEqual([]);
+});
+
+test("a message whose caller hangs up once it's sent still reaches the agent started for it", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  await call(`/agents/${root.id}/stop`, { method: "POST" });
+  const received = await recordingAgent(root.id);
+  const body = JSON.stringify({ text: "wake up" });
+  // The agent is found, and started, only once the caller has gone.
+  let gone!: () => void;
+  const hungUp = new Promise<void>((resolve) => (gone = resolve));
+  const find = runtime.messageTarget.bind(runtime);
+  vi.spyOn(runtime, "messageTarget").mockImplementation(async (...args) => (await hungUp, find(...args)));
+  const req = http.request(new URL(`/agents/${root.id}/messages`, base), {
+    method: "POST",
+    headers: { ...owner, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+  });
+  req.on("error", () => {});
+  req.on("close", () => setTimeout(gone, 50));
+  req.end(body, () => req.destroy());
+  await vi.waitFor(() => expect(received.map((r) => r.body)).toEqual([body]));
+  expect((await runtime.get(null, root.id)).state).toBe("running");
 });
 
 test("an explicit start with a stopped child sends the agent nothing", async () => {

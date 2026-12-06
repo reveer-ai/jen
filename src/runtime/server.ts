@@ -71,6 +71,9 @@ const DECODED = new Set(["content-encoding", "content-length"]);
 export const MAX_COMMAND_BODY = 64 * 1024;
 // The longest path the file route takes, in bytes. Linux's own is 4096.
 export const MAX_PATH = 4096;
+
+// The largest message an agent accepts, as the agent's MAX_MESSAGE says.
+export const MAX_MESSAGE = 1024 * 1024;
 // A command's timeout when the body names none, in seconds.
 export const DEFAULT_TIMEOUT = 600;
 
@@ -270,9 +273,20 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     path: "/messages" | "/events" | "/conversation" | "/ui" | "/page",
     query = "",
   ) {
+    // A message is read and checked before its agent is found, since finding
+    // a stopped agent starts it, holding its loop until a message arrives: one
+    // the agent would refuse, or that never reached it, would leave it held.
+    let message: Buffer | undefined;
+    let refusal: RuntimeError | undefined;
+    if (path === "/messages") {
+      message = await readBytes(req, MAX_MESSAGE);
+      if (message === undefined) return tooLarge(res, MAX_MESSAGE);
+      const problem = checkMessage(message);
+      if (problem !== undefined) refusal = new RuntimeError(400, problem);
+    }
     const target: Address =
       path === "/messages"
-        ? await runtime.messageTarget(caller!, id)
+        ? await runtime.messageTarget(caller!, id, refusal)
         : path === "/ui"
           ? await runtime.uiTarget(caller!, id)
           : path === "/page"
@@ -281,11 +295,14 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
               ? await runtime.conversationTarget(caller!, id)
               : await runtime.target(caller!, id);
     // A caller that hung up while the target was looked up gets nothing opened
-    // for it. From here on, its close handler is in place before any wait.
-    if (res.destroyed) return;
+    // for it, except a message, which it sent whole and the agent may have
+    // been started for. From here on, its close handler is in place before
+    // any wait.
+    if (res.destroyed && message === undefined) return;
     const headers: http.OutgoingHttpHeaders = { authorization: `Bearer ${target.token}` };
     for (const name of FORWARDED) if (req.headers[name] !== undefined) headers[name] = req.headers[name];
     if (path === "/messages") headers["jen-from"] = caller === null ? "owner" : caller!.id;
+    if (message !== undefined) headers["content-length"] = message.length;
     const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });
     upstream.on("response", (answer) => {
       const passed = Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name));
@@ -300,8 +317,11 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
       if (res.headersSent) return void res.destroy();
       json(res, 502, { error: `agent ${id} could not be reached: ${error.message}` });
     });
-    // A caller that hangs up ends the relayed request. A message the agent
-    // saved stays saved.
+    // A message is delivered whole, whether or not its caller stays to hear
+    // the answer. A caller that hangs up ends any other relayed request.
+    if (message !== undefined) {
+      return void upstream.end(message);
+    }
     res.on("close", () => upstream.destroy());
     req.pipe(upstream);
   }
@@ -369,6 +389,20 @@ function isGrant(value: unknown): value is Partial<Grant> {
 // Hashing both sides gives them equal lengths for timingSafeEqual.
 function digest(value: string): Buffer {
   return createHash("sha256").update(value).digest();
+}
+
+// What makes a message one its agent would refuse, if anything: the agent's
+// own checks of POST /messages, which the runtime can't import, since an
+// image holds only its own part of jen.
+function checkMessage(body: Buffer): string | undefined {
+  let parsed: { text?: unknown; working?: unknown };
+  try {
+    parsed = JSON.parse(body.toString("utf8")) ?? {};
+  } catch {
+    return "the body is not JSON";
+  }
+  if (typeof parsed.text !== "string") return "text must be a string";
+  if (parsed.working !== undefined && typeof parsed.working !== "boolean") return "working must be true or false";
 }
 
 // The body as text, or undefined once it would pass bound.

@@ -92,7 +92,7 @@ Authenticated `POST /check` SHALL answer `202` and start the agent's check on th
 - **THEN** it answers `202`, and its `wait` ends with `a1`'s message that it's stopped, without waiting for the next minute's check
 
 ### Requirement: A stopped agent's reader serves only its conversation
-An agent started with `JEN_READ_ONLY=1` SHALL serve `GET /conversation` as a running agent does, with the same token, and answer every other route `404`. It SHALL run no loop, post nothing, check nothing and change nothing in its store.
+An agent started with `JEN_READ_ONLY=1` SHALL serve `GET /conversation` as a running agent does, with the same token, and answer every other route `404`. It SHALL run no loop, post nothing, check nothing and change nothing in its conversation, inbox, outbox or debts. It SHALL end its process once it has served nothing for 10 minutes.
 
 #### Scenario: A message to a reader
 - **WHEN** a reader gets `POST /messages`

@@ -331,10 +331,6 @@ The agent SHALL enqueue reports immediately unless a model request is in flight.
 - **WHEN** the agent stops while its `delete_agent` call on `a1`, which owes a reply, is under way, after the runtime deleted `a1`, starts again, and calls `wait`
 - **THEN** the `wait` is answered with `a1`'s message that it was deleted, and `a1` is no longer outstanding
 
-#### Scenario: Started by a read
-- **WHEN** an agent owed a reply by its stopped sub-agent `a1` is started by a read of its conversation
-- **THEN** `a1`'s message is saved, no model call is made, and the message reaches the model with the next message
-
 #### Scenario: A call that can wake a child overlaps a lookup
 - **WHEN** a `message_sub_agent` or `start_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued
 - **THEN** that check does not report `a1` stopped or gone, and can still report other sub-agents

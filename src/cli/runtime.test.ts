@@ -369,7 +369,8 @@ describe("jen stop all", () => {
     docker.volumes_.set("jen-agent-x", { labels: { "jen.runtime": "jen", "jen.agent": "x" }, files: new Map() });
     await stopAll(ctx);
     expect([...api.agents.values()].map((a) => a.state)).toEqual(["stopped", "stopped"]);
-    expect(api.requests.filter((r) => r.includes("/stop"))).toHaveLength(1);
+    // The stopped root too, since a reader may run under it.
+    expect(api.requests.filter((r) => r.includes("/stop"))).toHaveLength(2);
     expect(docker.find("jen-runtime")).toBeUndefined();
     expect([...docker.volumes_.keys()].sort()).toEqual(["jen-agent-x", "jen-settings"]);
     expect(out.at(-1)).toBe("stopped 1 root agent and everything under it, and the runtime. Their conversations and files are kept.");

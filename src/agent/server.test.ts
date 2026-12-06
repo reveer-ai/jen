@@ -161,8 +161,8 @@ describe("the runtime's nudge checks on owed sub-agents now", () => {
 });
 
 describe("a stopped agent's reader serves its conversation and nothing else", () => {
-  async function serveReader() {
-    server = createReaderServer({ store, token });
+  async function serveReader(idle?: { idleMs: number; onIdle: () => void }) {
+    server = createReaderServer({ store, token, ...idle });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
@@ -178,6 +178,17 @@ describe("a stopped agent's reader serves its conversation and nothing else", ()
     expect((await fetch(`${base}/conversation`)).status).toBe(401);
     expect(store.owed()).toEqual([{ id: "a1a1a1a1a1a1" }]);
     expect(store.outbox().map((r) => r.text)).toEqual(["partial"]);
+  });
+
+  test("it ends once nothing has been read for a while, each request putting that off", async () => {
+    let ended = 0;
+    await serveReader({ idleMs: 150, onIdle: () => ended++ });
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect((await fetch(`${base}/conversation`, { headers: auth })).status).toBe(200);
+    }
+    expect(ended).toBe(0);
+    await vi.waitFor(() => expect(ended).toBe(1));
   });
 
   test.each([["POST", "/messages"], ["GET", "/events"], ["POST", "/check"], ["GET", "/ui"]])("%s %s gets 404", async (method, path) => {
