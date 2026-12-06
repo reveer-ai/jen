@@ -1408,11 +1408,11 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.inbox()).toEqual([]);
   });
 
-  test.each([
-    { when: "before", stillSending: true },
-    { when: "before", stillSending: false },
-    { when: "during", stillSending: false },
-  ])("a send saved $when a periodic lookup keeps its debt (still sending: $stillSending)", async ({ when, stillSending }) => {
+  test.each(["message_sub_agent", "start_agent"].flatMap((name) => [
+    { name, when: "before", stillWaking: true },
+    { name, when: "before", stillWaking: false },
+    { name, when: "during", stillWaking: false },
+  ]))("$name saved $when a periodic lookup keeps the debt (still waking: $stillWaking)", async ({ name, when, stillWaking }) => {
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
     store.save([user("go"), assistant("delegated")]);
@@ -1422,17 +1422,17 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     store = openStore(join(dir, "agent.db"));
 
     const lookup = deferred<typeof stopped[]>();
-    const sending = deferred();
-    const sent = deferred();
-    const send = tool("message_sub_agent", async () => {
-      store.owe(stopped.from);
-      sending.resolve();
-      await sent.promise;
-      return "sent";
+    const waking = deferred();
+    const woken = deferred();
+    const wake = tool(name, async () => {
+      if (name === "message_sub_agent") store.owe(stopped.from);
+      waking.resolve();
+      await woken.promise;
+      return "done";
     });
     const asked: string[][] = [];
     const model = new HeldModel();
-    const a = agent(model, [send], {
+    const a = agent(model, [wake], {
       wait: true, later: 10,
       unreachable: async (ids) => {
         asked.push([...ids]);
@@ -1445,22 +1445,23 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     await a.idle();
     a.accept(plain("give it another task"));
     const first = await model.called(1);
-    const startSend = async () => {
-      first.answer([call("s1", send.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
-      await sending.promise;
+    const startWake = async () => {
+      const input: Json = name === "message_sub_agent" ? { to: stopped.from, text: "new work" } : { id: stopped.from };
+      first.answer([call("s1", name, input), waitCall("w1")]);
+      await waking.promise;
     };
-    if (when === "before") await startSend();
+    if (when === "before") await startWake();
     await vi.advanceTimersByTimeAsync(10);
     if (when === "during") {
-      a.accept(plain("", stopped.from));
-      await startSend();
+      if (name === "message_sub_agent") a.accept(plain("", stopped.from));
+      await startWake();
     }
-    if (stillSending) {
+    if (stillWaking) {
       lookup.resolve([stopped, sibling]);
       await vi.advanceTimersByTimeAsync(0);
     }
-    sent.resolve();
-    if (!stillSending) {
+    woken.resolve();
+    if (!stillWaking) {
       await a.idle();
       lookup.resolve([stopped, sibling]);
     }
@@ -1482,7 +1483,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     await a.idle();
   });
 
-  test("a stop found during a model request waits to see which child the model sends to", async () => {
+  test("a stop found during a model request reaches the next step of the same turn", async () => {
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
     store.save([user("go"), assistant("delegated")]);
@@ -1492,14 +1493,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     store = openStore(join(dir, "agent.db"));
 
     const model = new HeldModel();
-    const sending = deferred();
-    const sent = deferred();
-    const send = tool("message_sub_agent", async () => {
-      store.owe(stopped.from);
-      sending.resolve();
-      await sent.promise;
-      return "sent";
-    });
+    const send = tool("message_sub_agent");
     let checks = 0;
     const a = agent(model, [send], {
       wait: true, later: 10,
@@ -1516,11 +1510,9 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(checks).toBe(2);
     expect(store.inbox()).toEqual([]);
 
-    first.answer([call("s1", send.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
-    await sending.promise;
-    sent.resolve();
+    first.answer([call("s1", send.name, { to: stopped.from, text: "new work" })]);
     const second = await model.called(2);
-    expect(second.items).toContainEqual(result("w1", ARRIVED));
+    expect(second.items).toContainEqual(result("s1", "MESSAGE_SUB_AGENT"));
     expect(second.items).toContainEqual(user(sibling.text, sibling.from));
     expect(second.items).not.toContainEqual(user(stopped.text, stopped.from));
     expect(store.owed()).toEqual([{ id: stopped.from }]);
@@ -1532,6 +1524,25 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(third.items).toContainEqual(result("w2", ALL_REPLIED));
     expect(store.owed()).toEqual([]);
     third.answer([assistant("it stopped")]);
+    await a.idle();
+  });
+
+  test("a stop found during a failed model request reaches the retry", async () => {
+    vi.useFakeTimers();
+    store.owe(stopped.from);
+    const model = new HeldModel();
+    let checks = 0;
+    const a = agent(model, [], { delays: [1], later: 10, unreachable: async () => (++checks === 1 ? [] : [stopped]) });
+    a.start();
+    await a.idle();
+    a.accept(plain("go"));
+    const first = await model.called(1);
+    await vi.advanceTimersByTimeAsync(10);
+    first.fail(new Error("model unavailable"));
+    await vi.advanceTimersByTimeAsync(1);
+    const retry = await model.called(2);
+    expect(retry.items).toContainEqual(user(stopped.text, stopped.from));
+    retry.answer([assistant("it stopped")]);
     await a.idle();
   });
 });
