@@ -1,0 +1,1039 @@
+{
+ "id": "23758d",
+ "command": "npm run eval -- --build clarify-delegation --against jen-32-harden-how-agents-sub-agents-and-their-workspaces --runs 10 --parallel 8",
+ "started": "2026-12-06T06:06:50.923Z",
+ "ended": "2026-12-06T06:28:15.339Z",
+ "partial": true,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "clarify-delegation",
+    "tree": "8a3c5e644d75c844f269af8078cce311f5af0ab4",
+    "commit": "a2b1740bb552632ecf49153b519e2a6772b7037c",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "jen-32-harden-how-agents-sub-agents-and-their-workspaces",
+    "tree": "81779cbaf8d9555f1d3c3dceebac73d4a8790e91",
+    "commit": "4d6dcde243123f049b7a1469086c52cf7cb92a91",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "delegation",
+   "hash": "87e0b132a3cc1b83"
+  },
+  {
+   "name": "direct",
+   "hash": "4f5cd9915af70f95"
+  },
+  {
+   "name": "fanout",
+   "hash": "911f82369524b116"
+  },
+  {
+   "name": "question",
+   "hash": "dfd21e4d90e456fb"
+  },
+  {
+   "name": "followup",
+   "hash": "1b7737df6126bd02"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "command",
+   "hash": "5062334a01a6aa9e"
+  },
+  {
+   "name": "files",
+   "hash": "2de6eb54f3ab0511"
+  },
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  },
+  {
+   "name": "recover",
+   "hash": "aca2c2441b28171d"
+  },
+  {
+   "name": "relay",
+   "hash": "b3e18ef4e8e531f6"
+  },
+  {
+   "name": "parallel",
+   "hash": "dd2b3f5711faf9a1"
+  },
+  {
+   "name": "busy",
+   "hash": "587caf0c158bbf1e"
+  },
+  {
+   "name": "background",
+   "hash": "4fbb419718c0d611"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  },
+  {
+   "name": "start",
+   "hash": "0995effb28204712"
+  },
+  {
+   "name": "instruction",
+   "hash": "2ea333baff80c637"
+  },
+  {
+   "name": "delegated-build",
+   "hash": "a9e54e6ce2f5906f"
+  }
+ ],
+ "results": [
+  {
+   "task": "delegation",
+   "side": "a",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 5365,
+    "calls": 5,
+    "tokens": 5161
+   }
+  },
+  {
+   "task": "delegation",
+   "side": "b",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 5389,
+    "calls": 5,
+    "tokens": 5284
+   }
+  },
+  {
+   "task": "direct",
+   "side": "a",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 770,
+    "calls": 1,
+    "tokens": 1044
+   }
+  },
+  {
+   "task": "direct",
+   "side": "b",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 718,
+    "calls": 1,
+    "tokens": 1083
+   }
+  },
+  {
+   "task": "fanout",
+   "side": "a",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8653,
+    "calls": 10,
+    "tokens": 10697
+   }
+  },
+  {
+   "task": "fanout",
+   "side": "b",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 9459,
+    "calls": 10,
+    "tokens": 11120
+   }
+  },
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 5,
+   "passes": 5,
+   "errored": 0,
+   "interval": [
+    0.5655175352168251,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8377,
+    "calls": 6,
+    "tokens": 6350
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8844,
+    "calls": 6,
+    "tokens": 6535.5
+   }
+  },
+  {
+   "task": "followup",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 44453.5,
+    "calls": 8,
+    "tokens": 9034
+   }
+  },
+  {
+   "task": "followup",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 40791.5,
+    "calls": 8,
+    "tokens": 9238.5
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 12885.5,
+    "calls": 12,
+    "tokens": 14089
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 12590.5,
+    "calls": 13,
+    "tokens": 15787.5
+   }
+  },
+  {
+   "task": "command",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 3715.5,
+    "calls": 3,
+    "tokens": 10445
+   }
+  },
+  {
+   "task": "command",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 3622.5,
+    "calls": 2.5,
+    "tokens": 7173
+   }
+  },
+  {
+   "task": "files",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 5340,
+    "calls": 4,
+    "tokens": 8520
+   }
+  },
+  {
+   "task": "files",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 7885,
+    "calls": 4,
+    "tokens": 9407.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 16906,
+    "calls": 6.5,
+    "tokens": 23887
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 4,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.30064184258240184,
+    0.9544127391902995
+   ],
+   "faults": {
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 20895.5,
+    "calls": 8.5,
+    "tokens": 35397
+   }
+  },
+  {
+   "task": "recover",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8009,
+    "calls": 7,
+    "tokens": 15278
+   }
+  },
+  {
+   "task": "recover",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 7047.5,
+    "calls": 4.5,
+    "tokens": 10376
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 4,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.30064184258240184,
+    0.9544127391902995
+   ],
+   "faults": {
+    "replies": 1
+   },
+   "median": {
+    "durationMs": 21437.5,
+    "calls": 18.5,
+    "tokens": 23785.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 4,
+   "passes": 2,
+   "errored": 0,
+   "interval": [
+    0.15003898915214947,
+    0.8499610108478506
+   ],
+   "faults": {
+    "replies": 1,
+    "tool_error": 2
+   },
+   "median": {
+    "durationMs": 23152.5,
+    "calls": 18,
+    "tokens": 24748.5
+   }
+  },
+  {
+   "task": "parallel",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 22496.5,
+    "calls": 2,
+    "tokens": 4098.5
+   }
+  },
+  {
+   "task": "parallel",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 23344,
+    "calls": 2,
+    "tokens": 4104.5
+   }
+  },
+  {
+   "task": "busy",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 92087,
+    "calls": 4,
+    "tokens": 7485.5
+   }
+  },
+  {
+   "task": "busy",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 92569,
+    "calls": 4,
+    "tokens": 7464
+   }
+  },
+  {
+   "task": "background",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 61722.5,
+    "calls": 4,
+    "tokens": 7673
+   }
+  },
+  {
+   "task": "background",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 62305.5,
+    "calls": 3.5,
+    "tokens": 6751
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 95753.5,
+    "calls": 10,
+    "tokens": 23537
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 4,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.30064184258240184,
+    0.9544127391902995
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 96836,
+    "calls": 10,
+    "tokens": 23758.5
+   }
+  },
+  {
+   "task": "start",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 61930.5,
+    "calls": 3,
+    "tokens": 5613.5
+   }
+  },
+  {
+   "task": "start",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 62514,
+    "calls": 3,
+    "tokens": 5588.5
+   }
+  },
+  {
+   "task": "instruction",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 92681,
+    "calls": 5,
+    "tokens": 9584
+   }
+  },
+  {
+   "task": "instruction",
+   "side": "b",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 93206.5,
+    "calls": 5,
+    "tokens": 9589
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 3,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.4385029682449546,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 73788,
+    "calls": 10,
+    "tokens": 23865
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "b",
+   "runs": 3,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.4385029682449546,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 44866,
+    "calls": 9,
+    "tokens": 21402
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "delegation",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": 0.9955464835776582
+   },
+   "tokens": {
+    "p": 0.05555555555555555,
+    "direction": "unclear",
+    "ratio": 0.9767221801665406
+   }
+  },
+  {
+   "task": "direct",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": 1.0724233983286908
+   },
+   "tokens": {
+    "p": 0.010176011786192606,
+    "direction": "lower",
+    "ratio": 0.96398891966759
+   }
+  },
+  {
+   "task": "fanout",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.6904761904761905,
+    "direction": "unclear",
+    "ratio": 0.9147901469499947
+   },
+   "tokens": {
+    "p": 0.15079365079365079,
+    "direction": "unclear",
+    "ratio": 0.9619604316546763
+   }
+  },
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.9999999999999991,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.2857142857142857,
+    "direction": "unclear",
+    "ratio": 0.9471958389868838
+   },
+   "tokens": {
+    "p": 0.7301587301587301,
+    "direction": "unclear",
+    "ratio": 0.9716165557340678
+   }
+  },
+  {
+   "task": "followup",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 1.0897736047951165
+   },
+   "tokens": {
+    "p": 0.34285714285714286,
+    "direction": "unclear",
+    "ratio": 0.9778643719218488
+   }
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.6857142857142857,
+    "direction": "unclear",
+    "ratio": 1.0234303641634566
+   },
+   "tokens": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 0.8924148851939826
+   }
+  },
+  {
+   "task": "command",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": 1.025672877846791
+   },
+   "tokens": {
+    "p": 0.11428571428571428,
+    "direction": "unclear",
+    "ratio": 1.4561550257911613
+   }
+  },
+  {
+   "task": "files",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.11428571428571428,
+    "direction": "unclear",
+    "ratio": 0.6772352568167407
+   },
+   "tokens": {
+    "p": 0.8857142857142857,
+    "direction": "unclear",
+    "ratio": 0.9056603773584906
+   }
+  },
+  {
+   "task": "project",
+   "passes": {
+    "p": 0.9999999999999994,
+    "verdict": "unclear",
+    "runsPerSide": 27
+   },
+   "duration": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 0.8090737240075614
+   },
+   "tokens": {
+    "p": 0.11428571428571428,
+    "direction": "unclear",
+    "ratio": 0.6748312003842134
+   }
+  },
+  {
+   "task": "recover",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.34285714285714286,
+    "direction": "unclear",
+    "ratio": 1.1364313586378147
+   },
+   "tokens": {
+    "p": 0.05714285714285714,
+    "direction": "unclear",
+    "ratio": 1.4724363916730918
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.9999999999999991,
+    "verdict": "unclear",
+    "runsPerSide": 58
+   },
+   "duration": {
+    "p": 0.6857142857142857,
+    "direction": "unclear",
+    "ratio": 0.9259259259259259
+   },
+   "tokens": {
+    "p": 0.4857142857142857,
+    "direction": "unclear",
+    "ratio": 0.9610885508212619
+   }
+  },
+  {
+   "task": "parallel",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.05714285714285714,
+    "direction": "unclear",
+    "ratio": 0.9636951679232351
+   },
+   "tokens": {
+    "p": 0.4857142857142857,
+    "direction": "unclear",
+    "ratio": 0.9985381897916921
+   }
+  },
+  {
+   "task": "busy",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.34285714285714286,
+    "direction": "unclear",
+    "ratio": 0.9947930732750705
+   },
+   "tokens": {
+    "p": 0.6857142857142857,
+    "direction": "unclear",
+    "ratio": 1.0028804930332262
+   }
+  },
+  {
+   "task": "background",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.02857142857142857,
+    "direction": "lower",
+    "ratio": 0.9906428806445658
+   },
+   "tokens": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 1.1365723596504222
+   }
+  },
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 0.9999999999999994,
+    "verdict": "unclear",
+    "runsPerSide": 27
+   },
+   "duration": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 0.988821306125821
+   },
+   "tokens": {
+    "p": 0.34285714285714286,
+    "direction": "unclear",
+    "ratio": 0.9906770208556938
+   }
+  },
+  {
+   "task": "start",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 0.9906660907956618
+   },
+   "tokens": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 1.0044734723092064
+   }
+  },
+  {
+   "task": "instruction",
+   "passes": {
+    "p": 0.9999999999999982,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.2,
+    "direction": "unclear",
+    "ratio": 0.9943619811922988
+   },
+   "tokens": {
+    "p": 0.8857142857142857,
+    "direction": "unclear",
+    "ratio": 0.999478569193868
+   }
+  },
+  {
+   "task": "delegated-build",
+   "passes": {
+    "p": 0.9999999999999991,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": 1.6446306780189899
+   },
+   "tokens": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": 1.1150827025511634
+   }
+  }
+ ],
+ "chanceFlags": 0.9,
+ "errors": []
+}
