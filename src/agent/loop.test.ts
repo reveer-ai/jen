@@ -1407,4 +1407,131 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.load()).not.toContainEqual(user(stopped.text, stopped.from));
     expect(store.inbox()).toEqual([]);
   });
+
+  test.each([
+    { when: "before", stillSending: true },
+    { when: "before", stillSending: false },
+    { when: "during", stillSending: false },
+  ])("a send saved $when a periodic lookup keeps its debt (still sending: $stillSending)", async ({ when, stillSending }) => {
+    vi.useFakeTimers();
+    const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
+    store.save([user("go"), assistant("delegated")]);
+    store.owe(stopped.from);
+    store.owe(sibling.from);
+    store.close();
+    store = openStore(join(dir, "agent.db"));
+
+    const lookup = deferred<typeof stopped[]>();
+    const sending = deferred();
+    const sent = deferred();
+    const send = tool("message_sub_agent", async () => {
+      store.owe(stopped.from);
+      sending.resolve();
+      await sent.promise;
+      return "sent";
+    });
+    const asked: string[][] = [];
+    const model = new HeldModel();
+    const a = agent(model, [send], {
+      wait: true, later: 10,
+      unreachable: async (ids) => {
+        asked.push([...ids]);
+        if (asked.length === 1) return [];
+        if (asked.length === 2) return (await lookup.promise).filter((report) => ids.includes(report.from));
+        return [stopped];
+      },
+    });
+    a.start();
+    await a.idle();
+    a.accept(plain("give it another task"));
+    const first = await model.called(1);
+    const startSend = async () => {
+      first.answer([call("s1", send.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
+      await sending.promise;
+    };
+    if (when === "before") await startSend();
+    await vi.advanceTimersByTimeAsync(10);
+    if (when === "during") {
+      a.accept(plain("", stopped.from));
+      await startSend();
+    }
+    if (stillSending) {
+      lookup.resolve([stopped, sibling]);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    sent.resolve();
+    if (!stillSending) {
+      await a.idle();
+      lookup.resolve([stopped, sibling]);
+    }
+    const second = await model.called(2);
+    expect(second.items).toContainEqual(user(sibling.text, sibling.from));
+    expect(second.items).not.toContainEqual(user(stopped.text, stopped.from));
+    expect(second.items).toContainEqual(result("w1", ARRIVED));
+    expect(store.owed()).toEqual([{ id: stopped.from }]);
+
+    second.answer([waitCall("w2")]);
+    await a.idle();
+    await vi.advanceTimersByTimeAsync(10);
+    const third = await model.called(3);
+    expect(asked.at(-1)).toEqual([stopped.from]);
+    expect(third.items).toContainEqual(user(stopped.text, stopped.from));
+    expect(third.items).toContainEqual(result("w2", ALL_REPLIED));
+    expect(store.owed()).toEqual([]);
+    third.answer([assistant("it stopped")]);
+    await a.idle();
+  });
+
+  test("a stop found during a model request waits to see which child the model sends to", async () => {
+    vi.useFakeTimers();
+    const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
+    store.save([user("go"), assistant("delegated")]);
+    store.owe(stopped.from);
+    store.owe(sibling.from);
+    store.close();
+    store = openStore(join(dir, "agent.db"));
+
+    const model = new HeldModel();
+    const sending = deferred();
+    const sent = deferred();
+    const send = tool("message_sub_agent", async () => {
+      store.owe(stopped.from);
+      sending.resolve();
+      await sent.promise;
+      return "sent";
+    });
+    let checks = 0;
+    const a = agent(model, [send], {
+      wait: true, later: 10,
+      unreachable: async (ids) => {
+        if (++checks === 1) return [];
+        return [stopped, sibling].filter((report) => ids.includes(report.from));
+      },
+    });
+    a.start();
+    await a.idle();
+    a.accept(plain("give it another task"));
+    const first = await model.called(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(checks).toBe(2);
+    expect(store.inbox()).toEqual([]);
+
+    first.answer([call("s1", send.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
+    await sending.promise;
+    sent.resolve();
+    const second = await model.called(2);
+    expect(second.items).toContainEqual(result("w1", ARRIVED));
+    expect(second.items).toContainEqual(user(sibling.text, sibling.from));
+    expect(second.items).not.toContainEqual(user(stopped.text, stopped.from));
+    expect(store.owed()).toEqual([{ id: stopped.from }]);
+
+    second.answer([waitCall("w2")]);
+    await a.idle();
+    await vi.advanceTimersByTimeAsync(10);
+    const third = await model.called(3);
+    expect(third.items).toContainEqual(result("w2", ALL_REPLIED));
+    expect(store.owed()).toEqual([]);
+    third.answer([assistant("it stopped")]);
+    await a.idle();
+  });
 });
