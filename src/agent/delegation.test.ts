@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, type Identity } from "./delegation.ts";
+import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, wakeTarget, type Identity } from "./delegation.ts";
 import { Agent, ALL_REPLIED, INTERRUPTED, jobEnded, LOST, NOTHING_TO_WAIT_FOR, NOT_RUN_STOPPED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
@@ -512,53 +512,30 @@ describe("the agent is told how to work in a tree", () => {
 });
 
 describe("a start asks the runtime about sub-agents that owe a reply", () => {
-  test("only probes owed running agents, and an older agent's 404 does not mean deletion", async () => {
-    answer = (_method, path) => {
-      if (path !== "/agents") return { status: 404, body: { error: "no route for GET /reply-status" } };
-      return {
-        status: 200,
-        body: [
-          subAgentOf(root.id)("a0a0a0a0a0a0").body,
-          { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
-          subAgentOf(root.id)("d1d1d1d1d1d1").body,
-        ],
-      };
-    };
+  test("wakeTarget names the sub-agent a send or a start can wake, and nothing else", () => {
+    const call = (name: string, input: Json) => ({ type: "tool_call" as const, id: "c", name, input });
+    expect(wakeTarget(call("message_sub_agent", { to: "a1", text: "x" }))).toBe("a1");
+    expect(wakeTarget(call("start_agent", { id: "a2" }))).toBe("a2");
+    expect(wakeTarget(call("stop_agent", { id: "a3" }))).toBeUndefined();
+    expect(wakeTarget(call("message_sub_agent", { to: 4 }))).toBeUndefined();
+    expect(wakeTarget(call("start_agent", null))).toBeUndefined();
+    expect(wakeTarget({ type: "message", role: "assistant", text: "a1" })).toBeUndefined();
+  });
+
+  test("one list finds the stopped and the deleted, and a running agent is never asked about", async () => {
+    answer = () => ({
+      status: 200,
+      body: [
+        subAgentOf(root.id)("a0a0a0a0a0a0").body,
+        { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
+        subAgentOf(root.id)("d1d1d1d1d1d1").body,
+      ],
+    });
     expect(await unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
       { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
       { from: "c1c1c1c1c1c1", text: GONE },
     ]);
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents", "GET /agents/a0a0a0a0a0a0/reply-status"]);
-  });
-
-  test("a held child, a stopped child and a deleted child are found even if another probe times out", async () => {
-    answer = (_method, path) => {
-      if (path === "/agents/a0a0a0a0a0a0/reply-status") return { status: 200, body: { heldWithoutFinalReply: true } };
-      if (path !== "/agents") return undefined;
-      return {
-        status: 200,
-        body: [
-          subAgentOf(root.id)("a0a0a0a0a0a0").body,
-          { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
-          subAgentOf(root.id)("d1d1d1d1d1d1").body,
-        ],
-      };
-    };
-    const realTimeout = AbortSignal.timeout;
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => realTimeout(200));
-    try {
-      expect(await unreachable(client)(["d1d1d1d1d1d1", "a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
-        { from: "a0a0a0a0a0a0", text: "I'm waiting for a message before I can continue. Message me to resume my work." },
-        { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
-        { from: "c1c1c1c1c1c1", text: GONE },
-      ]);
-      expect(requests.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
-        "GET /agents", "GET /agents/a0a0a0a0a0a0/reply-status", "GET /agents/d1d1d1d1d1d1/reply-status",
-      ]);
-      expect(timeout).toHaveBeenCalledExactlyOnceWith(60_000);
-    } finally {
-      timeout.mockRestore();
-    }
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents"]);
   });
 
   test("no owed agents means no request", async () => {

@@ -47,7 +47,7 @@ A `POST /messages` whose body isn't JSON, whose `text` isn't a string, or whose 
 - **THEN** it gets 202, the tool call runs to its end, and the message reaches the model at the next step
 
 ### Requirement: Unknown routes are not found
-A request with a valid token to any route other than `POST /messages`, `GET /events`, `GET /conversation`, `GET /reply-status`, `GET /page` and `GET /ui` SHALL get status 404 with a JSON error body.
+A request with a valid token to any route other than `POST /messages`, `GET /events`, `GET /conversation`, `POST /check`, `GET /page` and `GET /ui` SHALL get status 404 with a JSON error body.
 
 Any request that fails unexpectedly SHALL end with that request, and SHALL NOT stop the agent.
 
@@ -84,12 +84,19 @@ Whenever `GET /events` has sent every item saved so far, it SHALL send an event 
 
 ## ADDED Requirements
 
-### Requirement: The agent reports whether a hold prevents its reply
-Authenticated `GET /reply-status` SHALL return `{"heldWithoutFinalReply": <bool>}`. The value SHALL be true only while the agent is held waiting for a message and its outbox contains no reply not marked working. Reading the status SHALL NOT end the hold.
+### Requirement: The runtime's nudge makes the agent check now
+Authenticated `POST /check` SHALL answer `202` and start the agent's check on the sub-agents that owe it a reply (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it"), or, while a check is under way, one more check once it ends.
 
-#### Scenario: A saved reply can still be delivered
-- **WHEN** a held agent with a final reply in its outbox is asked for its reply status
-- **THEN** `heldWithoutFinalReply` is false and the outbox is unchanged
+#### Scenario: A nudge while waiting
+- **WHEN** an agent waiting on `a1` gets `POST /check` after `a1` was stopped
+- **THEN** it answers `202`, and its `wait` ends with `a1`'s message that it's stopped, without waiting for the next minute's check
+
+### Requirement: A stopped agent's reader serves only its conversation
+An agent started with `JEN_READ_ONLY=1` SHALL serve `GET /conversation` as a running agent does, with the same token, and answer every other route `404`. It SHALL run no loop, post nothing, check nothing and change nothing in its store.
+
+#### Scenario: A message to a reader
+- **WHEN** a reader gets `POST /messages`
+- **THEN** it answers `404` and its inbox is unchanged
 
 ### Requirement: The agent serves its conversation in pages
 `GET /conversation` SHALL answer `200` with `{"items": [{"seq", "item"}, …]}`: the saved items before position `before`, or the latest when `before` is left out, at most `limit` of them, from 1 to 200 and 50 when left out, oldest first. It SHALL get `400` when `before` or `limit` isn't a whole number in range.

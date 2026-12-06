@@ -16,6 +16,7 @@
 // owner's ID is "owner" and the runtime's is "runtime", which no agent has.
 
 import { createHash, randomBytes } from "node:crypto";
+import http from "node:http";
 import net from "node:net";
 import { DockerError, type Container, type Docker, type ExecEnd } from "./docker.ts";
 import {
@@ -78,6 +79,9 @@ export interface RuntimeOptions {
   // Resolves once an agent at url accepts connections, and rejects if it
   // never does.
   ready?: (url: string) => Promise<void>;
+  // Asks the agent at url, with its token, to check now on the sub-agents
+  // that owe it a reply.
+  nudge?: (url: string, token: string) => Promise<void>;
 }
 
 // Where to reach a running agent's protocol, and its current token.
@@ -105,6 +109,8 @@ const MAX_RETRIES = 3;
 // The address agents reach the runtime at, by its alias on their network.
 const RUNTIME_URL = "http://runtime:8080";
 const READY_MS = 30_000;
+// The jen.mode label of a container that only serves reads of a stopped agent.
+const READ_MODE = "read";
 // What a root's name may be, so it can follow @ on a command line unquoted.
 export const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 // IDs that name the owner and the runtime. Agent IDs are 12 hex characters,
@@ -129,11 +135,13 @@ export class Runtime {
   #queue: Promise<unknown> = Promise.resolve();
   // How many commands each workspace container is running, by its name.
   readonly #commands = new Map<string, number>();
+  #onError: (error: unknown) => void = () => {};
 
   constructor(options: RuntimeOptions) {
     this.#o = {
       agentURL: (container) => `http://${container}:8080`,
       ready: (url) => waitForConnection(url),
+      nudge: nudgeAgent,
       ...options,
     };
   }
@@ -258,7 +266,7 @@ export class Runtime {
           await this.#o.docker.createVolume(this.#workspace(node.id), { "jen.runtime": this.#o.name, "jen.workspace": node.id });
           await this.#runWorkspace(node);
         }
-        await this.#run(node);
+        await this.#run(node, {});
       } catch (error) {
         // The step may have happened even if it reported failure, so undo
         // everything by name.
@@ -287,13 +295,18 @@ export class Runtime {
 
   // Stops the agent and everything under it, deepest first, keeping state
   // and workspaces' files.
-  stop(caller: Caller, id: string): Promise<Agent> {
-    return this.#serial(async () => {
+  // A running parent outside the subtree is nudged to check on it.
+  async stop(caller: Caller, id: string): Promise<Agent> {
+    let parent: string | undefined;
+    const stopped = await this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
+      if (running(target)) parent = runningParent(nodes, target);
       for (const node of subtree(nodes, id)) await this.#halt(node);
       return describe(target, "stopped");
     });
+    this.#nudge(parent);
+    return stopped;
   }
 
   // Starts a stopped agent from its state. Its descendants are left as they
@@ -309,12 +322,15 @@ export class Runtime {
   }
 
   // Deletes the agent and everything under it, deepest first, with their state.
-  delete(caller: Caller, id: string): Promise<void> {
-    return this.#serial(async () => {
+  // A running parent is nudged to check on it.
+  async delete(caller: Caller, id: string): Promise<void> {
+    let parent: string | undefined;
+    await this.#serial(async () => {
       const { nodes } = await this.#read();
-      reach(nodes, caller, id);
+      parent = runningParent(nodes, reach(nodes, caller, id));
       for (const node of subtree(nodes, id)) await this.#remove(node);
     });
+    this.#nudge(parent);
   }
 
   // Runs command in the caller's own workspace, with timeout in seconds, and
@@ -620,42 +636,70 @@ export class Runtime {
   }
 
   // Where to relay a read of the conversation of an agent the caller can
-  // reach. A stopped one is started first, holding its loop until a message
-  // arrives, so reading it calls no model; its sub-agents stay stopped.
+  // reach. A stopped one gets a reader: its container, started to serve reads
+  // and nothing else, with no workspace. It runs no loop, so reading calls no
+  // model and posts nothing, and the agent stays stopped: it's listed as
+  // stopped, and a message or a start replaces the reader with the agent.
   async conversationTarget(caller: Caller, id: string): Promise<Address> {
     const { nodes } = await this.#read();
-    if (running(reach(nodes, caller, id))) return this.#address(id);
+    const node = reach(nodes, caller, id);
+    if (node.container && alive(node.container.state)) return this.#address(id);
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
-      if (!running(target)) await this.#start(target, true);
+      if (!(target.container && alive(target.container.state))) {
+        await this.#halt(target);
+        try {
+          await this.#run(target, { read: true });
+        } catch (error) {
+          await this.#halt(target);
+          throw new RuntimeError(500, `starting failed: ${message(error)}`);
+        }
+      }
       return this.#address(id);
     });
   }
 
-  // Stops the workspaces of agents whose process exits and won't be restarted.
-  // Returns a function that stops watching.
+  // Watches for agents whose process exits and won't be restarted: stops each
+  // one's workspace and nudges its running parent. onError gets what failed,
+  // here and in every nudge. Returns a function that stops watching.
   watch(onError: (error: unknown) => void = () => {}): () => void {
+    this.#onError = onError;
     return this.#o.docker.watchExits([`jen.runtime=${this.#o.name}`, "jen.agent"], (container) => {
-      this.#exited(container).catch(onError);
+      this.#exited(container).then((parent) => this.#nudge(parent), onError);
     });
   }
 
   // Checked inside the queue, against the tree it acts on: an operation queued
   // ahead of it may have stopped, deleted or replaced the container.
-  #exited(container: string) {
+  // Resolves the running parent to nudge, if any.
+  #exited(container: string): Promise<string | undefined> {
     return this.#serial(async () => {
       const details = await this.#o.docker.inspectContainer(container);
-      // A container being restarted, or removed by the runtime, needs no cleanup.
+      // A container being restarted, or removed by the runtime, needs nothing.
       if (!details || details.state !== "exited") return;
       const id = details.labels["jen.agent"];
       const { nodes } = await this.#read();
       const node = nodes.get(id);
-      // Only the agent's current container counts, not one since replaced.
-      if (!node || node.container?.id !== details.id) return;
+      // Only the agent's current container counts, not one since replaced,
+      // and a reader's exit isn't the agent stopping.
+      if (!node || node.container?.id !== details.id || reading(node)) return;
       // The agent counts as stopped now, and so its workspace stops too.
       if (node.grant.workspace) await this.#o.docker.removeContainer(this.#workspace(node.id));
+      return runningParent(nodes, node);
     });
+  }
+
+  // Asks a running agent to check on its sub-agents now, outside the queue,
+  // since the agent asks the runtime as it checks. It carries no news, so one
+  // that arrives late only makes the agent look again: what it finds is what
+  // the tree is then. One that's lost leaves the agent's own check every
+  // minute to find what it would have.
+  #nudge(id: string | undefined) {
+    if (id === undefined) return;
+    this.#address(id)
+      .then(({ url, token }) => this.#o.nudge(url, token))
+      .catch((error) => this.#onError(error));
   }
 
   // Starts a stopped agent's container, and on failure leaves it stopped. A
@@ -665,7 +709,7 @@ export class Runtime {
     await this.#halt(node);
     try {
       if (node.grant.workspace) await this.#runWorkspace(node);
-      await this.#run(node, wake ? randomBytes(16).toString("hex") : undefined);
+      await this.#run(node, { wake: wake ? randomBytes(16).toString("hex") : undefined });
     } catch (error) {
       await this.#halt(node);
       throw new RuntimeError(500, `starting failed: ${message(error)}`);
@@ -681,7 +725,9 @@ export class Runtime {
 
   // Creates and starts a new container for the agent, with a new token, and
   // waits until the agent accepts connections.
-  async #run(node: Node, wake?: string) {
+  // A reader serves reads and nothing else, and has no credential, so its
+  // token is good for nothing at the runtime.
+  async #run(node: Node, { wake, read = false }: { wake?: string; read?: boolean }) {
     const { docker, name, image, model } = this.#o;
     const token = randomBytes(32).toString("hex");
     const resource = this.#resource(node.id);
@@ -695,8 +741,9 @@ export class Runtime {
         `JEN_PARENT=${node.parent ?? "owner"}`,
         `JEN_GRANT=${JSON.stringify(node.grant)}`,
         ...(wake ? [`JEN_WAKE=${wake}`] : []),
+        ...(read ? ["JEN_READ_ONLY=1"] : []),
       ],
-      labels: { "jen.runtime": name, "jen.agent": node.id, "jen.credential": sha256(token) },
+      labels: read ? { "jen.runtime": name, "jen.agent": node.id, "jen.mode": READ_MODE } : { "jen.runtime": name, "jen.agent": node.id, "jen.credential": sha256(token) },
       volume: { name: resource, path: "/state" },
       network: name,
       restart: { maxRetries: MAX_RETRIES },
@@ -794,6 +841,29 @@ export async function waitForConnection(url: string, timeoutMs = READY_MS): Prom
   }
 }
 
+// The node's parent, if it's an agent and running.
+function runningParent(nodes: Map<string, Node>, node: Node): string | undefined {
+  const parent = node.parent === null ? undefined : nodes.get(node.parent);
+  return parent && running(parent) ? parent.id : undefined;
+}
+
+// How long a nudge may take. It's sent outside the queue, and losing one
+// costs at most the agent's next minute check.
+const NUDGE_MS = 10_000;
+
+// POST /check to the agent at url with its token.
+export function nudgeAgent(url: string, token: string, timeoutMs = NUDGE_MS): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(new URL("/check", url), { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(timeoutMs) }, (res) => {
+      res.resume();
+      res.on("end", () => (res.statusCode === 202 ? resolve() : reject(new Error(`the agent answered a nudge with ${res.statusCode}`))));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 function describe(node: Node, state?: Agent["state"]): Agent {
   return {
     id: node.id,
@@ -831,7 +901,7 @@ function authorize(nodes: Map<string, Node>, caller: Caller): string | null {
 
 // Whether the node is running with the token whose hash is credential.
 function current(node: Node, credential: string): boolean {
-  return !!node.container && alive(node.container.state) && node.container.labels["jen.credential"] === credential;
+  return running(node) && node.container!.labels["jen.credential"] === credential;
 }
 
 // Whether the agent has a UI: only a root with workspace does.
@@ -851,7 +921,10 @@ function reachMessage(nodes: Map<string, Node>, caller: Caller, id: string): Nod
   return reach(nodes, caller, id);
 }
 
-const running = (node: Node) => !!node.container && alive(node.container.state);
+// A container started only to serve a read of a stopped agent's conversation
+// isn't the agent running: it runs no loop and can't call the runtime.
+const reading = (node: Node) => node.container?.labels["jen.mode"] === READ_MODE;
+const running = (node: Node) => !!node.container && alive(node.container.state) && !reading(node);
 
 function depthOf(nodes: Map<string, Node>, node: Node): number {
   let depth = 1;

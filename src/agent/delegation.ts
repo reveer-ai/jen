@@ -53,16 +53,14 @@ export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an 
 // What a sub-agent that owes a reply says when its parent finds it can't reply.
 export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
 export const GONE = "I was deleted, so no reply is coming from me.";
-const HELD = "I'm waiting for a message before I can continue. Message me to resume my work.";
 const ASK_DEADLINE_MS = 60_000;
 
-// Checks stopped and gone against one runtime snapshot, then probes owed
-// running agents for a hold that keeps them from replying.
+// Finds, in one runtime list, which of these sub-agents are stopped or gone.
+// A list that fails or can't be read establishes nothing.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
     if (ids.length === 0) return [];
-    const signal = AbortSignal.timeout(ASK_DEADLINE_MS);
-    const agents = await runtime.request("GET", "/agents", undefined, signal);
+    const agents = await runtime.request("GET", "/agents", undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
     if (!Array.isArray(agents)) throw new Error("the runtime returned an invalid agent list");
     const states = new Map<string, "running" | "stopped">();
     for (const agent of agents) {
@@ -73,18 +71,21 @@ export function unreachable(runtime: RuntimeClient) {
       }
       states.set(id, state);
     }
-    const found = await Promise.all(ids.map(async (id): Promise<Inbound | undefined> => {
+    return ids.flatMap((id) => {
       const state = states.get(id);
-      if (state !== "running") return { from: id, text: state === "stopped" ? STILL_STOPPED : GONE };
-      try {
-        const status = await runtime.request("GET", `/agents/${encodeURIComponent(id)}/reply-status`, undefined, signal);
-        if (field(status ?? null, "heldWithoutFinalReply") === true) return { from: id, text: HELD };
-      } catch {
-        // A failed probe (including an older agent's 404) establishes nothing.
-      }
-    }));
-    return found.filter((message) => message !== undefined);
+      return state === "running" ? [] : [{ from: id, text: state === "stopped" ? STILL_STOPPED : GONE }];
+    });
   };
+}
+
+// The sub-agent a saved call can start: a message_sub_agent call starts a
+// stopped receiver, and start_agent starts its agent.
+export function wakeTarget(item: Item): string | undefined {
+  if (item.type !== "tool_call") return;
+  const { input } = item;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return;
+  if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
+  if (item.name === "start_agent" && typeof input.id === "string") return input.id;
 }
 
 // A refusal from the runtime, with its status.

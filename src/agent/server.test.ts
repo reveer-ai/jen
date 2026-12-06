@@ -9,7 +9,7 @@ import { openStore, type Store } from "./store.ts";
 import type { Item, Json, Model } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, type AgentOptions, type Tool } from "./loop.ts";
-import { createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
+import { createReaderServer, createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
 import { PAGE, TEXTBOX } from "./ui.ts";
 
 // A synced event at seq, saying whether the agent is working.
@@ -142,27 +142,49 @@ describe("every request carries the agent's token", () => {
   });
 });
 
-describe("reply status while held", () => {
-  test.each([false, true])("a working reply does not settle the debt; a queued final reply does (%s)", async (final) => {
-    store.owe("child");
-    store.queue("working so far");
-    if (final) {
-      store.clear("child");
-      store.queue("");
-    }
-    const next = vi.fn(async () => []);
-    await serve({ next }, {
-      wake: "read", delays: [], later: Infinity,
-      post: async () => { throw new Error("parent temporarily unreachable"); },
-    });
+describe("the runtime's nudge checks on owed sub-agents now", () => {
+  test("POST /check answers 202 and runs a check at once, not a minute later", async () => {
+    store.owe("a1a1a1a1a1a1");
+    const asked: string[][] = [];
+    await serve(new ScriptedModel([]), { later: Infinity, unreachable: async (ids) => (asked.push([...ids]), []) });
     await agent.idle();
+    expect(asked).toHaveLength(1);
+    const res = await fetch(`${base}/check`, { method: "POST", headers: auth });
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+  });
 
-    const res = await fetch(`${base}/reply-status`, { headers: auth });
+  test("a nudge without the token is refused", async () => {
+    await serve(new ScriptedModel([]));
+    expect((await fetch(`${base}/check`, { method: "POST" })).status).toBe(401);
+  });
+});
+
+describe("a stopped agent's reader serves its conversation and nothing else", () => {
+  async function serveReader() {
+    server = createReaderServer({ store, token });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  test("it pages the conversation with the token, and changes nothing", async () => {
+    store.save([user("go"), assistant("working on it")]);
+    store.owe("a1a1a1a1a1a1");
+    store.queue("partial");
+    await serveReader();
+    const res = await fetch(`${base}/conversation?limit=1`, { headers: auth });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ heldWithoutFinalReply: !final });
-    expect(store.outbox().map((reply) => reply.working)).toEqual(final ? [true, undefined] : [true]);
-    expect(store.woken("read")).toBe(false);
-    expect(next).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ items: [{ seq: 2, item: assistant("working on it") }] });
+    expect((await fetch(`${base}/conversation`)).status).toBe(401);
+    expect(store.owed()).toEqual([{ id: "a1a1a1a1a1a1" }]);
+    expect(store.outbox().map((r) => r.text)).toEqual(["partial"]);
+  });
+
+  test.each([["POST", "/messages"], ["GET", "/events"], ["POST", "/check"], ["GET", "/ui"]])("%s %s gets 404", async (method, path) => {
+    await serveReader();
+    const res = await fetch(`${base}${path}`, { method, headers: sender, ...(method === "POST" ? { body: JSON.stringify({ text: "hi" }) } : {}) });
+    expect(res.status).toBe(404);
+    expect(store.inbox()).toEqual([]);
   });
 });
 

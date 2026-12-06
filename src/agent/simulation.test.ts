@@ -9,18 +9,19 @@
 // without a reply or an agent waiting for good.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { FakeDocker } from "../runtime/fake-docker.ts";
-import { Runtime } from "../runtime/runtime.ts";
+import { nudgeAgent, Runtime } from "../runtime/runtime.ts";
 import { createRuntimeServer } from "../runtime/server.ts";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, LATER_MS } from "./loop.ts";
-import { instructions, offersWait, RuntimeClient, toolsFor, unreachable, type Grant, type Identity } from "./delegation.ts";
-import { createServer } from "./server.ts";
+import { instructions, offersWait, RuntimeClient, STILL_STOPPED, toolsFor, unreachable, wakeTarget, type Grant, type Identity } from "./delegation.ts";
+import { createReaderServer, createServer } from "./server.ts";
 import { openStore, type Store } from "./store.ts";
 
 // A small seeded generator, so a failing seed can be run again.
@@ -120,8 +121,6 @@ async function simulate(seed: number): Promise<Sim> {
   const runtimeFor = (id: string, born: number): RuntimeClient =>
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {
-        // Simulated starts never hold the loop.
-        if (method === "GET" && /^\/agents\/[^/]+\/reply-status$/.test(path)) return { heldWithoutFinalReply: false };
         await survive(id, born);
         if (method === "GET" && path === "/agents") {
           return TREE.map((node) => ({ id: node.id, parent: node.parent, grant: node.grant, state: "running" }));
@@ -387,11 +386,14 @@ test("simulation waits for a reply queued after the idle snapshot", async () => 
   }
 });
 
-test("a read-held child releases its parent's wait and replies after a new message", async () => {
-  const rootStore = openStore(join(dir, "held-root.db"));
-  const childStore = openStore(join(dir, "held-child.db"));
-  const servers: ReturnType<typeof createServer>[] = [];
-  const listen = async (server: ReturnType<typeof createServer>) => {
+// A real runtime and server between a parent and its child, each agent a real
+// loop and server in this process. nudged says whether the runtime's nudge
+// reaches the parent: without it, the parent's minute check must find the stop.
+test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears it stopped even after a read, and the child replies after a new message (nudged: $nudged)", async ({ nudged }) => {
+  const rootStore = openStore(join(dir, `read-root-${nudged}.db`));
+  const childStore = openStore(join(dir, `read-child-${nudged}.db`));
+  const servers: http.Server[] = [];
+  const listen = async (server: http.Server) => {
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -399,26 +401,31 @@ test("a read-held child releases its parent's wait and replies after a new messa
   const docker = new FakeDocker();
   const urls = new Map<string, string>();
   const env = (id: string, key: string) =>
-    docker.find(`jen-agent-${id}`)!.env.find((entry) => entry.startsWith(`${key}=`))!.slice(key.length + 1);
+    docker.find(`jen-agent-${id}`)!.env.find((entry) => entry.startsWith(`${key}=`))?.slice(key.length + 1);
   const ownerToken = "owner-secret";
-  let bootHeldChild: (() => Promise<void>) | undefined;
+  let boot: (() => Promise<void>) | undefined;
+  const nudges: string[] = [];
   const runtime = new Runtime({
     docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: "m", maxDepth: 3, maxAgents: 10,
     agentURL: (container) => urls.get(container) ?? "http://127.0.0.1:1",
-    ready: async () => { await bootHeldChild?.(); },
+    ready: async () => { await boot?.(); },
+    nudge: async (url, token) => {
+      nudges.push(url);
+      if (nudged) await nudgeAgent(url, token);
+    },
   });
   const say = (text: string): Item => ({ type: "message", role: "assistant", text });
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   try {
     await runtime.startup(docker.add({ name: "jen-runtime" }).id);
     const root = await runtime.spawn(null, { spawn: true }, "root");
-    const rootToken = env(root.id, "JEN_TOKEN");
+    const rootToken = env(root.id, "JEN_TOKEN")!;
     const base = await listen(createRuntimeServer({ runtime, ownerToken, model: { model: "m", apiKey: "", baseURL: "http://unused" } }));
     const rootClient = new RuntimeClient(base, rootToken);
     const child = await rootClient.request("POST", "/agents", { grant: {} }) as { id: string };
     const check = vi.fn(unreachable(rootClient));
     const parent = new Agent({
-      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check,
+      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check, wakes: wakeTarget,
       model: new ScriptedModel([
         [{ type: "tool_call", name: "wait", id: "wait", input: {} }],
         [say("wait settled")],
@@ -434,32 +441,44 @@ test("a read-held child releases its parent's wait and replies after a new messa
     await parent.idle();
     expect(rootStore.load().at(-1)).toMatchObject({ type: "tool_call", id: "wait" });
 
-    await runtime.stop(null, child.id);
-    let heldChild!: Agent;
+    // Each start of the child serves what its container's environment says.
+    let childAgent: Agent | undefined;
     const childModel = new ScriptedModel([[say("actual child reply")]]);
-    bootHeldChild = async () => {
-      const token = env(child.id, "JEN_TOKEN");
+    boot = async () => {
+      const token = env(child.id, "JEN_TOKEN")!;
+      if (env(child.id, "JEN_READ_ONLY") === "1") {
+        urls.set(`jen-agent-${child.id}`, await listen(createReaderServer({ store: childStore, token })));
+        return;
+      }
       const client = new RuntimeClient(base, token);
-      heldChild = new Agent({
+      childAgent = new Agent({
         store: childStore, model: childModel, tools: [], instructions: "", parent: root.id, wake: env(child.id, "JEN_WAKE"),
         post: async (text, signal) => {
           await client.request("POST", `/agents/${root.id}/messages`, { text }, signal);
           return "delivered";
         },
       });
-      heldChild.start();
-      urls.set(`jen-agent-${child.id}`, await listen(createServer({ store: childStore, agent: heldChild, token })));
+      childAgent.start();
+      urls.set(`jen-agent-${child.id}`, await listen(createServer({ store: childStore, agent: childAgent, token })));
     };
-    await rootClient.request("GET", `/agents/${child.id}/conversation`);
-    await vi.advanceTimersByTimeAsync(LATER_MS);
-    await check.mock.results[0]!.value;
-    await parent.idle();
-    expect(rootStore.load().at(-1)).toEqual(say("wait settled"));
+
+    await runtime.stop(null, child.id);
+    await vi.waitFor(() => expect(nudges).toHaveLength(1));
+    if (!nudged) {
+      // The read comes before the parent's next check, and leaves the child stopped.
+      const read = await rootClient.request("GET", `/agents/${child.id}/conversation`) as { items: unknown[] };
+      expect(read).toEqual({ items: [] });
+      expect((await runtime.get(null, child.id)).state).toBe("stopped");
+      expect(childAgent).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(LATER_MS);
+    }
+    await vi.waitFor(() => expect(rootStore.load().at(-1)).toEqual(say("wait settled")));
     expect(rootStore.owed()).toEqual([]);
+    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: STILL_STOPPED });
     expect(childModel.calls).toHaveLength(0);
 
     await rootClient.request("POST", `/agents/${child.id}/messages`, { text: "resume the task" });
-    await heldChild.idle();
+    await childAgent!.idle();
     await parent.idle();
     expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: "actual child reply" });
   } finally {

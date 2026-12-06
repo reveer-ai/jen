@@ -11,7 +11,8 @@
 // with its position. GET /page serves jen's fixed page, which runs
 // the agent's UI in a sandboxed frame (see ui/page.html), and GET /ui the
 // latest UI the agent published, or the textbox, version 0, before it has
-// published any. Every request needs the agent's bearer token, and a message
+// published any. POST /check, which only the runtime sends, has the agent check
+// now on the sub-agents that owe it a reply. Every request needs the agent's bearer token, and a message
 // needs its sender in Jen-From, which only the runtime sets. A message may say
 // {"working": true}: its sender, a sub-agent, still has work outstanding.
 
@@ -120,23 +121,6 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     res.writeHead(202).end();
   }
 
-  // A page of the conversation, read backwards: the items before position
-  // before, or the latest, at most limit of them, oldest first.
-  function conversation(req: http.IncomingMessage, res: http.ServerResponse) {
-    const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
-    const number = (name: string, max: number) => {
-      const value = query.get(name);
-      if (value === null) return undefined;
-      const n = /^\d+$/.test(value) ? Number(value) : NaN;
-      return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : null;
-    };
-    const before = number("before", Number.MAX_SAFE_INTEGER);
-    const limit = number("limit", MAX_PAGE);
-    if (before === null) return json(res, 400, { error: "before must be a whole number from 1" });
-    if (limit === null) return json(res, 400, { error: `limit must be a whole number from 1 to ${MAX_PAGE}` });
-    json(res, 200, { items: store.before(before, limit ?? PAGE_SIZE) });
-  }
-
   function events(req: http.IncomingMessage, res: http.ServerResponse) {
     const lastEventId = Number(req.headers["last-event-id"]);
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
@@ -158,20 +142,15 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
   }
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse) {
-    const given = digest(req.headers.authorization ?? "");
-    if (!timingSafeEqual(given, expected)) {
-      res.setHeader("WWW-Authenticate", "Bearer");
-      return json(res, 401, { error: "a valid bearer token is required" });
-    }
-    // The path is the request target up to its query. Parsing it as a URL
-    // would read a target such as "//" as a host, and throw.
-    const path = (req.url ?? "/").split("?")[0];
+    if (!authorized(req, res, expected)) return;
+    const path = pathOf(req);
     if (req.method === "POST" && path === "/messages") return messages(req, res);
     if (req.method === "GET" && path === "/events") return events(req, res);
-    if (req.method === "GET" && path === "/conversation") return conversation(req, res);
-    if (req.method === "GET" && path === "/reply-status") {
-      // The outbox drains even while held. A working reply doesn't end the parent's wait.
-      return json(res, 200, { heldWithoutFinalReply: agent.held && !store.outbox().some((reply) => !reply.working) });
+    if (req.method === "GET" && path === "/conversation") return conversation(store, req, res);
+    // The runtime's nudge: a sub-agent stopped or was deleted, so check now.
+    if (req.method === "POST" && path === "/check") {
+      agent.check();
+      return void res.writeHead(202).end();
     }
     if (req.method === "GET" && path === "/page") {
       return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-store" }).end(PAGE);
@@ -181,13 +160,58 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     json(res, 404, { error: `no route for ${req.method} ${path}` });
   }
 
-  // A request that fails unexpectedly ends with that request, never the agent.
+  return serve(route);
+}
+
+// The server of a stopped agent's reader: GET /conversation alone, with the
+// same token. Nothing here runs the loop or changes the store.
+export function createReaderServer({ store, token }: { store: Store; token: string }): http.Server {
+  const expected = digest(`Bearer ${token}`);
+  return serve(async (req, res) => {
+    if (!authorized(req, res, expected)) return;
+    const path = pathOf(req);
+    if (req.method === "GET" && path === "/conversation") return conversation(store, req, res);
+    json(res, 404, { error: `no route for ${req.method} ${path} while the agent is stopped` });
+  });
+}
+
+// A request that fails unexpectedly ends with that request, never the agent.
+function serve(route: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>): http.Server {
   return http.createServer((req, res) => {
     route(req, res).catch((error) => {
       if (res.headersSent) return void res.destroy();
       json(res, 500, { error: error instanceof Error ? error.message : String(error) });
     });
   });
+}
+
+// Whether the request carries the token, answering 401 if it doesn't.
+function authorized(req: http.IncomingMessage, res: http.ServerResponse, expected: Buffer): boolean {
+  if (timingSafeEqual(digest(req.headers.authorization ?? ""), expected)) return true;
+  res.setHeader("WWW-Authenticate", "Bearer");
+  json(res, 401, { error: "a valid bearer token is required" });
+  return false;
+}
+
+// The request target up to its query. Parsing it as a URL would read a target
+// such as "//" as a host, and throw.
+const pathOf = (req: http.IncomingMessage) => (req.url ?? "/").split("?")[0];
+
+// A page of the conversation, read backwards: the items before position
+// before, or the latest, at most limit of them, oldest first.
+function conversation(store: Store, req: http.IncomingMessage, res: http.ServerResponse) {
+  const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+  const number = (name: string, max: number) => {
+    const value = query.get(name);
+    if (value === null) return undefined;
+    const n = /^\d+$/.test(value) ? Number(value) : NaN;
+    return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : null;
+  };
+  const before = number("before", Number.MAX_SAFE_INTEGER);
+  const limit = number("limit", MAX_PAGE);
+  if (before === null) return json(res, 400, { error: "before must be a whole number from 1" });
+  if (limit === null) return json(res, 400, { error: `limit must be a whole number from 1 to ${MAX_PAGE}` });
+  json(res, 200, { items: store.before(before, limit ?? PAGE_SIZE) });
 }
 
 // Hashing both sides gives them equal lengths for timingSafeEqual.

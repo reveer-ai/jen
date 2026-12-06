@@ -100,8 +100,12 @@ export interface AgentOptions {
   later?: number;
   // What each of these sub-agents, which owe the agent a reply, says if it
   // can't give one, being stopped or gone. Rejects if the runtime can't say.
-  // Asked as the agent starts and every later after.
+  // Asked as the agent starts, when check() is called, and a later after
+  // each check.
   unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
+  // The sub-agent a saved tool call can start, if any. A check doesn't report
+  // a sub-agent such a call may have started since it looked.
+  wakes?: (item: Item) => string | undefined;
 }
 
 export const POST_DEADLINE_MS = 60_000;
@@ -129,6 +133,9 @@ export class Agent extends EventEmitter {
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
   #asking: Promise<void> = Promise.resolve();
+  #checking = false;
+  #again = false;
+  #later?: NodeJS.Timeout;
   #modelStep?: { report?: () => void };
 
   constructor(options: AgentOptions) {
@@ -143,11 +150,6 @@ export class Agent extends EventEmitter {
   // the parent is stuck in the outbox.
   get notice(): string | undefined {
     return this.#gaveUp ?? this.#unsent;
-  }
-
-  // Whether this start is held until a message arrives.
-  get held(): boolean {
-    return this.#held;
   }
 
   // Whether the agent is working: in a turn, with messages waiting, or with a
@@ -194,18 +196,36 @@ export class Agent extends EventEmitter {
     this.#asking = this.#ask();
   }
 
-  // Asks about the sub-agents that owe a reply as the agent starts, and
-  // again a minute after each attempt finishes, since one can stop or go
-  // without a word: with the agent, from above, or with a notice that was lost.
+  // Checks now on the sub-agents that owe a reply, as when the runtime says
+  // one stopped or was deleted. A check under way is followed by another, so
+  // what changed during it is seen.
+  check() {
+    if (!this.#started) return;
+    if (this.#checking) this.#again = true;
+    else void this.#ask();
+  }
+
+  // Asks about the sub-agents that owe a reply as the agent starts, when
+  // check() is called, and a minute after each check ends, since a nudge can
+  // be lost, and one stopped with the agent gets none.
   async #ask() {
     const { unreachable, later = LATER_MS } = this.#o;
     if (!unreachable) return;
+    clearTimeout(this.#later);
+    this.#checking = true;
     try {
-      await this.#askOnce(unreachable);
-    } catch {
-      // Asked again below.
+      do {
+        this.#again = false;
+        try {
+          await this.#askOnce(unreachable);
+        } catch {
+          // Asked again a minute from now.
+        }
+      } while (this.#again);
+    } finally {
+      this.#checking = false;
     }
-    if (Number.isFinite(later)) setTimeout(() => void this.#ask(), later).unref();
+    if (Number.isFinite(later)) this.#later = setTimeout(() => this.check(), later).unref();
   }
 
   // Saves a message from each sub-agent that owes a reply and can't give it,
@@ -216,13 +236,7 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
-    const wakeTarget = (item: Item): string | undefined => {
-      if (item.type !== "tool_call") return;
-      const { input } = item;
-      if (!input || typeof input !== "object" || Array.isArray(input)) return;
-      if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
-      if (item.name === "start_agent" && typeof input.id === "string") return input.id;
-    };
+    const wakeTarget = this.#o.wakes ?? (() => undefined);
     // A call can wake a stopped agent. Exclude its target if the call was
     // pending at lookup start or has been saved since then.
     const position = store.before(undefined, 1)[0]?.seq ?? 0;

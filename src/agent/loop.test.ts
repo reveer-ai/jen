@@ -6,6 +6,7 @@ import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, ALL_REPLIED, ARRIVED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
+import { wakeTarget } from "./delegation.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
@@ -1289,6 +1290,41 @@ describe("every delivery ends with what's outstanding", () => {
 describe("a start finds the sub-agents that owe a reply and can't give it", () => {
   const stopped = { from: "a1a1a1a1a1a1", text: "I was stopped." };
 
+  test("check() asks at once and ends a wait with the stop, without waiting for the minute", async () => {
+    store.owe(stopped.from);
+    let gone = false;
+    const a = agent(new ScriptedModel([[waitCall("w1")], [assistant("it stopped")]]), [], { wait: true, later: Infinity, unreachable: async () => (gone ? [stopped] : []) });
+    a.check();
+    a.start();
+    a.accept(plain("wait for it"));
+    await a.idle();
+    expect(store.load().at(-1)).toMatchObject({ type: "tool_call", id: "w1" });
+    gone = true;
+    a.check();
+    await vi.waitFor(() => expect(store.load().at(-1)).toEqual(assistant("it stopped")));
+    expect(store.owed()).toEqual([]);
+  });
+
+  test("a check() during a check runs one more check after it, so a stop it raced isn't missed", async () => {
+    store.owe(stopped.from);
+    const first = deferred<typeof stopped[]>();
+    const asked: number[] = [];
+    const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], {
+      later: Infinity,
+      unreachable: async () => {
+        asked.push(asked.length + 1);
+        return asked.length === 1 ? first.promise : [stopped];
+      },
+    });
+    a.start();
+    a.check();
+    a.check();
+    first.resolve([]);
+    await vi.waitFor(() => expect(asked).toEqual([1, 2]));
+    await vi.waitFor(() => expect(store.load()).toContainEqual(user(stopped.text, stopped.from)));
+    expect(store.owed()).toEqual([]);
+  });
+
   test("a held start saves each one's message without ending the hold, and the waking message brings it", async () => {
     store.owe(stopped.from);
     const asked: string[][] = [];
@@ -1433,7 +1469,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const asked: string[][] = [];
     const model = new HeldModel();
     const a = agent(model, [wake], {
-      wait: true, later: 10,
+      wait: true, later: 10, wakes: wakeTarget,
       unreachable: async (ids) => {
         asked.push([...ids]);
         if (asked.length === 1) return [];
@@ -1496,7 +1532,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const send = tool("message_sub_agent");
     let checks = 0;
     const a = agent(model, [send], {
-      wait: true, later: 10,
+      wait: true, later: 10, wakes: wakeTarget,
       unreachable: async (ids) => {
         if (++checks === 1) return [];
         return [stopped, sibling].filter((report) => ids.includes(report.from));

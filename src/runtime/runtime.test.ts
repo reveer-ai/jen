@@ -4,20 +4,26 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
-import { Runtime, RuntimeError, waitForConnection, type RuntimeOptions } from "./runtime.ts";
+import { nudgeAgent, Runtime, RuntimeError, waitForConnection, type RuntimeOptions } from "./runtime.ts";
 import { MAX_FILE, READ_SCRIPT, WRITE_SCRIPT, type CommandResult } from "./workspace.ts";
 
 const model = "m";
 
 // A runtime on a fake engine, started from its own container.
+// nudged records each agent the runtime nudges, by its ID.
 async function setup(options: Partial<RuntimeOptions> = {}) {
   const docker = new FakeDocker();
   const self = docker.add({ name: "jen-runtime" });
-  const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {}, ...options });
+  const nudged: string[] = [];
+  const nudge = async (url: string, token: string) => {
+    const c = [...docker.containers.values()].find((c) => url === `http://${c.name}:8080` && c.env.includes(`JEN_TOKEN=${token}`))!;
+    nudged.push(c.labels["jen.agent"]!);
+  };
+  const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {}, nudge, ...options });
   await runtime.startup(self.id);
   // An agent as a caller, with its current token.
   const as = (id: string) => ({ id, credential: sha256(tokenOf(docker, id)) });
-  return { docker, runtime, self, as };
+  return { docker, runtime, self, as, nudged };
 }
 
 const envOf = (env: string[], name: string) => env.find((e) => e.startsWith(`${name}=`))?.slice(name.length + 1);
@@ -781,18 +787,63 @@ describe("a message to a stopped agent starts it", () => {
   });
 });
 
-describe("reading a stopped agent's conversation starts it held", () => {
-  test("a parent's read starts its stopped sub-agent with a new wake ID, and leaves its sub-agents stopped", async () => {
+describe("reading a stopped agent's conversation starts a reader, and the agent stays stopped", () => {
+  test("a parent's read of its stopped sub-agent starts a reader with no credential or workspace, and nothing under it", async () => {
     const { docker, runtime, as } = await setup();
-    const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
+    const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: true, workspace: true });
     const grandchild = await runtime.spawn(as(child.id), { spawn: false });
     await runtime.stop(as(root.id), child.id);
     const target = await runtime.conversationTarget(as(root.id), child.id);
+    const reader = container(docker, child.id)!;
     expect(target).toEqual({ url: `http://jen-agent-${child.id}:8080`, token: tokenOf(docker, child.id) });
-    expect((await runtime.get(null, child.id)).state).toBe("running");
-    expect(wakeOf(docker, child.id)).toMatch(/^[0-9a-f]{32}$/);
+    expect(envOf(reader.env, "JEN_READ_ONLY")).toBe("1");
+    expect(wakeOf(docker, child.id)).toBeUndefined();
+    expect(reader.labels["jen.credential"]).toBeUndefined();
+    expect(docker.find(`jen-workspace-${child.id}`)).toBeUndefined();
+    expect((await runtime.get(null, child.id)).state).toBe("stopped");
+    expect((await runtime.list(as(root.id))).find((a) => a.id === child.id)?.state).toBe("stopped");
     expect((await runtime.get(null, grandchild.id)).state).toBe("stopped");
+    // A second read reuses the reader.
+    await runtime.conversationTarget(as(root.id), child.id);
+    expect(container(docker, child.id)!.id).toBe(reader.id);
+  });
+
+  test("a reader's token is good for nothing at the runtime", async () => {
+    const { runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: true });
+    await runtime.stop(null, child.id);
+    await runtime.conversationTarget(null, child.id);
+    await refused(runtime.list(as(child.id)), 401);
+    await refused(runtime.messageTarget(as(child.id), root.id), 401);
+  });
+
+  test.each(["message", "start"])("a %s replaces the reader with the agent", async (how) => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
+    const child = await runtime.spawn(as(root.id), { workspace: true });
+    await runtime.stop(null, child.id);
+    await runtime.conversationTarget(null, child.id);
+    const reader = container(docker, child.id)!.id;
+    if (how === "message") await runtime.messageTarget(as(root.id), child.id);
+    else await runtime.start(as(root.id), child.id);
+    const agent = container(docker, child.id)!;
+    expect(agent.id).not.toBe(reader);
+    expect(envOf(agent.env, "JEN_READ_ONLY")).toBeUndefined();
+    expect(agent.labels["jen.credential"]).toBe(sha256(tokenOf(docker, child.id)));
+    expect(wakeOf(docker, child.id) !== undefined).toBe(how === "message");
+    expect(docker.find(`jen-workspace-${child.id}`)?.state).toBe("running");
+    expect((await runtime.get(null, child.id)).state).toBe("running");
+  });
+
+  test("a stop removes the reader", async () => {
+    const { docker, runtime } = await setup();
+    const root = await runtime.spawn(null, { spawn: false }, named());
+    await runtime.stop(null, root.id);
+    await runtime.conversationTarget(null, root.id);
+    await runtime.stop(null, root.id);
+    expect(container(docker, root.id)).toBeUndefined();
   });
 
   test("a running agent is reached without a start, and one out of reach gets 404", async () => {
@@ -826,28 +877,86 @@ describe("an explicit start doesn't hold the agent", () => {
   });
 });
 
-describe("watching agent exits", () => {
-  test("an exhausted child loses its workspace without a message or start, even with a running parent", async () => {
-    const { docker, runtime, as } = await setup();
+describe("a parent is nudged when a sub-agent stops or goes", () => {
+  test("an exhausted child loses its workspace, and its running parent is nudged, with nothing started", async () => {
+    const { docker, runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
     const child = await runtime.spawn(as(root.id), { workspace: true });
     using start = vi.spyOn(docker, "startContainer");
-    using request = vi.spyOn(http, "request").mockImplementation(() => {
-      throw new Error("unexpected HTTP request");
-    });
     const stopWatching = runtime.watch();
     try {
       docker.exit(container(docker, child.id)!.id, { restart: false });
-      // Wait for the watcher by queuing a tree operation behind it.
-      await refused(runtime.start(null, "missing"), 404);
+      await vi.waitFor(() => expect(nudged).toEqual([root.id]));
       expect(docker.find(`jen-workspace-${child.id}`)).toBeUndefined();
       expect(docker.volumes.has(`jen-workspace-${child.id}`)).toBe(true);
       expect((await runtime.get(null, child.id)).state).toBe("stopped");
       expect((await runtime.get(null, root.id)).state).toBe("running");
-      expect(request).not.toHaveBeenCalled();
       expect(start).not.toHaveBeenCalled();
     } finally {
       stopWatching();
+    }
+  });
+
+  test("the owner's stop and delete of a child nudge its running parent, once each", async () => {
+    const { runtime, as, nudged } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: true });
+    await runtime.spawn(as(child.id), { spawn: false });
+    await runtime.stop(null, child.id);
+    await vi.waitFor(() => expect(nudged).toEqual([root.id]));
+    await runtime.delete(null, child.id);
+    await vi.waitFor(() => expect(nudged).toEqual([root.id, root.id]));
+  });
+
+  test("nothing is nudged for a root, a stopped parent, an agent already stopped, or a reader's exit", async () => {
+    const { docker, runtime, as, nudged } = await setup();
+    runtime.watch();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.stop(null, root.id);
+    await runtime.stop(null, child.id);
+    await runtime.start(null, root.id);
+    await runtime.stop(null, child.id);
+    await runtime.conversationTarget(null, child.id);
+    docker.exit(container(docker, child.id)!.id, { restart: false });
+    await refused(runtime.start(null, "missing"), 404);
+    const other = await runtime.spawn(null, { spawn: false }, named());
+    await runtime.stop(null, other.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(nudged).toEqual([]);
+  });
+
+  test("a nudge that fails is reported, and holds up nothing", async () => {
+    const failed: unknown[] = [];
+    const { runtime, as } = await setup({ nudge: async () => { throw new Error("no answer"); } });
+    runtime.watch((error) => failed.push(error));
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const child = await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.stop(null, child.id);
+    await vi.waitFor(() => expect(failed).toHaveLength(1));
+    expect((await runtime.stop(null, root.id)).state).toBe("stopped");
+  });
+
+  test("nudgeAgent posts /check with the agent's token, and fails on anything but 202 or no answer", async () => {
+    const seen: { method?: string; url?: string; auth?: string }[] = [];
+    let status = 202;
+    const server = http.createServer((req, res) => {
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+      if (status === 0) return void req.resume();
+      res.writeHead(status).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      await nudgeAgent(url, "t");
+      expect(seen).toEqual([{ method: "POST", url: "/check", auth: "Bearer t" }]);
+      status = 404;
+      await expect(nudgeAgent(url, "t")).rejects.toThrow(/404/);
+      status = 0;
+      await expect(nudgeAgent(url, "t", 100)).rejects.toThrow();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 

@@ -3,12 +3,6 @@
 ### Requirement: Requests to an agent are relayed
 `POST /agents/:id/messages`, `GET /agents/:id/events`, `GET /agents/:id/conversation` and `GET /agents/:id/ui` SHALL be relayed to that agent's `agent-protocol` `/messages`, `/events`, `/conversation` and `/ui`, passing the body, the query and `Last-Event-ID` through and streaming the agent's response back unchanged. The caller SHALL NOT need, or ever receive, the agent's token. If the agent's response breaks off, the caller's response SHALL end too. `GET /agents/:id/ui` SHALL be refused with `403` unless the agent is a root whose grant has `workspace`.
 
-The runtime SHALL also relay `GET /agents/:id/reply-status` to `/reply-status` under the same authorization and running-only rule as `/events`, without starting a stopped agent.
-
-#### Scenario: Checking a stopped agent's reply status
-- **WHEN** its parent requests the reply status of a stopped child
-- **THEN** the runtime answers `409` and starts nothing
-
 #### Scenario: The owner talks to a root agent
 - **WHEN** the owner posts a message to `/agents/:id/messages` for a running root agent
 - **THEN** it gets `202` once the message is saved, and `/agents/:id/events` streams the conversation, including the agent's reply
@@ -57,16 +51,27 @@ When the runtime starts an agent to deliver a message, it SHALL give the contain
 
 ## ADDED Requirements
 
-### Requirement: Reading a stopped agent's conversation starts it held
-When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL start it, in the same order as every other tree operation, with a new `JEN_WAKE`, so its loop holds until a message arrives, and then relay the request. Its sub-agents SHALL stay stopped. If the start fails, the request SHALL fail as a failed start does.
+### Requirement: Reading a stopped agent's conversation leaves it stopped
+When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL start a reader for it, in the same order as every other tree operation, and then relay the request. A reader SHALL be the agent's container started with `JEN_READ_ONLY=1`, no `JEN_WAKE`, no credential and no workspace container, and SHALL serve only `GET /conversation`. While it runs, the agent SHALL be listed and described as stopped, its token SHALL authorize nothing at the runtime, and a later read SHALL reuse it. A message or a start SHALL replace it with the agent, as for any stopped agent, and a stop SHALL remove it. Its sub-agents SHALL stay stopped. If starting it fails, the request SHALL fail as a failed start does.
 
 #### Scenario: A parent reads a stopped sub-agent
 - **WHEN** an agent requests the conversation of its stopped sub-agent
-- **THEN** it gets the items, and the sub-agent is running with its loop held and no model call made
+- **THEN** it gets the items, no model call is made, and `GET /agents` lists the sub-agent as stopped
 
 #### Scenario: A message after the read
-- **WHEN** a sub-agent started by a read is then sent a message
-- **THEN** its loop runs, and the message reaches its model
+- **WHEN** a sub-agent read while stopped is then sent a message
+- **THEN** the reader is replaced by the agent, started with `JEN_WAKE`, and the message reaches its model
+
+### Requirement: The runtime nudges a parent when its sub-agent stops or goes
+When an agent stops, is deleted, or exits with no restart left, and its parent is a running agent, the runtime SHALL send `POST /check` to the parent's protocol with the parent's token, outside the order of tree operations, giving up after 10 seconds. A stop or delete of a subtree SHALL nudge only the running parent outside it. Stopping an agent that was already stopped, and a reader's exit, SHALL nudge nothing. A nudge SHALL carry nothing else, and a failed one SHALL be reported to the runtime's log and hold up nothing.
+
+#### Scenario: A child's restarts run out
+- **WHEN** a sub-agent's process exits for good while its parent runs
+- **THEN** its workspace container is removed, the parent is nudged, and nothing is started
+
+#### Scenario: The owner stops a child
+- **WHEN** the owner stops a running sub-agent of a running agent
+- **THEN** the agent is nudged once
 
 ## REMOVED Requirements
 
@@ -75,8 +80,8 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 **Migration**: None. The parent finds a sub-agent that owes a reply and is stopped or gone at startup or by polling (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it").
 
 ### Requirement: The runtime tells a parent its child's restarts ran out
-**Reason**: The parent's polling also covers exhausted restarts and only records a message when the sub-agent owes a reply.
-**Migration**: None. The runtime still removes the exhausted agent's workspace container and keeps its files. It sends no message and starts no parent.
+**Reason**: A message about the stop, delayed until the parent had heard of the stop from its own check and sent new work, settled that new work. The runtime now nudges the parent to check, which carries no news of its own.
+**Migration**: None. The runtime still removes the exhausted agent's workspace container and keeps its files, and nudges its running parent (see "The runtime nudges a parent when its sub-agent stops or goes").
 
 ### Requirement: A message from the runtime has a deadline
 **Reason**: The runtime no longer sends notices on an agent's behalf.

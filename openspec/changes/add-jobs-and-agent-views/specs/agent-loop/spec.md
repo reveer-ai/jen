@@ -311,14 +311,17 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 - **THEN** it isn't working, until a message arrives
 
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
-On start and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one minute's deadline for the requests. It SHALL report a child that is stopped, deleted, or held with no final reply queued. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
+On start, on the runtime's nudge, and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one runtime list under one minute's deadline. A nudge during a check SHALL be followed by one more check once it ends. It SHALL report a child that is stopped or deleted. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
 
 The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent` or `start_agent` call to it was pending at lookup start or saved since. An inconclusive lookup SHALL NOT produce a report.
 
 #### Scenario: A stopped child was read before the check
-- **WHEN** a child that owes a reply is started held by a conversation read before the next check and has no final reply queued
-- **THEN** the parent hears that the child needs a message to resume; checking does not wake the child
-- **AND** if the held child instead has a final reply in its outbox, that reply alone settles the wait
+- **WHEN** a child that owes a reply is stopped, the nudge is lost, and its parent reads its conversation before the next check
+- **THEN** the next check reports the child stopped, and reading it started no model call
+
+#### Scenario: Nudged when a child stops
+- **WHEN** the owner stops `a1` while its running parent waits on it
+- **THEN** the parent's `wait` ends with `a1`'s message at once, not at the next minute's check
 
 #### Scenario: Stopped with its sub-agent
 - **WHEN** the owner stops a root while it waits on `a1`, then messages the root
@@ -331,10 +334,6 @@ The agent SHALL enqueue reports immediately unless a model request is in flight.
 #### Scenario: Started by a read
 - **WHEN** an agent owed a reply by its stopped sub-agent `a1` is started by a read of its conversation
 - **THEN** `a1`'s message is saved, no model call is made, and the message reaches the model with the next message
-
-#### Scenario: Stopped from above while the agent runs
-- **WHEN** the owner stops `a1` while its running parent waits on it
-- **THEN** the next lookup that finds `a1` stopped ends the parent's `wait` with `a1`'s message, and `a1` is no longer outstanding
 
 #### Scenario: A call that can wake a child overlaps a lookup
 - **WHEN** a `message_sub_agent` or `start_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued

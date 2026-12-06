@@ -575,34 +575,31 @@ describe("reading an agent's conversation", () => {
     expect(page.items.map((e: { item: Item }) => e.item)).toEqual([assistant("Herons wait in reeds")]);
   });
 
-  test("a stopped agent is started held, with a new JEN_WAKE, and its sub-agents stay stopped", async () => {
+  test("a stopped agent is read through a reader, stays stopped, and a message then starts it held", async () => {
     const { body: root } = await spawn({ spawn: true });
     const { body: child } = await spawn({ spawn: true }, as(tokenOf(root.id)));
     const { body: grandchild } = await spawn({ spawn: false }, as(tokenOf(child.id)));
     await call(`/agents/${child.id}/stop`, { method: "POST" });
-    const statusPath = `${base}/agents/${child.id}/reply-status`;
     const parent = as(tokenOf(root.id));
-    expect((await fetch(statusPath, { headers: parent })).status).toBe(409);
-    expect((await runtime.get(null, child.id)).state).toBe("stopped");
     const reads = await conversationAgent(child.id);
     const res = await fetch(`${base}/agents/${child.id}/conversation?before=5&limit=2`, { headers: parent });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ items: [{ seq: 4, item: assistant("done") }] });
     expect(reads).toEqual(["/conversation?before=5&limit=2"]);
-    expect((await runtime.get(null, child.id)).state).toBe("running");
-    const wake = docker.find(`jen-agent-${child.id}`)!.env.find((e) => e.startsWith("JEN_WAKE="))?.slice("JEN_WAKE=".length);
-    expect(wake).toMatch(/^[0-9a-f]{32}$/);
+    expect(docker.find(`jen-agent-${child.id}`)!.env).toContain("JEN_READ_ONLY=1");
+    expect((await runtime.get(null, child.id)).state).toBe("stopped");
     expect((await runtime.get(null, grandchild.id)).state).toBe("stopped");
+    // Nothing but a read reaches a reader.
+    expect((await fetch(`${base}/agents/${child.id}/events`, { headers: parent })).status).toBe(409);
+    expect((await fetch(`${base}/agents/${child.id}/reply-status`, { headers: parent })).status).toBe(404);
 
-    const agent = await serveAgent(child.id, [[assistant("resumed")]], wake);
-    expect((await fetch(statusPath)).status).toBe(401);
-    const held = await fetch(statusPath, { headers: parent });
-    expect(held.status).toBe(200);
-    expect(await held.json()).toEqual({ heldWithoutFinalReply: true });
+    // The stand-in at the agent's address answers anything with 200.
     const resumed = await fetch(`${base}/agents/${child.id}/messages`, { ...message("resume"), headers: parent });
-    expect(resumed.status).toBe(202);
-    await agent.idle();
-    expect(await (await fetch(statusPath, { headers: parent })).json()).toEqual({ heldWithoutFinalReply: false });
+    expect(resumed.ok).toBe(true);
+    const started = docker.find(`jen-agent-${child.id}`)!.env;
+    expect(started).not.toContain("JEN_READ_ONLY=1");
+    expect(started.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
+    expect((await runtime.get(null, child.id)).state).toBe("running");
   });
 
   test("an agent that isn't an ancestor gets 404, and a sub-agent can't read its parent", async () => {
