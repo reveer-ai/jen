@@ -12,14 +12,14 @@
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
-import { isJob, type Inbound, type Owed, type Store } from "./store.ts";
+import { endsDebtOnDelivery, isJob, type Inbound, type Owed, type Store } from "./store.ts";
 
 export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
   // result that's a job leaves the call open until the job ends.
   run(input: Json, signal: AbortSignal): Promise<string | Held>;
-  // Undoes what a run a stop cut short may have left half done, once the
-  // call has been answered as interrupted.
+  // Undoes what a run a stop cut short may have left half done. It can run
+  // again if the agent stops before saving the interrupted result.
   interrupted?(input: Json): void;
 }
 
@@ -129,6 +129,7 @@ export class Agent extends EventEmitter {
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
   #asking: Promise<void> = Promise.resolve();
+  #modelStep?: { report?: () => void };
 
   constructor(options: AgentOptions) {
     super();
@@ -142,6 +143,11 @@ export class Agent extends EventEmitter {
   // the parent is stuck in the outbox.
   get notice(): string | undefined {
     return this.#gaveUp ?? this.#unsent;
+  }
+
+  // Whether this start is held until a message arrives.
+  get held(): boolean {
+    return this.#held;
   }
 
   // Whether the agent is working: in a turn, with messages waiting, or with a
@@ -170,11 +176,14 @@ export class Agent extends EventEmitter {
     // A held call stays open, and its job's lost message answers it.
     const held = new Set(store.owed().flatMap((o) => (o.call === undefined ? [] : [o.call])));
     const calls = this.#order(outstandingCalls(store.load())).filter((call) => !held.has(call.id));
-    if (!(calls.length === 1 && this.#isWait(calls[0]!))) {
-      calls.forEach((call, i) => this.#result(call, i === 0 ? INTERRUPTED : NOT_RUN_STOPPED));
-      // A batch's calls run one at a time, so only the first can have started.
-      const cut = calls[0];
-      if (cut !== undefined) this.#o.tools.find((t) => t.name === cut.name)?.interrupted?.(cut.input);
+    const cut = calls[0];
+    if (cut !== undefined && !(calls.length === 1 && this.#isWait(cut))) {
+      // Clean up before saving any result, so another stop retries cleanup
+      // of the same call. Save the batch together so no skipped call becomes
+      // the first outstanding one on the next start.
+      this.#o.tools.find((t) => t.name === cut.name)?.interrupted?.(cut.input);
+      store.save(calls.map((call, i) => ({ type: "tool_result", callId: call.id, output: i === 0 ? INTERRUPTED : NOT_RUN_STOPPED })));
+      this.#saved();
     }
     // A job whose message already waits in the inbox reported before the
     // stop, or was reported lost at an earlier start.
@@ -186,9 +195,8 @@ export class Agent extends EventEmitter {
   }
 
   // Asks about the sub-agents that owe a reply as the agent starts, and
-  // again every minute, since one can stop or go without a word: with the
-  // agent, from above, or with a notice that was lost. A failed ask is simply
-  // made again a minute later.
+  // again a minute after each attempt finishes, since one can stop or go
+  // without a word: with the agent, from above, or with a notice that was lost.
   async #ask() {
     const { unreachable, later = LATER_MS } = this.#o;
     if (!unreachable) return;
@@ -208,14 +216,46 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
-    const found = await unreachable(owing);
-    const still = new Set(store.owed().map((o) => o.id));
-    const ending = new Set(store.inbox().filter((m) => !m.working).map((m) => m.from));
-    const told = found.filter((m) => still.has(m.from) && !ending.has(m.from));
-    for (const m of told) store.accept(m);
-    if (told.length === 0) return;
-    this.emit("saved");
-    this.#kick();
+    const wakeTarget = (item: Item): string | undefined => {
+      if (item.type !== "tool_call") return;
+      const { input } = item;
+      if (!input || typeof input !== "object" || Array.isArray(input)) return;
+      if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
+      if (item.name === "start_agent" && typeof input.id === "string") return input.id;
+    };
+    // A call can wake a stopped agent. Exclude its target if the call was
+    // pending at lookup start or has been saved since then.
+    const position = store.before(undefined, 1)[0]?.seq ?? 0;
+    const pending = new Set(outstandingCalls(store.load()).map(wakeTarget));
+    const asked = new Set(owing.filter((id) => !pending.has(id)));
+    if (asked.size === 0) return;
+    const found = await unreachable([...asked]);
+    const report = () => {
+      if (found.length === 0) return;
+      for (const { item } of store.after(position)) {
+        const target = wakeTarget(item);
+        if (target !== undefined) asked.delete(target);
+      }
+      const still = new Set(store.owed().map((o) => o.id));
+      const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
+      const told = found.filter((m) => asked.has(m.from) && still.has(m.from) && !ending.has(m.from));
+      for (const m of told) store.accept(m);
+      if (told[0]) this.#received(told[0]);
+    };
+    // An unsaved response can still introduce a call that wakes the child.
+    // Keep the latest successful lookup for the model step's checkpoint.
+    if (this.#modelStep) this.#modelStep.report = report;
+    else report();
+  }
+
+  #finishModelStep() {
+    const report = this.#modelStep?.report;
+    this.#modelStep = undefined;
+    try {
+      report?.();
+    } catch {
+      // Tried again by the next check, as with an immediate report.
+    }
   }
 
   // Saves a message to the inbox, ending any hold. An empty one that arrives
@@ -225,9 +265,13 @@ export class Agent extends EventEmitter {
     const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
+    this.#received(message);
+  }
+
+  #received(message: Inbound) {
     // A message makes an agent that gave up try again. An empty one doesn't,
     // but one that ends the last of its work tells its parent so.
-    if (!empty) {
+    if (message.text !== "") {
       this.#gaveUp = undefined;
       this.#stalled = false;
     } else if (this.#stalled && this.#o.store.dropEmpty()) this.#post();
@@ -270,9 +314,11 @@ export class Agent extends EventEmitter {
         }
 
         let response: Item[];
+        this.#modelStep = {};
         try {
           response = await model.next(this.#forModel(items), this.#specs, instructions);
         } catch (error) {
+          this.#finishModelStep();
           this.emit("failure", message(error));
           if (failures === delays.length) {
             // A message that arrived during the retries is tried in full,
@@ -291,6 +337,7 @@ export class Agent extends EventEmitter {
         failures = 0;
         if (response.some((item) => item.type === "tool_call")) {
           store.save(response);
+          this.#finishModelStep();
           this.#saved();
           continue;
         }
@@ -300,10 +347,12 @@ export class Agent extends EventEmitter {
         const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
         const turn: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
         store.endTurn(turn, this.#o.post ? reply : undefined);
+        this.#finishModelStep();
         this.#saved();
         if (!hasMessage(store)) return;
       }
     } finally {
+      this.#modelStep = undefined;
       this.#running = false;
     }
   }

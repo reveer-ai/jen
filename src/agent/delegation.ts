@@ -48,34 +48,42 @@ function isGrant(value: unknown): value is Partial<Grant> {
 }
 
 export const DELIVERED = "delivered. The reply will come to you. Call wait when you have nothing else to do.";
-// The error for a send to anyone but a direct sub-agent. It names how to
-// answer the parent, since that's what a send to a made-up name like "user"
-// is after.
-export const notSubAgent = (to: string) => `you have no sub-agent ${to}. To answer your parent, end your turn with your reply.`;
+export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
-// What a sub-agent that owes a reply says when its parent starts and finds it
-// stopped, or gone, so the parent stops waiting on it.
+// What a sub-agent that owes a reply says when its parent finds it can't reply.
 export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
 export const GONE = "I was deleted, so no reply is coming from me.";
+const HELD = "I'm waiting for a message before I can continue. Message me to resume my work.";
 const ASK_DEADLINE_MS = 60_000;
 
-// Asks the runtime about each of these sub-agents, and returns what each one
-// that's stopped or gone says. Rejects if the runtime can't answer, or takes
-// longer than a minute, so a request that's never answered can't stop the
-// asking.
+// Checks stopped and gone against one runtime snapshot, then probes owed
+// running agents for a hold that keeps them from replying.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
-    const found: Inbound[] = [];
-    for (const id of ids) {
-      try {
-        const agent = await runtime.request("GET", `/agents/${encodeURIComponent(id)}`, undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
-        if (field(agent ?? null, "state") !== "running") found.push({ from: id, text: STILL_STOPPED });
-      } catch (error) {
-        if (!(error instanceof RuntimeRefusal && error.status === 404)) throw error;
-        found.push({ from: id, text: GONE });
+    if (ids.length === 0) return [];
+    const signal = AbortSignal.timeout(ASK_DEADLINE_MS);
+    const agents = await runtime.request("GET", "/agents", undefined, signal);
+    if (!Array.isArray(agents)) throw new Error("the runtime returned an invalid agent list");
+    const states = new Map<string, "running" | "stopped">();
+    for (const agent of agents) {
+      const id = field(agent, "id");
+      const state = field(agent, "state");
+      if (typeof id !== "string" || id === "" || states.has(id) || (state !== "running" && state !== "stopped")) {
+        throw new Error("the runtime returned an invalid agent list");
       }
+      states.set(id, state);
     }
-    return found;
+    const found = await Promise.all(ids.map(async (id): Promise<Inbound | undefined> => {
+      const state = states.get(id);
+      if (state !== "running") return { from: id, text: state === "stopped" ? STILL_STOPPED : GONE };
+      try {
+        const status = await runtime.request("GET", `/agents/${encodeURIComponent(id)}/reply-status`, undefined, signal);
+        if (field(status ?? null, "heldWithoutFinalReply") === true) return { from: id, text: HELD };
+      } catch {
+        // A failed probe (including an older agent's 404) establishes nothing.
+      }
+    }));
+    return found.filter((message) => message !== undefined);
   };
 }
 
@@ -186,11 +194,11 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   const send: Tool = {
     name: "message_sub_agent",
     description:
-      "Send a task, or an answer to its question, to one of your sub-agents by its ID. It returns at once, and the sub-agent's reply will come back to you.",
+      "Send a task or follow-up to a sub-agent you started. Its reply comes back to you.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "The sub-agent's ID." },
+        to: { type: "string", description: "The exact ID returned by spawn_agent or list_agents." },
         text: { type: "string", description: "The message." },
       },
       required: ["to", "text"],
@@ -218,8 +226,10 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     // delivered as any message is: late, not lost. A stop or delete cut short
     // needs nothing: the start finds the sub-agent stopped or gone if it took.
     interrupted(input) {
-      const to = (input as { to?: unknown }).to;
-      if (typeof to === "string") debts.clear(to);
+      const to = field(input, "to");
+      const message = field(input, "text");
+      // Only a valid send could have recorded a debt.
+      if (typeof to === "string" && to !== "" && typeof message === "string" && message !== "") debts.clear(to);
     },
   };
 
@@ -397,7 +407,7 @@ export function instructions({ parent, grant }: Identity): string {
   }
   if (grant.spawn) {
     lines.push(
-      "Hand each piece of work to a sub-agent of your own with message_sub_agent. It returns at once, and the sub-agent's reply comes back to you. To start several tasks together, send them in one response. Let each sub-agent manage any sub-agents of its own. When you write a task, ask the sub-agent to reply with its result, not to send it.",
+      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",

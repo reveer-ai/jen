@@ -35,7 +35,7 @@ The store SHALL keep an outbox of replies for the parent, each with its text and
 - **THEN** the outbox holds both in order
 
 ### Requirement: The store records which sub-agents owe a reply
-The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. Delivering a message not marked working, by a step or after a `wait`'s result, SHALL remove its sender from the set in the same transaction. Accepting an empty message not marked working SHALL remove its sender in the same transaction that saves the message, since an empty message may never be delivered. A message marked working SHALL never remove its sender.
+The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across closing and reopening. A final reply SHALL clear the sender once: on delivery for a non-empty reply, by a step or after a `wait`'s result, or on acceptance for an empty reply, since it may never be delivered. The removal SHALL be in the same transaction. A message marked working SHALL never remove its sender.
 
 #### Scenario: A reply clears its sender
 - **WHEN** `a1` and `a2` owe a reply and a message from `a1` is delivered
@@ -52,6 +52,10 @@ The store SHALL keep the set of sub-agent IDs that owe the agent a reply, across
 #### Scenario: A working reply keeps its sender
 - **WHEN** `a1` owes a reply and a message from `a1` marked working is delivered
 - **THEN** `a1` still owes a reply
+
+#### Scenario: An empty reply is delivered after a new task is sent
+- **WHEN** an empty final reply from `a1` has cleared its debt and a new message is sent to `a1` before that reply is delivered
+- **THEN** delivering the old reply leaves the new debt outstanding
 
 #### Scenario: The record survives reopening
 - **WHEN** `a1` owes a reply and the store is reopened

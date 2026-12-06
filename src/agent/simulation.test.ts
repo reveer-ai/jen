@@ -9,12 +9,18 @@
 // without a reply or an agent waiting for good.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { FakeDocker } from "../runtime/fake-docker.ts";
+import { Runtime } from "../runtime/runtime.ts";
+import { createRuntimeServer } from "../runtime/server.ts";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
-import { Agent } from "./loop.ts";
-import { instructions, offersWait, toolsFor, unreachable, type Grant, type Identity, type RuntimeClient } from "./delegation.ts";
+import { ScriptedModel } from "./model/scripted.ts";
+import { Agent, LATER_MS } from "./loop.ts";
+import { instructions, offersWait, RuntimeClient, toolsFor, unreachable, type Grant, type Identity } from "./delegation.ts";
+import { createServer } from "./server.ts";
 import { openStore, type Store } from "./store.ts";
 
 // A small seeded generator, so a failing seed can be run again.
@@ -51,12 +57,27 @@ interface Sim {
   // its result in what it was sent.
   seen: string[];
   ownerSent: number;
+  activity: number;
+}
+
+async function settle(sim: Sim, pending: () => number, interrupted?: () => Promise<void>) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() <= deadline) {
+    const activity = sim.activity;
+    const idle = Promise.all([...sim.agents.values()].map((a) => a.idle())).then(() => true);
+    const drained = await (interrupted ? Promise.race([idle, interrupted()]) : idle);
+    // A reply can wake an agent after its idle snapshot. When it finishes its
+    // turn it stops working even if its own reply is still being posted.
+    if (drained && sim.activity === activity && pending() === 0 && [...sim.agents.values()].every((a) => !a.working)) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  sim.seen.push("the tree didn't settle within a minute");
 }
 
 async function simulate(seed: number): Promise<Sim> {
   const rand = random(seed);
   const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)]!;
-  const sim: Sim = { stores: new Map(), agents: new Map(), seen: [], ownerSent: 0 };
+  const sim: Sim = { stores: new Map(), agents: new Map(), seen: [], ownerSent: 0, activity: 0 };
   // Whatever is still to happen outside the agents' loops: commands running,
   // owner messages not yet sent. The run has settled once none is left and
   // every agent is idle.
@@ -99,7 +120,12 @@ async function simulate(seed: number): Promise<Sim> {
   const runtimeFor = (id: string, born: number): RuntimeClient =>
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {
+        // Simulated starts never hold the loop.
+        if (method === "GET" && /^\/agents\/[^/]+\/reply-status$/.test(path)) return { heldWithoutFinalReply: false };
         await survive(id, born);
+        if (method === "GET" && path === "/agents") {
+          return TREE.map((node) => ({ id: node.id, parent: node.parent, grant: node.grant, state: "running" }));
+        }
         const agentPath = path.match(/^\/agents\/([^/]+)(\/messages)?$/);
         if (method === "GET" && agentPath && !agentPath[2]) {
           const node = TREE.find((n) => n.id === decodeURIComponent(agentPath[1]!));
@@ -155,6 +181,11 @@ async function simulate(seed: number): Promise<Sim> {
         if (names.has("message_sub_agent")) {
           actions.push(() => [call("message_sub_agent", { to: pick(children(identity.id)), text: `task ${made} from ${identity.id}` })]);
           actions.push(() => [call("message_sub_agent", { to: pick(children(identity.id)), text: `task ${made}` }), call("wait", {})]);
+          // A reply, even an empty one, can arrive between sends to the same child.
+          actions.push(() => {
+            const to = pick(children(identity.id));
+            return [call("message_sub_agent", { to, text: `first ${made}` }), call("message_sub_agent", { to, text: `follow-up ${made}` }), call("wait", {})];
+          });
         }
         if (names.has("wait")) actions.push(() => [call("wait", {})]);
         return pick(actions)();
@@ -186,7 +217,9 @@ async function simulate(seed: number): Promise<Sim> {
             },
     });
     agent.on("failure", (message: string) => sim.seen.push(`${node.id}'s model failed: ${message}`));
+    agent.on("saved", () => sim.activity++);
     sim.agents.set(node.id, agent);
+    sim.activity++;
     agent.start();
     return agent;
   };
@@ -236,17 +269,7 @@ async function simulate(seed: number): Promise<Sim> {
     });
   }
 
-  // Settled: nothing pending and every agent idle, twice over.
-  const deadline = Date.now() + 60_000;
-  for (let quiet = 0; quiet < 2; ) {
-    if (Date.now() > deadline) {
-      sim.seen.push("the tree didn't settle within a minute");
-      break;
-    }
-    await Promise.race([Promise.all([...sim.agents.values()].map((a) => a.idle())), new Promise<void>((resolve) => (killed = resolve))]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    quiet = pending === 0 && [...sim.agents.values()].every((a) => !a.working) ? quiet + 1 : 0;
-  }
+  await settle(sim, () => pending, () => new Promise<void>((resolve) => (killed = resolve)));
   return sim;
 }
 
@@ -301,4 +324,151 @@ describe("a tree of agents acting at random always settles with everything answe
       for (const store of sim.stores.values()) store.close();
     }
   }, 90_000);
+});
+
+test("simulation waits for a reply queued after the idle snapshot", async () => {
+  const parentStore = openStore(join(dir, "settle-parent.db"));
+  const childStore = openStore(join(dir, "settle-child.db"));
+  const parentPost = Promise.withResolvers<void>();
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  const parent = new Agent({
+    store: parentStore, model: new ScriptedModel([[say("parent reply")]]), tools: [], instructions: "",
+    post: async () => {
+      await parentPost.promise;
+      return "delivered";
+    },
+  });
+  const child = new Agent({
+    store: childStore, model: new ScriptedModel([[say("child reply")]]), tools: [], instructions: "",
+    post: async (text) => {
+      // Deliver after the old settle loop had taken its second idle snapshot.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      parent.accept({ from: "child", text });
+      return "delivered";
+    },
+  });
+  const sim: Sim = {
+    stores: new Map([["parent", parentStore], ["child", childStore]]),
+    agents: new Map([["parent", parent], ["child", child]]),
+    seen: [],
+    ownerSent: 0,
+    activity: 0,
+  };
+
+  vi.useFakeTimers();
+  for (const agent of sim.agents.values()) {
+    agent.on("saved", () => sim.activity++);
+    agent.start();
+  }
+  let pending = 1;
+  // The first idle snapshot sees both agents before the outside message.
+  setTimeout(() => {
+    pending--;
+    child.accept({ from: "outside", text: "start" });
+  }, 1);
+  let settled = false;
+  const settling = settle(sim, () => pending).then(() => { settled = true; });
+  try {
+    await vi.runAllTimersAsync();
+    expect(parent.working).toBe(false);
+    expect(parentStore.outbox()).toHaveLength(1);
+    expect(settled, "the parent still has a reply in flight").toBe(false);
+    parentPost.resolve();
+    await vi.runAllTimersAsync();
+    expect(settled).toBe(true);
+    expect(parentStore.outbox()).toEqual([]);
+  } finally {
+    parentPost.resolve();
+    await vi.runAllTimersAsync();
+    await settling;
+    vi.useRealTimers();
+    parentStore.close();
+    childStore.close();
+  }
+});
+
+test("a read-held child releases its parent's wait and replies after a new message", async () => {
+  const rootStore = openStore(join(dir, "held-root.db"));
+  const childStore = openStore(join(dir, "held-child.db"));
+  const servers: ReturnType<typeof createServer>[] = [];
+  const listen = async (server: ReturnType<typeof createServer>) => {
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  const docker = new FakeDocker();
+  const urls = new Map<string, string>();
+  const env = (id: string, key: string) =>
+    docker.find(`jen-agent-${id}`)!.env.find((entry) => entry.startsWith(`${key}=`))!.slice(key.length + 1);
+  const ownerToken = "owner-secret";
+  let bootHeldChild: (() => Promise<void>) | undefined;
+  const runtime = new Runtime({
+    docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: "m", maxDepth: 3, maxAgents: 10,
+    agentURL: (container) => urls.get(container) ?? "http://127.0.0.1:1",
+    ready: async () => { await bootHeldChild?.(); },
+  });
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    await runtime.startup(docker.add({ name: "jen-runtime" }).id);
+    const root = await runtime.spawn(null, { spawn: true }, "root");
+    const rootToken = env(root.id, "JEN_TOKEN");
+    const base = await listen(createRuntimeServer({ runtime, ownerToken, model: { model: "m", apiKey: "", baseURL: "http://unused" } }));
+    const rootClient = new RuntimeClient(base, rootToken);
+    const child = await rootClient.request("POST", "/agents", { grant: {} }) as { id: string };
+    const check = vi.fn(unreachable(rootClient));
+    const parent = new Agent({
+      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check,
+      model: new ScriptedModel([
+        [{ type: "tool_call", name: "wait", id: "wait", input: {} }],
+        [say("wait settled")],
+        [say("reply received")],
+      ]),
+    });
+    urls.set(`jen-agent-${root.id}`, await listen(createServer({ store: rootStore, agent: parent, token: rootToken })));
+    parent.start();
+    // The child had accepted work when its previous process stopped.
+    childStore.accept({ from: root.id, text: "first task" });
+    rootStore.owe(child.id);
+    parent.accept({ from: "owner", text: "wait for the child" });
+    await parent.idle();
+    expect(rootStore.load().at(-1)).toMatchObject({ type: "tool_call", id: "wait" });
+
+    await runtime.stop(null, child.id);
+    let heldChild!: Agent;
+    const childModel = new ScriptedModel([[say("actual child reply")]]);
+    bootHeldChild = async () => {
+      const token = env(child.id, "JEN_TOKEN");
+      const client = new RuntimeClient(base, token);
+      heldChild = new Agent({
+        store: childStore, model: childModel, tools: [], instructions: "", parent: root.id, wake: env(child.id, "JEN_WAKE"),
+        post: async (text, signal) => {
+          await client.request("POST", `/agents/${root.id}/messages`, { text }, signal);
+          return "delivered";
+        },
+      });
+      heldChild.start();
+      urls.set(`jen-agent-${child.id}`, await listen(createServer({ store: childStore, agent: heldChild, token })));
+    };
+    await rootClient.request("GET", `/agents/${child.id}/conversation`);
+    await vi.advanceTimersByTimeAsync(LATER_MS);
+    await check.mock.results[0]!.value;
+    await parent.idle();
+    expect(rootStore.load().at(-1)).toEqual(say("wait settled"));
+    expect(rootStore.owed()).toEqual([]);
+    expect(childModel.calls).toHaveLength(0);
+
+    await rootClient.request("POST", `/agents/${child.id}/messages`, { text: "resume the task" });
+    await heldChild.idle();
+    await parent.idle();
+    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: "actual child reply" });
+  } finally {
+    vi.useRealTimers();
+    for (const server of servers) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    rootStore.close();
+    childStore.close();
+  }
 });

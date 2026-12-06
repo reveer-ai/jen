@@ -45,7 +45,7 @@ The agent SHALL send the model system instructions saying:
 
 ### Requirement: An agent with spawn is told how to delegate
 The instructions of an agent whose grant has `spawn` SHALL also say:
-- to hand work to its own sub-agents with `message_sub_agent` and ask for results as replies
+- to start a sub-agent with `spawn_agent`, give its returned ID and the task to `message_sub_agent`, and ask for results as replies
 - to call `wait` when it can't go on, and leave delegated work alone meanwhile
 - to look at a sub-agent's work with `view_sub_agent` only when it needs to know how the work is going, never as a way of waiting
 - to ask its parent first for anything only the parent knows
@@ -70,16 +70,39 @@ An agent whose grant has `spawn` SHALL be offered a `message_sub_agent` tool tak
 - **WHEN** the model calls `message_sub_agent` with `urgent` true
 - **THEN** the message is posted with `text` alone in its body, and the input schema it was offered has `to` and `text` only
 
+### Requirement: A send to anyone but a direct sub-agent fails
+Before it records a debt or posts, `message_sub_agent` SHALL check that `to` is its own sub-agent. A failed check SHALL post nothing and record no debt. It, and a post the runtime answers `404`, SHALL fail with `Error: you have no sub-agent <to>. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`
+
+#### Scenario: A send to the parent
+- **WHEN** a sub-agent's model tries to send to its parent's ID
+- **THEN** nothing is posted and the model receives the no-sub-agent error
+
+#### Scenario: A send to a grandchild
+- **WHEN** a root's model tries to send to its sub-agent's sub-agent
+- **THEN** nothing is posted, the grandchild doesn't owe a reply, and the model receives the no-sub-agent error
+
+#### Scenario: A send to a made-up name for the parent
+- **WHEN** a root's model tries to send to `[user]`
+- **THEN** nothing is posted and the model receives the no-sub-agent error
+
+#### Scenario: A sub-agent deleted before the post
+- **WHEN** the lookup finds the sub-agent and the runtime answers the post `404`
+- **THEN** the failed send adds no debt and the model receives the no-sub-agent error
+
 ### Requirement: The agent records which sub-agents owe it a reply
-A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it not marked working is delivered to the parent, or an empty one not marked working is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before it posts the message, and SHALL remove that record if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
+A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it not marked working is delivered to the parent, or an empty one not marked working is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before posting, and SHALL undo only the debt it added if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
 
 #### Scenario: A send records the debt first
 - **WHEN** the model calls `message_sub_agent` to sub-agent `a1`, and `a1`'s reply is accepted before the runtime answers the send
 - **THEN** once both are done and the reply is delivered, `a1` doesn't owe a reply
 
 #### Scenario: A failed send owes nothing
-- **WHEN** a `message_sub_agent` call to `a1` fails
-- **THEN** `a1` doesn't owe a reply
+- **WHEN** `a1` owes no reply and posting a message to it fails
+- **THEN** `a1` still owes no reply
+
+#### Scenario: A failed follow-up leaves earlier work outstanding
+- **WHEN** `a1` already owes a reply and posting a follow-up message fails
+- **THEN** `a1` still owes the earlier reply
 
 #### Scenario: Deleting a sub-agent clears its debt
 - **WHEN** sub-agent `a1` owes a reply and the model deletes it with `delete_agent`
@@ -92,7 +115,7 @@ A sub-agent SHALL owe its parent a reply from the time the parent sends it a mes
 ## ADDED Requirements
 
 ### Requirement: Stopping, starting and deleting act only on the agent's own sub-agents
-Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_agent` SHALL look its ID up through the runtime and go on only if that agent's parent is this agent. One that fails the check, or whose lookup the runtime answers `404`, SHALL call nothing else and fail with `Error: you have no sub-agent <id>. To answer your parent, end your turn with your reply.` The runtime lets an agent act on any descendant, but only a sub-agent's parent waits on it, so stopping a grandchild would leave its parent waiting for good.
+Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_agent` SHALL look its ID up through the runtime and go on only if that agent's parent is this agent. One that fails the check, or whose lookup the runtime answers `404`, SHALL call nothing else and fail with the same no-sub-agent error as `message_sub_agent`. The runtime lets an agent act on any descendant, but only a sub-agent's parent waits on it, so stopping a grandchild would leave its parent waiting for good.
 
 #### Scenario: Stopping a grandchild
 - **WHEN** a root's model calls `stop_agent` with the ID of its sub-agent's sub-agent

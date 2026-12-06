@@ -161,7 +161,7 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ### Requirement: A start settles an old batch without running it
-When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` The agent SHALL save those results together. Before saving them, if the first call is a `message_sub_agent` with a sub-agent ID and non-empty text, the agent SHALL stop counting only that sub-agent as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
 
 #### Scenario: Crash after a saved call with a message waiting
 - **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
@@ -182,6 +182,14 @@ When the agent starts with outstanding tool calls, other than a lone `wait`, it 
 #### Scenario: Crash while a message to a sub-agent is on its way
 - **WHEN** the agent stops while its `message_sub_agent` call to `a1` is under way, before the message reaches `a1`, starts again, and calls `wait`
 - **THEN** the call gets the interrupted error, `a1` owes nothing, and the `wait` is answered `Nothing to wait for: no sub-agent or job is outstanding.`
+
+#### Scenario: Another crash while recovering a batch of sends
+- **WHEN** `a1`'s send was interrupted, `a2`'s send was later in the same batch, and the agent crashes again while settling the batch
+- **THEN** the next start leaves `a1`'s send interrupted and `a2`'s send not run; only `a1`'s reply debt is cleared
+
+#### Scenario: An interrupted send could not have recorded a reply debt
+- **WHEN** the agent starts with an interrupted `message_sub_agent` whose input is malformed or names a job
+- **THEN** the call gets the interrupted error and the send's recovery clears nothing; jobs are settled as usual
 
 ## ADDED Requirements
 
@@ -303,7 +311,14 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 - **THEN** it isn't working, until a message arrives
 
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
-When the agent starts, and every minute after, while sub-agents owe it a reply, it SHALL ask the runtime about each, giving up on a lookup after a minute, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless it no longer owes a reply or a message from it that isn't marked working already waits in the inbox. Each message ends that sub-agent's debt as any message from it does, and, like a lost job's message, doesn't end a hold. An ask the runtime can't answer is made again a minute later.
+On start and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one minute's deadline for the requests. It SHALL report a child that is stopped, deleted, or held with no final reply queued. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
+
+The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent` or `start_agent` call to it was pending at lookup start or saved since. An inconclusive lookup SHALL NOT produce a report.
+
+#### Scenario: A stopped child was read before the check
+- **WHEN** a child that owes a reply is started held by a conversation read before the next check and has no final reply queued
+- **THEN** the parent hears that the child needs a message to resume; checking does not wake the child
+- **AND** if the held child instead has a final reply in its outbox, that reply alone settles the wait
 
 #### Scenario: Stopped with its sub-agent
 - **WHEN** the owner stops a root while it waits on `a1`, then messages the root
@@ -319,7 +334,21 @@ When the agent starts, and every minute after, while sub-agents owe it a reply, 
 
 #### Scenario: Stopped from above while the agent runs
 - **WHEN** the owner stops `a1` while its running parent waits on it
-- **THEN** within a minute the parent's `wait` is answered with `a1`'s message, and `a1` is no longer outstanding
+- **THEN** the next lookup that finds `a1` stopped ends the parent's `wait` with `a1`'s message, and `a1` is no longer outstanding
+
+#### Scenario: A call that can wake a child overlaps a lookup
+- **WHEN** a `message_sub_agent` or `start_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued
+- **THEN** that check does not report `a1` stopped or gone, and can still report other sub-agents
+- **AND** a later lookup that finds `a1` stopped after the call has settled can report it and end its debt
+
+#### Scenario: A model response follows a lookup
+- **WHEN** a lookup finds `a1` and `a2` stopped while a model request is in flight, and the response calls `message_sub_agent` for `a1`
+- **THEN** no report is enqueued before the response is saved
+- **AND** `a2`'s report reaches the next model request in the same turn, and `a1` stays outstanding
+
+#### Scenario: The model fails after a lookup
+- **WHEN** a lookup finds a child stopped while a model request is in flight, and the request fails
+- **THEN** the report reaches the model retry
 
 #### Scenario: A working reply waits
 - **WHEN** a reply from `a1` marked working waits in the inbox as the agent starts and finds `a1` stopped
@@ -327,7 +356,7 @@ When the agent starts, and every minute after, while sub-agents owe it a reply, 
 
 #### Scenario: The runtime can't answer
 - **WHEN** the agent starts while the runtime can't answer
-- **THEN** it asks again a minute later
+- **THEN** it asks again a minute after the failed lookup ends, if any sub-agents still owe it
 
 ## REMOVED Requirements
 

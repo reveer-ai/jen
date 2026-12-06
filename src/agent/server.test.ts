@@ -142,6 +142,30 @@ describe("every request carries the agent's token", () => {
   });
 });
 
+describe("reply status while held", () => {
+  test.each([false, true])("a working reply does not settle the debt; a queued final reply does (%s)", async (final) => {
+    store.owe("child");
+    store.queue("working so far");
+    if (final) {
+      store.clear("child");
+      store.queue("");
+    }
+    const next = vi.fn(async () => []);
+    await serve({ next }, {
+      wake: "read", delays: [], later: Infinity,
+      post: async () => { throw new Error("parent temporarily unreachable"); },
+    });
+    await agent.idle();
+
+    const res = await fetch(`${base}/reply-status`, { headers: auth });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ heldWithoutFinalReply: !final });
+    expect(store.outbox().map((reply) => reply.working)).toEqual(final ? [true, undefined] : [true]);
+    expect(store.woken("read")).toBe(false);
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
 describe("sending a message puts it in the inbox", () => {
   test("a message to an idle agent gets 202 with no reply, and the agent works on it", async () => {
     await serve(new ScriptedModel([[assistant("hi")]]));

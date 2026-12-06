@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="describes" content="src/agent src/agent/ui.ts src/agent/ui src/runtime src/cli src/machine Dockerfile">
-<meta name="checked" content="2026-12-05">
+<meta name="checked" content="2026-12-06">
 <title>jen Agent Components</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -121,8 +121,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <line class="edge" x1="290" y1="225" x2="290" y2="283" marker-end="url(#arrow)"/>
         <text class="lbl" x="282" y="258" text-anchor="end">tree ops</text>
         <line class="edge" x1="420" y1="285" x2="420" y2="227" marker-end="url(#arrow)"/>
-        <text class="lbl" x="412" y="252" text-anchor="end">wake ·</text>
-        <text class="lbl" x="412" y="266" text-anchor="end">notices</text>
+        <text class="lbl" x="412" y="258" text-anchor="end">relay target</text>
 
         <!-- tree <-> engine client -->
         <line class="edge" x1="290" y1="385" x2="290" y2="433" marker-end="url(#arrow)"/>
@@ -356,7 +355,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <li>Its tool calls are settled next step: <code>message_sub_agent</code>, <code>spawn_agent</code> and the rest call the runtime, and <code>read_file</code>, <code>write_file</code> and <code>edit_file</code> get and put the file's raw bytes at <code>/workspace/files?path=</code>. <code>run_command</code> records a job, <code>job-&lt;n&gt;</code>, and posts the command to <code>/workspace/commands</code>, which runs it in the agent's workspace (10 minutes by default, at most 60, and at most 16 at once in a workspace). The runtime's answer reaches the inbox as a message from <code>job-&lt;n&gt;</code>. In the foreground the loop stops with the call held open, and that message is its result; any other message that arrives first answers the call at once, saying only that the command carries on in the background as its job, and the message is delivered after it. With <code>background</code> set, the call returns at once. Either way, a job in the background reports as a sub-agent does, by its message. Commands in one response run at the same time. <code>stop_command</code> hangs up instead, which kills the command. <code>view_sub_agent</code> reads a sub-agent's conversation through the runtime's <code>GET /agents/&lt;id&gt;/conversation</code>, a page at a time, starting it held if it's stopped. A <code>wait</code> runs last, and the loop answers it from the inbox once a message arrives or nothing is outstanding; until then the loop stops with the call open.</li>
         <li>A delivery that leaves a sub-agent or job outstanding is followed by a message from <code>runtime</code> naming each one, saved with it. When the delivery holds an agent's message, it also says to reply to a message that needs an answer as soon as it has one, since ending its turn doesn't stop what's outstanding.</li>
         <li>A response with no tool calls ends the turn, and its text is the reply. A response with no message, such as reasoning alone, is saved as an empty one, so the turn's end is on the stream. A sub-agent's reply goes into its outbox in the same transaction and is posted to its parent through the runtime, marked working while a sub-agent or job it started is outstanding; the parent keeps waiting on it until a reply that isn't. A sender stays outstanding until its message is delivered, so a reply isn't marked done before the model has read what it waited for. A root's reply is the assistant message on its stream, where the owner reads it, and its stream says whether it's still working.</li>
-        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again. An empty reply never wakes it; when one clears the last of its work after it told its parent it was working, it sends its parent an empty reply that isn't.</li>
+        <li>With no calls left and an empty inbox, the loop ends. A sub-agent's reply or a job's result wakes it again. An empty final reply clears its sender on arrival, even if never delivered: it never wakes the model or settles a later send. When it clears the last of an agent's work after the agent told its parent it was working, the agent sends its parent an empty reply that isn't marked working.</li>
       </ol>
     </section>
     <section>
@@ -365,7 +364,7 @@ li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
         <li><strong>Restart:</strong> all state is in the store, so the loop resumes. A call that may have been running is reported as unknown; later calls in its batch are marked not run. A job still outstanding has lost its request, and so its command, so each becomes a message from that job saying it ended without a result. The model decides what to retry.</li>
         <li><strong>Woken by a message:</strong> the runtime starts the agent with <code>JEN_WAKE</code>, which holds the loop until its first message is saved, so recovery never calls the model without it.</li>
         <li><strong>Model failing:</strong> retried after 1, 5 and 25 s, each failure an <code>error</code> event. Then, unless a message has arrived meanwhile, which it retries for instead, the agent puts a notice in its outbox for its parent (a root shows it on its stream, marked <code>gaveUp</code>, until it's messaged again) and waits; any message retries.</li>
-        <li><strong>Stopped sub-agents:</strong> the runtime tells a running parent of a child whose restarts ran out, as from the child, so the parent stops waiting on it. An agent asks the runtime about each sub-agent that owes it a reply as it starts and every minute after, and saves a message from each that's stopped or gone, as from that sub-agent.</li>
+        <li><strong>Stopped sub-agents:</strong> as it starts and then at one-minute intervals, a parent checks on the children that owe it a reply. It hears when one is stopped or gone, or is held waiting for a message with no final reply to deliver. Checking never starts a child. The runtime still removes the workspace container of a child whose restarts ran out.</li>
         <li><strong>Stop and delete:</strong> both act on the whole subtree. Stop removes the agent's container and then its workspace's, ending every process in it, and keeps both volumes; delete removes them too.</li>
         <li><strong>Workspace:</strong> a crash of the agent's process leaves its workspace running. A workspace whose first process dies comes back with its files. When an agent's restarts run out, its workspace container is removed. A file write goes to a temporary file and is renamed over its target only once every byte has arrived, so one cut short leaves the file as it was.</li>
       </ul>

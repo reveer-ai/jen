@@ -114,10 +114,10 @@ async function spawn(grant: unknown, headers: Record<string, string> = owner, na
 
 // Serves the agent's protocol in-process, with the token the runtime gave it,
 // and a scripted model.
-async function serveAgent(id: string, turns: Item[][]) {
+async function serveAgent(id: string, turns: Item[][], wake?: string) {
   const store = openStore(join(dir, `${id}.db`));
   stores.push(store);
-  const agent = new Agent({ store, model: new ScriptedModel(turns), tools: [], instructions: "" });
+  const agent = new Agent({ store, model: new ScriptedModel(turns), tools: [], instructions: "", wake });
   agent.start();
   agents.set(`jen-agent-${id}`, await listen(createAgentServer({ store, agent, token: tokenOf(id) })));
   return agent;
@@ -580,14 +580,29 @@ describe("reading an agent's conversation", () => {
     const { body: child } = await spawn({ spawn: true }, as(tokenOf(root.id)));
     const { body: grandchild } = await spawn({ spawn: false }, as(tokenOf(child.id)));
     await call(`/agents/${child.id}/stop`, { method: "POST" });
+    const statusPath = `${base}/agents/${child.id}/reply-status`;
+    const parent = as(tokenOf(root.id));
+    expect((await fetch(statusPath, { headers: parent })).status).toBe(409);
+    expect((await runtime.get(null, child.id)).state).toBe("stopped");
     const reads = await conversationAgent(child.id);
-    const res = await fetch(`${base}/agents/${child.id}/conversation?before=5&limit=2`, { headers: as(tokenOf(root.id)) });
+    const res = await fetch(`${base}/agents/${child.id}/conversation?before=5&limit=2`, { headers: parent });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ items: [{ seq: 4, item: assistant("done") }] });
     expect(reads).toEqual(["/conversation?before=5&limit=2"]);
     expect((await runtime.get(null, child.id)).state).toBe("running");
-    expect(docker.find(`jen-agent-${child.id}`)!.env.some((e) => /^JEN_WAKE=[0-9a-f]{32}$/.test(e))).toBe(true);
+    const wake = docker.find(`jen-agent-${child.id}`)!.env.find((e) => e.startsWith("JEN_WAKE="))?.slice("JEN_WAKE=".length);
+    expect(wake).toMatch(/^[0-9a-f]{32}$/);
     expect((await runtime.get(null, grandchild.id)).state).toBe("stopped");
+
+    const agent = await serveAgent(child.id, [[assistant("resumed")]], wake);
+    expect((await fetch(statusPath)).status).toBe(401);
+    const held = await fetch(statusPath, { headers: parent });
+    expect(held.status).toBe(200);
+    expect(await held.json()).toEqual({ heldWithoutFinalReply: true });
+    const resumed = await fetch(`${base}/agents/${child.id}/messages`, { ...message("resume"), headers: parent });
+    expect(resumed.status).toBe(202);
+    await agent.idle();
+    expect(await (await fetch(statusPath, { headers: parent })).json()).toEqual({ heldWithoutFinalReply: false });
   });
 
   test("an agent that isn't an ancestor gets 404, and a sub-agent can't read its parent", async () => {

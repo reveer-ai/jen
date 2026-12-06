@@ -326,7 +326,7 @@ describe("the job tools' descriptions say how the workspace works", () => {
     expect(description).toMatch(/about 8 KB/);
     expect(description).toMatch(/saved to a file/);
     expect(description).toMatch(/64 KB as sent/);
-    expect(description).toMatch(/write_file/);
+    expect(description).toMatch(/write_file or edit_file/);
     expect(description).toMatch(/stop_command/);
   });
 

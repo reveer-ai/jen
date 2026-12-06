@@ -10,6 +10,10 @@ export interface Inbound {
   working?: true;
 }
 
+// An empty final reply already cleared its debt on arrival. Applying it
+// again at delivery could clear work sent to the same sub-agent since then.
+export const endsDebtOnDelivery = (message: Inbound) => message.text !== "" && !message.working;
+
 // An entry in the outbox: a reply waiting to be posted to the parent, with
 // working set when the agent still had work outstanding as it replied.
 export interface Outgoing {
@@ -121,7 +125,7 @@ export interface Store {
   // Saves output as the result of a held job's call, and leaves the job
   // outstanding, now in the background, in one transaction.
   release(job: string, output: string): void;
-  // Records that id is no longer outstanding.
+  // Clears a sub-agent's reply debt. Has no effect on a job.
   clear(id: string): void;
   // Clears a job that was stopped, saving output as the result of the call it
   // holds, if any, in one transaction.
@@ -179,6 +183,7 @@ export function openStore(path: string): Store {
   const deleteOutbox = db.prepare("DELETE FROM outbox WHERE seq = ?");
   const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
+  const deleteSubAgentDebt = db.prepare("DELETE FROM owed WHERE id = ? AND label IS NULL");
   const selectOwed = db.prepare("SELECT id, label, call FROM owed ORDER BY seq");
   const setCall = db.prepare("UPDATE owed SET call = ? WHERE id = ?");
   const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
@@ -270,9 +275,10 @@ export function openStore(path: string): Store {
       return transaction(() => {
         const messages = inbox();
         if (!messages.some((m) => m.text !== "")) return 0;
-        for (const { from, text, working } of messages) {
+        for (const message of messages) {
+          const { from, text } = message;
           saveItem({ type: "message", role: "user", from, text });
-          if (!working) deleteOwed.run(from);
+          if (endsDebtOnDelivery(message)) deleteOwed.run(from);
         }
         owing(messages, parent);
         clearInbox.run();
@@ -285,7 +291,7 @@ export function openStore(path: string): Store {
     answerWait(callId, parent, render, status) {
       transaction(() => {
         const messages = inbox();
-        for (const { from, working } of messages) if (!working) deleteOwed.run(from);
+        for (const m of messages) if (endsDebtOnDelivery(m)) deleteOwed.run(m.from);
         const outstanding = owed();
         saveItem({ type: "tool_result", callId, output: render(messages, outstanding) });
         for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });
@@ -334,7 +340,7 @@ export function openStore(path: string): Store {
         setCall.run(null, job);
       });
     },
-    clear: (id) => void deleteOwed.run(id),
+    clear: (id) => void deleteSubAgentDebt.run(id),
     stop(job, output) {
       transaction(() => {
         const callId = owed().find((o) => o.id === job)?.call;
