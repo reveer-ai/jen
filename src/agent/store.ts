@@ -125,7 +125,7 @@ export interface Store {
   // Saves output as the result of a held job's call, and leaves the job
   // outstanding, now in the background, in one transaction.
   release(job: string, output: string): void;
-  // Records that id is no longer outstanding.
+  // Clears a sub-agent's reply debt. Has no effect on a job.
   clear(id: string): void;
   // Clears a job that was stopped, saving output as the result of the call it
   // holds, if any, in one transaction.
@@ -183,6 +183,7 @@ export function openStore(path: string): Store {
   const deleteOutbox = db.prepare("DELETE FROM outbox WHERE seq = ?");
   const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
+  const deleteSubAgentDebt = db.prepare("DELETE FROM owed WHERE id = ? AND label IS NULL");
   const selectOwed = db.prepare("SELECT id, label, call FROM owed ORDER BY seq");
   const setCall = db.prepare("UPDATE owed SET call = ? WHERE id = ?");
   const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
@@ -339,7 +340,7 @@ export function openStore(path: string): Store {
         setCall.run(null, job);
       });
     },
-    clear: (id) => void deleteOwed.run(id),
+    clear: (id) => void deleteSubAgentDebt.run(id),
     stop(job, output) {
       transaction(() => {
         const callId = owed().find((o) => o.id === job)?.call;

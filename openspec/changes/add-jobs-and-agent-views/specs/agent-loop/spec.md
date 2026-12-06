@@ -161,7 +161,7 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ### Requirement: A start settles an old batch without running it
-When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` When that first call is a `message_sub_agent`, the agent SHALL stop counting its receiver as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` The agent SHALL save those results together. Before saving them, if the first call is a `message_sub_agent` with a sub-agent ID and non-empty text, the agent SHALL stop counting only that sub-agent as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
 
 #### Scenario: Crash after a saved call with a message waiting
 - **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
@@ -182,6 +182,14 @@ When the agent starts with outstanding tool calls, other than a lone `wait`, it 
 #### Scenario: Crash while a message to a sub-agent is on its way
 - **WHEN** the agent stops while its `message_sub_agent` call to `a1` is under way, before the message reaches `a1`, starts again, and calls `wait`
 - **THEN** the call gets the interrupted error, `a1` owes nothing, and the `wait` is answered `Nothing to wait for: no sub-agent or job is outstanding.`
+
+#### Scenario: Another crash while recovering a batch of sends
+- **WHEN** `a1`'s send was interrupted, `a2`'s send was later in the same batch, and the agent crashes again while settling the batch
+- **THEN** the next start leaves `a1`'s send interrupted and `a2`'s send not run; only `a1`'s reply debt is cleared
+
+#### Scenario: An interrupted send could not have recorded a reply debt
+- **WHEN** the agent starts with an interrupted `message_sub_agent` whose input is malformed or names a job
+- **THEN** the call gets the interrupted error and the send's recovery clears nothing; jobs are settled as usual
 
 ## ADDED Requirements
 
