@@ -908,6 +908,17 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     await vi.waitFor(() => expect(nudged).toEqual([root.id, root.id]));
   });
 
+  test("a parent's own stop or delete of its child doesn't nudge it", async () => {
+    const { runtime, as, nudged } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const a = await runtime.spawn(as(root.id), { spawn: false });
+    const b = await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.stop(as(root.id), a.id);
+    await runtime.delete(as(root.id), b.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(nudged).toEqual([]);
+  });
+
   test("nothing is nudged for a root, a stopped parent, an agent already stopped, or a reader's exit", async () => {
     const { docker, runtime, as, nudged } = await setup();
     runtime.watch();

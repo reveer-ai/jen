@@ -295,13 +295,14 @@ export class Runtime {
 
   // Stops the agent and everything under it, deepest first, keeping state
   // and workspaces' files.
-  // A running parent outside the subtree is nudged to check on it.
+  // A running parent outside the subtree is nudged to check on it, unless
+  // it's the caller: its own stop_agent clears what it was owed.
   async stop(caller: Caller, id: string): Promise<Agent> {
     let parent: string | undefined;
     const stopped = await this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
-      if (running(target)) parent = runningParent(nodes, target);
+      if (running(target)) parent = nudgeFor(nodes, target, caller);
       for (const node of subtree(nodes, id)) await this.#halt(node);
       return describe(target, "stopped");
     });
@@ -322,12 +323,12 @@ export class Runtime {
   }
 
   // Deletes the agent and everything under it, deepest first, with their state.
-  // A running parent is nudged to check on it.
+  // A running parent is nudged to check on it, unless it's the caller.
   async delete(caller: Caller, id: string): Promise<void> {
     let parent: string | undefined;
     await this.#serial(async () => {
       const { nodes } = await this.#read();
-      parent = runningParent(nodes, reach(nodes, caller, id));
+      parent = nudgeFor(nodes, reach(nodes, caller, id), caller);
       for (const node of subtree(nodes, id)) await this.#remove(node);
     });
     this.#nudge(parent);
@@ -845,6 +846,13 @@ export async function waitForConnection(url: string, timeoutMs = READY_MS): Prom
 function runningParent(nodes: Map<string, Node>, node: Node): string | undefined {
   const parent = node.parent === null ? undefined : nodes.get(node.parent);
   return parent && running(parent) ? parent.id : undefined;
+}
+
+// The parent to nudge for a stop or delete of node by caller: a running
+// parent other than the caller.
+function nudgeFor(nodes: Map<string, Node>, node: Node, caller: Caller): string | undefined {
+  const parent = runningParent(nodes, node);
+  return parent === caller?.id ? undefined : parent;
 }
 
 // How long a nudge may take. It's sent outside the queue, and losing one

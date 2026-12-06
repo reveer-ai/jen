@@ -63,7 +63,7 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 - **THEN** the reader is replaced by the agent, started with `JEN_WAKE`, and the message reaches its model
 
 ### Requirement: The runtime nudges a parent when its sub-agent stops or goes
-When an agent stops, is deleted, or exits with no restart left, and its parent is a running agent, the runtime SHALL send `POST /check` to the parent's protocol with the parent's token, outside the order of tree operations, giving up after 10 seconds. A stop or delete of a subtree SHALL nudge only the running parent outside it. Stopping an agent that was already stopped, and a reader's exit, SHALL nudge nothing. A nudge SHALL carry nothing else, and a failed one SHALL be reported to the runtime's log and hold up nothing.
+When an agent stops, is deleted, or exits with no restart left, and its parent is a running agent, the runtime SHALL send `POST /check` to the parent's protocol with the parent's token, outside the order of tree operations, giving up after 10 seconds. A stop or delete of a subtree SHALL nudge only the running parent outside it, and none when that parent is the caller, whose own call clears what it was owed. Stopping an agent that was already stopped, and a reader's exit, SHALL nudge nothing. A nudge SHALL carry nothing else, and a failed one SHALL be reported to the runtime's log and hold up nothing.
 
 #### Scenario: A child's restarts run out
 - **WHEN** a sub-agent's process exits for good while its parent runs
