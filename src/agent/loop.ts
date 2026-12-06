@@ -194,9 +194,8 @@ export class Agent extends EventEmitter {
   }
 
   // Asks about the sub-agents that owe a reply as the agent starts, and
-  // again every minute, since one can stop or go without a word: with the
-  // agent, from above, or with a notice that was lost. A failed ask is simply
-  // made again a minute later.
+  // again a minute after each attempt finishes, since one can stop or go
+  // without a word: with the agent, from above, or with a notice that was lost.
   async #ask() {
     const { unreachable, later = LATER_MS } = this.#o;
     if (!unreachable) return;
@@ -216,10 +215,30 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
-    const found = await unreachable(owing);
+    const sendTarget = (item: Item): string | undefined => {
+      if (item.type !== "tool_call" || item.name !== "message_sub_agent") return;
+      const { input } = item;
+      if (input && typeof input === "object" && !Array.isArray(input) && typeof input.to === "string") return input.to;
+    };
+    // A send can wake a stopped agent, so an observation can't settle its
+    // debt if the send was pending when we asked or was saved while we waited.
+    const position = store.before(undefined, 1)[0]?.seq ?? 0;
+    const pending = new Set(outstandingCalls(store.load()).map(sendTarget));
+    const asked = new Set(owing.filter((id) => !pending.has(id)));
+    if (asked.size === 0) return;
+    const found = await unreachable([...asked]);
+    if (found.length === 0) return;
+    // A model response can save a send before the inbox is delivered.
+    // Wait for the loop to rest, including at an open wait or held command,
+    // then recheck the claims. A new loop may have started in the meantime.
+    while (this.#running && !this.#stalled) await this.#loop;
+    for (const { item } of store.after(position)) {
+      const target = sendTarget(item);
+      if (target !== undefined) asked.delete(target);
+    }
     const still = new Set(store.owed().map((o) => o.id));
     const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
-    const told = found.filter((m) => still.has(m.from) && !ending.has(m.from));
+    const told = found.filter((m) => asked.has(m.from) && still.has(m.from) && !ending.has(m.from));
     for (const m of told) store.accept(m);
     if (told[0]) this.#received(told[0]);
   }

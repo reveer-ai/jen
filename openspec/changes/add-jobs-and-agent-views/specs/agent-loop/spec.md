@@ -311,7 +311,14 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 - **THEN** it isn't working, until a message arrives
 
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
-When the agent starts, and every minute after, while sub-agents owe it a reply, it SHALL ask the runtime about them, giving up on the lookup after a minute, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless it no longer owes a reply or a non-empty final reply from it already waits in the inbox. Like any non-empty reply, the message wakes an agent that gave up on its model. Like a lost job's message, it doesn't end a hold. An ask the runtime can't answer is made again a minute later.
+On start and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one minute's deadline for the requests. It SHALL report a child that is stopped, deleted, or held with no final reply queued. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
+
+The agent SHALL enqueue reports at rest, including at an open `wait` or a held command. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a send to it was pending at lookup start or saved since. An inconclusive lookup SHALL NOT produce a report.
+
+#### Scenario: A stopped child was read before the check
+- **WHEN** a child that owes a reply is started held by a conversation read before the next check and has no final reply queued
+- **THEN** the parent hears that the child needs a message to resume; checking does not wake the child
+- **AND** if the held child instead has a final reply in its outbox, that reply alone settles the wait
 
 #### Scenario: Stopped with its sub-agent
 - **WHEN** the owner stops a root while it waits on `a1`, then messages the root
@@ -327,7 +334,17 @@ When the agent starts, and every minute after, while sub-agents owe it a reply, 
 
 #### Scenario: Stopped from above while the agent runs
 - **WHEN** the owner stops `a1` while its running parent waits on it
-- **THEN** within a minute the parent's `wait` is answered with `a1`'s message, and `a1` is no longer outstanding
+- **THEN** the next lookup that finds `a1` stopped ends the parent's `wait` with `a1`'s message, and `a1` is no longer outstanding
+
+#### Scenario: A send overlaps a lookup
+- **WHEN** a `message_sub_agent` call to `a1` is pending when a lookup starts or is saved while the lookup is in flight
+- **THEN** that check does not report `a1` stopped or gone, and can still report other sub-agents
+- **AND** a later lookup that finds `a1` stopped after the send has settled can report it and end its debt
+
+#### Scenario: A model response follows a lookup
+- **WHEN** a lookup finds `a1` and `a2` stopped while a model request is in flight, and the response calls `message_sub_agent` for `a1` and `wait`
+- **THEN** no report is enqueued before the loop reaches the open `wait`
+- **AND** only `a2`'s report is delivered, answering that `wait` without a reply from either sub-agent
 
 #### Scenario: A working reply waits
 - **WHEN** a reply from `a1` marked working waits in the inbox as the agent starts and finds `a1` stopped
@@ -335,7 +352,7 @@ When the agent starts, and every minute after, while sub-agents owe it a reply, 
 
 #### Scenario: The runtime can't answer
 - **WHEN** the agent starts while the runtime can't answer
-- **THEN** it asks again a minute later
+- **THEN** it asks again a minute after the failed lookup ends, if any sub-agents still owe it
 
 ## REMOVED Requirements
 
