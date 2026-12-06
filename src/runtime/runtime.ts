@@ -16,7 +16,6 @@
 // owner's ID is "owner" and the runtime's is "runtime", which no agent has.
 
 import { createHash, randomBytes } from "node:crypto";
-import http from "node:http";
 import net from "node:net";
 import { DockerError, type Container, type Docker, type ExecEnd } from "./docker.ts";
 import {
@@ -79,9 +78,6 @@ export interface RuntimeOptions {
   // Resolves once an agent at url accepts connections, and rejects if it
   // never does.
   ready?: (url: string) => Promise<void>;
-  // Posts a message to the agent at url, with its token, as from the
-  // sub-agent the runtime speaks for.
-  send?: (url: string, token: string, text: string, from: string) => Promise<void>;
 }
 
 // Where to reach a running agent's protocol, and its current token.
@@ -109,9 +105,6 @@ const MAX_RETRIES = 3;
 // The address agents reach the runtime at, by its alias on their network.
 const RUNTIME_URL = "http://runtime:8080";
 const READY_MS = 30_000;
-// How long a message from the runtime may take to be accepted. Notices are
-// sent while holding the tree-operation queue, so one must never wait forever.
-const SEND_MS = 10_000;
 // What a root's name may be, so it can follow @ on a command line unquoted.
 export const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 // IDs that name the owner and the runtime. Agent IDs are 12 hex characters,
@@ -141,7 +134,6 @@ export class Runtime {
     this.#o = {
       agentURL: (container) => `http://${container}:8080`,
       ready: (url) => waitForConnection(url),
-      send: postMessage,
       ...options,
     };
   }
@@ -641,8 +633,8 @@ export class Runtime {
     });
   }
 
-  // Watches the engine for agents whose process exits and won't be restarted,
-  // and tells each one's parent. Returns a function that stops watching.
+  // Stops the workspaces of agents whose process exits and won't be restarted.
+  // Returns a function that stops watching.
   watch(onError: (error: unknown) => void = () => {}): () => void {
     return this.#o.docker.watchExits([`jen.runtime=${this.#o.name}`, "jen.agent"], (container) => {
       this.#exited(container).catch(onError);
@@ -654,7 +646,7 @@ export class Runtime {
   #exited(container: string) {
     return this.#serial(async () => {
       const details = await this.#o.docker.inspectContainer(container);
-      // A container being restarted, or removed by the runtime, isn't reported.
+      // A container being restarted, or removed by the runtime, needs no cleanup.
       if (!details || details.state !== "exited") return;
       const id = details.labels["jen.agent"];
       const { nodes } = await this.#read();
@@ -663,12 +655,6 @@ export class Runtime {
       if (!node || node.container?.id !== details.id) return;
       // The agent counts as stopped now, and so its workspace stops too.
       if (node.grant.workspace) await this.#o.docker.removeContainer(this.#workspace(node.id));
-      const parent = nodes.get(node.parent ?? "");
-      // A root's parent is the owner, who sees it as stopped, and a stopped
-      // parent finds the sub-agent stopped as it starts.
-      if (!parent || !running(parent)) return;
-      // From the sub-agent, as its last word, so its parent stops waiting on it.
-      await this.#notify(parent.id, STOPPED, id);
     });
   }
 
@@ -684,11 +670,6 @@ export class Runtime {
       await this.#halt(node);
       throw new RuntimeError(500, `starting failed: ${message(error)}`);
     }
-  }
-
-  async #notify(id: string, text: string, from: string) {
-    const { url, token } = await this.#address(id);
-    await this.#o.send(url, token, text, from);
   }
 
   async #address(id: string): Promise<Address> {
@@ -871,31 +852,6 @@ function reachMessage(nodes: Map<string, Node>, caller: Caller, id: string): Nod
 }
 
 const running = (node: Node) => !!node.container && alive(node.container.state);
-
-// What the runtime sends a parent, as from its sub-agent, once the
-// sub-agent's process kept exiting and its restarts ran out.
-export const STOPPED = "My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.";
-
-// Posts text to the agent at url as a message from the sub-agent the runtime
-// speaks for, failing if the agent hasn't accepted it within timeoutMs.
-export function postMessage(url: string, token: string, text: string, from: string, timeoutMs = SEND_MS): Promise<void> {
-  const body = JSON.stringify({ text });
-  return new Promise((resolve, reject) => {
-    const req = http.request(new URL("/messages", url), {
-      method: "POST",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { authorization: `Bearer ${token}`, "jen-from": from, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
-    });
-    req.on("response", (res) => {
-      res.resume();
-      const status = res.statusCode ?? 0;
-      if (status >= 200 && status < 300) resolve();
-      else reject(new Error(`the agent answered ${status}`));
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
-}
 
 function depthOf(nodes: Map<string, Node>, node: Node): number {
   let depth = 1;
