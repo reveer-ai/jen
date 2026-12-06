@@ -398,7 +398,7 @@ export function instructions({ parent, grant }: Identity): string {
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",
-      `Ask ${them} for missing information before delegating. If you've delegated the question, wait for it to come back before asking.`,
+      `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
     );
   }
   lines.push("Every message wakes its receiver and costs it a model call, so send only a task, a question only the receiver can answer, or a result. Never acknowledge, thank or confirm, and never reply to a message that needs no reply.");

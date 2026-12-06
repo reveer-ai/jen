@@ -535,7 +535,7 @@ describe("the file tools", () => {
     test("a string not in the file is an error saying the match must be exact, and the file is unchanged", async () => {
       const ws = fake({ f: "  indented\n" });
       await expect(ws.edit({ path: "f", old_string: "indented\n  ", new_string: "x" })).rejects.toThrow(
-        "old_string isn't in f. Use read_file and copy the exact text without its line numbers.",
+        "old_string isn't in f. It must match the file exactly, whitespace and indentation included, and without read_file's line numbers.",
       );
       expect(ws.text("f")).toBe("  indented\n");
       expect(ws.calls.map((c) => c.op)).toEqual(["read"]);
@@ -617,6 +617,5 @@ describe("the file tools", () => {
     expect(write!.description).toMatch(/16 MB/);
     expect(edit!.description).toMatch(/exactly, whitespace and indentation included, and without read_file's line numbers/);
     expect(edit!.description).toMatch(/replace_all/);
-    expect(edit!.description).toMatch(/shortest unique match/);
   });
 });

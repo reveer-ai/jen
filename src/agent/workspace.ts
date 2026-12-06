@@ -228,7 +228,7 @@ function editFile(runtime: RuntimeClient): Tool {
       "Change part of a text file in your workspace by replacing an exact string. " +
       "A relative path is relative to your home directory, /home/agent. " +
       "old_string must match the file exactly, whitespace and indentation included, and without read_file's line numbers. " +
-      "Use the shortest unique match, or set replace_all to replace every match. " +
+      "It must match only once, so include enough of the surrounding text to make it unique, unless replace_all is set to replace every match. " +
       "Otherwise the edit fails, says why, and leaves the file unchanged. new_string is inserted exactly as given. " +
       "The result shows the edited lines.",
     inputSchema: {
@@ -255,7 +255,7 @@ function editFile(runtime: RuntimeClient): Tool {
       const parts = text.split(oldString);
       const matches = parts.length - 1;
       if (matches === 0) {
-        throw new Error(`old_string isn't in ${path}. Use read_file and copy the exact text without its line numbers.`);
+        throw new Error(`old_string isn't in ${path}. It must match the file exactly, whitespace and indentation included, and without read_file's line numbers.`);
       }
       if (matches > 1 && !replaceAll) {
         throw new Error(`old_string matches ${matches} times in ${path}. Include more of the surrounding text to make it match once, or set replace_all to replace every match.`);
