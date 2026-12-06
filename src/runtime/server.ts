@@ -305,6 +305,8 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     if (message !== undefined) headers["content-length"] = message.length;
     const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });
     upstream.on("response", (answer) => {
+      // A message's caller may have gone while it was delivered.
+      if (res.destroyed) return void answer.resume();
       const passed = Object.entries(answer.headers).filter(([name]) => !HOP_BY_HOP.has(name));
       res.writeHead(answer.statusCode ?? 502, Object.fromEntries(passed));
       // An event stream may stay empty for a while, so send the headers now.
@@ -314,6 +316,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
       pipeline(answer, res, () => {});
     });
     upstream.on("error", (error) => {
+      if (res.destroyed) return;
       if (res.headersSent) return void res.destroy();
       json(res, 502, { error: `agent ${id} could not be reached: ${error.message}` });
     });
