@@ -129,6 +129,7 @@ export class Agent extends EventEmitter {
   #posting = false;
   #outbox: Promise<void> = Promise.resolve();
   #asking: Promise<void> = Promise.resolve();
+  #modelStep?: { report?: () => void };
 
   constructor(options: AgentOptions) {
     super();
@@ -215,32 +216,46 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
-    const sendTarget = (item: Item): string | undefined => {
-      if (item.type !== "tool_call" || item.name !== "message_sub_agent") return;
+    const wakeTarget = (item: Item): string | undefined => {
+      if (item.type !== "tool_call") return;
       const { input } = item;
-      if (input && typeof input === "object" && !Array.isArray(input) && typeof input.to === "string") return input.to;
+      if (!input || typeof input !== "object" || Array.isArray(input)) return;
+      if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
+      if (item.name === "start_agent" && typeof input.id === "string") return input.id;
     };
-    // A send can wake a stopped agent, so an observation can't settle its
-    // debt if the send was pending when we asked or was saved while we waited.
+    // A call can wake a stopped agent. Exclude its target if the call was
+    // pending at lookup start or has been saved since then.
     const position = store.before(undefined, 1)[0]?.seq ?? 0;
-    const pending = new Set(outstandingCalls(store.load()).map(sendTarget));
+    const pending = new Set(outstandingCalls(store.load()).map(wakeTarget));
     const asked = new Set(owing.filter((id) => !pending.has(id)));
     if (asked.size === 0) return;
     const found = await unreachable([...asked]);
-    if (found.length === 0) return;
-    // A model response can save a send before the inbox is delivered.
-    // Wait for the loop to rest, including at an open wait or held command,
-    // then recheck the claims. A new loop may have started in the meantime.
-    while (this.#running && !this.#stalled) await this.#loop;
-    for (const { item } of store.after(position)) {
-      const target = sendTarget(item);
-      if (target !== undefined) asked.delete(target);
+    const report = () => {
+      if (found.length === 0) return;
+      for (const { item } of store.after(position)) {
+        const target = wakeTarget(item);
+        if (target !== undefined) asked.delete(target);
+      }
+      const still = new Set(store.owed().map((o) => o.id));
+      const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
+      const told = found.filter((m) => asked.has(m.from) && still.has(m.from) && !ending.has(m.from));
+      for (const m of told) store.accept(m);
+      if (told[0]) this.#received(told[0]);
+    };
+    // An unsaved response can still introduce a call that wakes the child.
+    // Keep the latest successful lookup for the model step's checkpoint.
+    if (this.#modelStep) this.#modelStep.report = report;
+    else report();
+  }
+
+  #finishModelStep() {
+    const report = this.#modelStep?.report;
+    this.#modelStep = undefined;
+    try {
+      report?.();
+    } catch {
+      // Tried again by the next check, as with an immediate report.
     }
-    const still = new Set(store.owed().map((o) => o.id));
-    const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
-    const told = found.filter((m) => asked.has(m.from) && still.has(m.from) && !ending.has(m.from));
-    for (const m of told) store.accept(m);
-    if (told[0]) this.#received(told[0]);
   }
 
   // Saves a message to the inbox, ending any hold. An empty one that arrives
@@ -299,9 +314,11 @@ export class Agent extends EventEmitter {
         }
 
         let response: Item[];
+        this.#modelStep = {};
         try {
           response = await model.next(this.#forModel(items), this.#specs, instructions);
         } catch (error) {
+          this.#finishModelStep();
           this.emit("failure", message(error));
           if (failures === delays.length) {
             // A message that arrived during the retries is tried in full,
@@ -320,6 +337,7 @@ export class Agent extends EventEmitter {
         failures = 0;
         if (response.some((item) => item.type === "tool_call")) {
           store.save(response);
+          this.#finishModelStep();
           this.#saved();
           continue;
         }
@@ -329,10 +347,12 @@ export class Agent extends EventEmitter {
         const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
         const turn: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
         store.endTurn(turn, this.#o.post ? reply : undefined);
+        this.#finishModelStep();
         this.#saved();
         if (!hasMessage(store)) return;
       }
     } finally {
+      this.#modelStep = undefined;
       this.#running = false;
     }
   }
