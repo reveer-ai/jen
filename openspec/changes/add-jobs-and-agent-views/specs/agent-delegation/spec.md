@@ -87,18 +87,22 @@ Before it records a debt or posts, `message_sub_agent` SHALL check that `to` is 
 
 #### Scenario: A sub-agent deleted before the post
 - **WHEN** the lookup finds the sub-agent and the runtime answers the post `404`
-- **THEN** the sub-agent doesn't owe a reply and the model receives the no-sub-agent error
+- **THEN** the failed send adds no debt and the model receives the no-sub-agent error
 
 ### Requirement: The agent records which sub-agents owe it a reply
-A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it not marked working is delivered to the parent, or an empty one not marked working is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before it posts the message, and SHALL remove that record if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
+A sub-agent SHALL owe its parent a reply from the time the parent sends it a message until a message from it not marked working is delivered to the parent, or an empty one not marked working is accepted. `message_sub_agent` SHALL record the receiver as owing a reply before posting, and SHALL undo only the debt it added if the post fails. A `stop_agent` or `delete_agent` call the runtime confirms SHALL remove the record of the sub-agent it names.
 
 #### Scenario: A send records the debt first
 - **WHEN** the model calls `message_sub_agent` to sub-agent `a1`, and `a1`'s reply is accepted before the runtime answers the send
 - **THEN** once both are done and the reply is delivered, `a1` doesn't owe a reply
 
 #### Scenario: A failed send owes nothing
-- **WHEN** a `message_sub_agent` call to `a1` fails
-- **THEN** `a1` doesn't owe a reply
+- **WHEN** `a1` owes no reply and posting a message to it fails
+- **THEN** `a1` still owes no reply
+
+#### Scenario: A failed follow-up leaves earlier work outstanding
+- **WHEN** `a1` already owes a reply and posting a follow-up message fails
+- **THEN** `a1` still owes the earlier reply
 
 #### Scenario: Deleting a sub-agent clears its debt
 - **WHEN** sub-agent `a1` owes a reply and the model deletes it with `delete_agent`
