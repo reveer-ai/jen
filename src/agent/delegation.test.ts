@@ -513,20 +513,53 @@ describe("the agent is told how to work in a tree", () => {
 });
 
 describe("a start asks the runtime about sub-agents that owe a reply", () => {
-  test("checks all owed agents in one snapshot: stopped and gone say so, running says nothing", async () => {
-    answer = () => ({
-      status: 200,
-      body: [
-        subAgentOf(root.id)("a0a0a0a0a0a0").body,
-        { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
-        { ...subAgentOf(root.id)("d1d1d1d1d1d1").body, state: "stopped" },
-      ],
-    });
+  test("only probes owed running agents, and an older agent's 404 does not mean deletion", async () => {
+    answer = (_method, path) => {
+      if (path !== "/agents") return { status: 404, body: { error: "no route for GET /reply-status" } };
+      return {
+        status: 200,
+        body: [
+          subAgentOf(root.id)("a0a0a0a0a0a0").body,
+          { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
+          subAgentOf(root.id)("d1d1d1d1d1d1").body,
+        ],
+      };
+    };
     expect(await unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
       { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
       { from: "c1c1c1c1c1c1", text: GONE },
     ]);
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents"]);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents", "GET /agents/a0a0a0a0a0a0/reply-status"]);
+  });
+
+  test("a held child, a stopped child and a deleted child are found even if another probe times out", async () => {
+    answer = (_method, path) => {
+      if (path === "/agents/a0a0a0a0a0a0/reply-status") return { status: 200, body: { heldWithoutFinalReply: true } };
+      if (path !== "/agents") return undefined;
+      return {
+        status: 200,
+        body: [
+          subAgentOf(root.id)("a0a0a0a0a0a0").body,
+          { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
+          subAgentOf(root.id)("d1d1d1d1d1d1").body,
+        ],
+      };
+    };
+    const realTimeout = AbortSignal.timeout;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => realTimeout(200));
+    try {
+      expect(await unreachable(client)(["d1d1d1d1d1d1", "a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
+        { from: "a0a0a0a0a0a0", text: "I'm waiting for a message before I can continue. Message me to resume my work." },
+        { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
+        { from: "c1c1c1c1c1c1", text: GONE },
+      ]);
+      expect(requests.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
+        "GET /agents", "GET /agents/a0a0a0a0a0a0/reply-status", "GET /agents/d1d1d1d1d1d1/reply-status",
+      ]);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(60_000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   test("no owed agents means no request", async () => {

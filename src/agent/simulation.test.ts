@@ -9,12 +9,18 @@
 // without a reply or an agent waiting for good.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { FakeDocker } from "../runtime/fake-docker.ts";
+import { Runtime } from "../runtime/runtime.ts";
+import { createRuntimeServer } from "../runtime/server.ts";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
-import { Agent } from "./loop.ts";
-import { instructions, offersWait, toolsFor, unreachable, type Grant, type Identity, type RuntimeClient } from "./delegation.ts";
+import { ScriptedModel } from "./model/scripted.ts";
+import { Agent, LATER_MS } from "./loop.ts";
+import { instructions, offersWait, RuntimeClient, toolsFor, unreachable, type Grant, type Identity } from "./delegation.ts";
+import { createServer } from "./server.ts";
 import { openStore, type Store } from "./store.ts";
 
 // A small seeded generator, so a failing seed can be run again.
@@ -99,6 +105,8 @@ async function simulate(seed: number): Promise<Sim> {
   const runtimeFor = (id: string, born: number): RuntimeClient =>
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {
+        // Simulated starts never hold the loop.
+        if (method === "GET" && /^\/agents\/[^/]+\/reply-status$/.test(path)) return { heldWithoutFinalReply: false };
         await survive(id, born);
         if (method === "GET" && path === "/agents") {
           return TREE.map((node) => ({ id: node.id, parent: node.parent, grant: node.grant, state: "running" }));
@@ -309,4 +317,90 @@ describe("a tree of agents acting at random always settles with everything answe
       for (const store of sim.stores.values()) store.close();
     }
   }, 90_000);
+});
+
+test("a read-held child releases its parent's wait and replies after a new message", async () => {
+  const rootStore = openStore(join(dir, "held-root.db"));
+  const childStore = openStore(join(dir, "held-child.db"));
+  const servers: ReturnType<typeof createServer>[] = [];
+  const listen = async (server: ReturnType<typeof createServer>) => {
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  const docker = new FakeDocker();
+  const urls = new Map<string, string>();
+  const env = (id: string, key: string) =>
+    docker.find(`jen-agent-${id}`)!.env.find((entry) => entry.startsWith(`${key}=`))!.slice(key.length + 1);
+  const ownerToken = "owner-secret";
+  let bootHeldChild: (() => Promise<void>) | undefined;
+  const runtime = new Runtime({
+    docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: "m", maxDepth: 3, maxAgents: 10,
+    agentURL: (container) => urls.get(container) ?? "http://127.0.0.1:1",
+    ready: async () => { await bootHeldChild?.(); },
+  });
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    await runtime.startup(docker.add({ name: "jen-runtime" }).id);
+    const root = await runtime.spawn(null, { spawn: true }, "root");
+    const rootToken = env(root.id, "JEN_TOKEN");
+    const base = await listen(createRuntimeServer({ runtime, ownerToken, model: { model: "m", apiKey: "", baseURL: "http://unused" } }));
+    const rootClient = new RuntimeClient(base, rootToken);
+    const child = await rootClient.request("POST", "/agents", { grant: {} }) as { id: string };
+    const check = vi.fn(unreachable(rootClient));
+    const parent = new Agent({
+      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check,
+      model: new ScriptedModel([
+        [{ type: "tool_call", name: "wait", id: "wait", input: {} }],
+        [say("wait settled")],
+        [say("reply received")],
+      ]),
+    });
+    urls.set(`jen-agent-${root.id}`, await listen(createServer({ store: rootStore, agent: parent, token: rootToken })));
+    parent.start();
+    // The child had accepted work when its previous process stopped.
+    childStore.accept({ from: root.id, text: "first task" });
+    rootStore.owe(child.id);
+    parent.accept({ from: "owner", text: "wait for the child" });
+    await parent.idle();
+    expect(rootStore.load().at(-1)).toMatchObject({ type: "tool_call", id: "wait" });
+
+    await runtime.stop(null, child.id);
+    let heldChild!: Agent;
+    const childModel = new ScriptedModel([[say("actual child reply")]]);
+    bootHeldChild = async () => {
+      const token = env(child.id, "JEN_TOKEN");
+      const client = new RuntimeClient(base, token);
+      heldChild = new Agent({
+        store: childStore, model: childModel, tools: [], instructions: "", parent: root.id, wake: env(child.id, "JEN_WAKE"),
+        post: async (text, signal) => {
+          await client.request("POST", `/agents/${root.id}/messages`, { text }, signal);
+          return "delivered";
+        },
+      });
+      heldChild.start();
+      urls.set(`jen-agent-${child.id}`, await listen(createServer({ store: childStore, agent: heldChild, token })));
+    };
+    await rootClient.request("GET", `/agents/${child.id}/conversation`);
+    await vi.advanceTimersByTimeAsync(LATER_MS);
+    await check.mock.results[0]!.value;
+    await parent.idle();
+    expect(rootStore.load().at(-1)).toEqual(say("wait settled"));
+    expect(rootStore.owed()).toEqual([]);
+    expect(childModel.calls).toHaveLength(0);
+
+    await rootClient.request("POST", `/agents/${child.id}/messages`, { text: "resume the task" });
+    await heldChild.idle();
+    await parent.idle();
+    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: "actual child reply" });
+  } finally {
+    vi.useRealTimers();
+    for (const server of servers) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    rootStore.close();
+    childStore.close();
+  }
 });

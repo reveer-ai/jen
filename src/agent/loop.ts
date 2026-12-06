@@ -144,6 +144,11 @@ export class Agent extends EventEmitter {
     return this.#gaveUp ?? this.#unsent;
   }
 
+  // Whether this start is held until a message arrives.
+  get held(): boolean {
+    return this.#held;
+  }
+
   // Whether the agent is working: in a turn, with messages waiting, or with a
   // job or sub-agent it started still outstanding. An agent held until a
   // message arrives, or that gave up on its model, isn't.

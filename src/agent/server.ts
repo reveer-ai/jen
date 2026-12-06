@@ -169,6 +169,10 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     if (req.method === "POST" && path === "/messages") return messages(req, res);
     if (req.method === "GET" && path === "/events") return events(req, res);
     if (req.method === "GET" && path === "/conversation") return conversation(req, res);
+    if (req.method === "GET" && path === "/reply-status") {
+      // The outbox drains even while held. A working reply doesn't end the parent's wait.
+      return json(res, 200, { heldWithoutFinalReply: agent.held && !store.outbox().some((reply) => !reply.working) });
+    }
     if (req.method === "GET" && path === "/page") {
       return void res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": PAGE_POLICY, "Cache-Control": "no-store" }).end(PAGE);
     }

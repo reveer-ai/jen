@@ -50,18 +50,19 @@ function isGrant(value: unknown): value is Partial<Grant> {
 export const DELIVERED = "delivered. The reply will come to you. Call wait when you have nothing else to do.";
 export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
-// What a sub-agent that owes a reply says when its parent starts and finds it
-// stopped, or gone, so the parent stops waiting on it.
+// What a sub-agent that owes a reply says when its parent finds it can't reply.
 export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
 export const GONE = "I was deleted, so no reply is coming from me.";
+const HELD = "I'm waiting for a message before I can continue. Message me to resume my work.";
 const ASK_DEADLINE_MS = 60_000;
 
-// Checks every owed reply against one runtime snapshot. If the snapshot is
-// unavailable or invalid, reject so the next check can try again.
+// Checks stopped and gone against one runtime snapshot, then probes owed
+// running agents for a hold that keeps them from replying.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
     if (ids.length === 0) return [];
-    const agents = await runtime.request("GET", "/agents", undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
+    const signal = AbortSignal.timeout(ASK_DEADLINE_MS);
+    const agents = await runtime.request("GET", "/agents", undefined, signal);
     if (!Array.isArray(agents)) throw new Error("the runtime returned an invalid agent list");
     const states = new Map<string, "running" | "stopped">();
     for (const agent of agents) {
@@ -72,12 +73,17 @@ export function unreachable(runtime: RuntimeClient) {
       }
       states.set(id, state);
     }
-    const found: Inbound[] = [];
-    for (const id of ids) {
+    const found = await Promise.all(ids.map(async (id): Promise<Inbound | undefined> => {
       const state = states.get(id);
-      if (state !== "running") found.push({ from: id, text: state === "stopped" ? STILL_STOPPED : GONE });
-    }
-    return found;
+      if (state !== "running") return { from: id, text: state === "stopped" ? STILL_STOPPED : GONE };
+      try {
+        const status = await runtime.request("GET", `/agents/${encodeURIComponent(id)}/reply-status`, undefined, signal);
+        if (field(status ?? null, "heldWithoutFinalReply") === true) return { from: id, text: HELD };
+      } catch {
+        // A failed probe (including an older agent's 404) establishes nothing.
+      }
+    }));
+    return found.filter((message) => message !== undefined);
   };
 }
 
