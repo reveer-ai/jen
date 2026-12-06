@@ -445,6 +445,17 @@ describe("a store made by an earlier jen is brought up to date", () => {
 });
 
 describe("the store records which sub-agents owe a reply", () => {
+  test.each(["deliver", "answerWait"] as const)("%s doesn't apply an old empty reply to a later send", (delivery) => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.accept({ from: "a1", text: "" });
+    store.owe("a1");
+    store.accept({ from: "owner", text: "how's it going?" });
+    if (delivery === "deliver") store.deliver("owner", () => "still working");
+    else store.answerWait("w1", "owner", () => "messages follow", () => "still working");
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.close();
+  });
   test("accepting a message clears its sender, and the record survives reopening", () => {
     const store = openStore(path);
     expect(store.owe("a1")).toBe(true);

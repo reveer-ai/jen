@@ -155,6 +155,11 @@ async function simulate(seed: number): Promise<Sim> {
         if (names.has("message_sub_agent")) {
           actions.push(() => [call("message_sub_agent", { to: pick(children(identity.id)), text: `task ${made} from ${identity.id}` })]);
           actions.push(() => [call("message_sub_agent", { to: pick(children(identity.id)), text: `task ${made}` }), call("wait", {})]);
+          // A reply, even an empty one, can arrive between sends to the same child.
+          actions.push(() => {
+            const to = pick(children(identity.id));
+            return [call("message_sub_agent", { to, text: `first ${made}` }), call("message_sub_agent", { to, text: `follow-up ${made}` }), call("wait", {})];
+          });
         }
         if (names.has("wait")) actions.push(() => [call("wait", {})]);
         return pick(actions)();

@@ -10,6 +10,10 @@ export interface Inbound {
   working?: true;
 }
 
+// An empty final reply already cleared its debt on arrival. Applying it
+// again at delivery could clear work sent to the same sub-agent since then.
+export const endsDebtOnDelivery = (message: Inbound) => message.text !== "" && !message.working;
+
 // An entry in the outbox: a reply waiting to be posted to the parent, with
 // working set when the agent still had work outstanding as it replied.
 export interface Outgoing {
@@ -270,9 +274,10 @@ export function openStore(path: string): Store {
       return transaction(() => {
         const messages = inbox();
         if (!messages.some((m) => m.text !== "")) return 0;
-        for (const { from, text, working } of messages) {
+        for (const message of messages) {
+          const { from, text } = message;
           saveItem({ type: "message", role: "user", from, text });
-          if (!working) deleteOwed.run(from);
+          if (endsDebtOnDelivery(message)) deleteOwed.run(from);
         }
         owing(messages, parent);
         clearInbox.run();
@@ -285,7 +290,7 @@ export function openStore(path: string): Store {
     answerWait(callId, parent, render, status) {
       transaction(() => {
         const messages = inbox();
-        for (const { from, working } of messages) if (!working) deleteOwed.run(from);
+        for (const m of messages) if (endsDebtOnDelivery(m)) deleteOwed.run(m.from);
         const outstanding = owed();
         saveItem({ type: "tool_result", callId, output: render(messages, outstanding) });
         for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });

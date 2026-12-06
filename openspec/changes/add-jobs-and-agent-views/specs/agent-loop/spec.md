@@ -303,7 +303,7 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 - **THEN** it isn't working, until a message arrives
 
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
-When the agent starts, and every minute after, while sub-agents owe it a reply, it SHALL ask the runtime about each, giving up on a lookup after a minute, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless it no longer owes a reply or a message from it that isn't marked working already waits in the inbox. Each message ends that sub-agent's debt as any message from it does, and, like a lost job's message, doesn't end a hold. An ask the runtime can't answer is made again a minute later.
+When the agent starts, and every minute after, while sub-agents owe it a reply, it SHALL ask the runtime about them, giving up on the lookup after a minute, and save a message from each that's stopped, `I was stopped, and I'm still stopped. Message me to start me again.`, or gone, `I was deleted, so no reply is coming from me.`, unless it no longer owes a reply or a non-empty final reply from it already waits in the inbox. Like any non-empty reply, the message wakes an agent that gave up on its model. Like a lost job's message, it doesn't end a hold. An ask the runtime can't answer is made again a minute later.
 
 #### Scenario: Stopped with its sub-agent
 - **WHEN** the owner stops a root while it waits on `a1`, then messages the root
