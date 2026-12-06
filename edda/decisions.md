@@ -2,6 +2,10 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-06
+
+- **An agent with `spawn` is told to give `message_sub_agent` the ID `spawn_agent` returned, and `run_command` points file changes at `write_file` and `edit_file`.** Kept from [#34](https://github.com/reveer-ai/jen/pull/34)'s candidates in [#35](https://github.com/reveer-ai/jen/pull/35). *Why:* in #31's evaluation, agents messaged made-up sub-agents such as `agent-1` before spawning any, and a heredoc's `EOF` swallowed a line of a note. At 30 runs a side, `question` passed 30/30 against 20/30 and `files` 30/30 against 24/30 (`evals/2026-12-06T0027-444fe4`). The full comparison found no task worse (`evals/2026-12-06T2238-79f00f`). *Rejected:* a rule against asking the owner a question already delegated, and shorter exact-match wording for `edit_file`, which that evaluation didn't support.
+
 ## 2026-12-05
 
 - **An agent asks the runtime about the sub-agents that owe it a reply as it starts and every minute after, and saves a message from each that's stopped or gone, as from that sub-agent.** The runtime no longer tells a started agent which of its sub-agents are stopped, and no longer starts a stopped parent to report a crash-looping child; it tells only a running parent, as from the child. It sends nothing as `runtime`. Supersedes 2026-11-04's rule that the runtime sends these notices as `runtime`. Found in [JEN-32](https://linear.app/reveer/issue/JEN-32)'s reviews. *Why:* a notice from `runtime` cleared no debt, so the parent's `wait` never ended. Sent from each child instead, it still missed an agent started by a read of its conversation, and a send that failed was lost. Asked by the agent at its start and every minute, it covers every way an agent starts and every way a sub-agent stops without a word: from above, after a call that failed after it took, or with a crash notice that was lost. A late answer is acceptable; a lost one isn't. Like a lost job's message, it doesn't end a hold.
