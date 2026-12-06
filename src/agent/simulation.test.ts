@@ -57,12 +57,27 @@ interface Sim {
   // its result in what it was sent.
   seen: string[];
   ownerSent: number;
+  activity: number;
+}
+
+async function settle(sim: Sim, pending: () => number, interrupted?: () => Promise<void>) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() <= deadline) {
+    const activity = sim.activity;
+    const idle = Promise.all([...sim.agents.values()].map((a) => a.idle())).then(() => true);
+    const drained = await (interrupted ? Promise.race([idle, interrupted()]) : idle);
+    // A reply can wake an agent after its idle snapshot. When it finishes its
+    // turn it stops working even if its own reply is still being posted.
+    if (drained && sim.activity === activity && pending() === 0 && [...sim.agents.values()].every((a) => !a.working)) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  sim.seen.push("the tree didn't settle within a minute");
 }
 
 async function simulate(seed: number): Promise<Sim> {
   const rand = random(seed);
   const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)]!;
-  const sim: Sim = { stores: new Map(), agents: new Map(), seen: [], ownerSent: 0 };
+  const sim: Sim = { stores: new Map(), agents: new Map(), seen: [], ownerSent: 0, activity: 0 };
   // Whatever is still to happen outside the agents' loops: commands running,
   // owner messages not yet sent. The run has settled once none is left and
   // every agent is idle.
@@ -202,7 +217,9 @@ async function simulate(seed: number): Promise<Sim> {
             },
     });
     agent.on("failure", (message: string) => sim.seen.push(`${node.id}'s model failed: ${message}`));
+    agent.on("saved", () => sim.activity++);
     sim.agents.set(node.id, agent);
+    sim.activity++;
     agent.start();
     return agent;
   };
@@ -252,17 +269,7 @@ async function simulate(seed: number): Promise<Sim> {
     });
   }
 
-  // Settled: nothing pending and every agent idle, twice over.
-  const deadline = Date.now() + 60_000;
-  for (let quiet = 0; quiet < 2; ) {
-    if (Date.now() > deadline) {
-      sim.seen.push("the tree didn't settle within a minute");
-      break;
-    }
-    await Promise.race([Promise.all([...sim.agents.values()].map((a) => a.idle())), new Promise<void>((resolve) => (killed = resolve))]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    quiet = pending === 0 && [...sim.agents.values()].every((a) => !a.working) ? quiet + 1 : 0;
-  }
+  await settle(sim, () => pending, () => new Promise<void>((resolve) => (killed = resolve)));
   return sim;
 }
 
@@ -317,6 +324,67 @@ describe("a tree of agents acting at random always settles with everything answe
       for (const store of sim.stores.values()) store.close();
     }
   }, 90_000);
+});
+
+test("simulation waits for a reply queued after the idle snapshot", async () => {
+  const parentStore = openStore(join(dir, "settle-parent.db"));
+  const childStore = openStore(join(dir, "settle-child.db"));
+  const parentPost = Promise.withResolvers<void>();
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  const parent = new Agent({
+    store: parentStore, model: new ScriptedModel([[say("parent reply")]]), tools: [], instructions: "",
+    post: async () => {
+      await parentPost.promise;
+      return "delivered";
+    },
+  });
+  const child = new Agent({
+    store: childStore, model: new ScriptedModel([[say("child reply")]]), tools: [], instructions: "",
+    post: async (text) => {
+      // Deliver after the old settle loop had taken its second idle snapshot.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      parent.accept({ from: "child", text });
+      return "delivered";
+    },
+  });
+  const sim: Sim = {
+    stores: new Map([["parent", parentStore], ["child", childStore]]),
+    agents: new Map([["parent", parent], ["child", child]]),
+    seen: [],
+    ownerSent: 0,
+    activity: 0,
+  };
+
+  vi.useFakeTimers();
+  for (const agent of sim.agents.values()) {
+    agent.on("saved", () => sim.activity++);
+    agent.start();
+  }
+  let pending = 1;
+  // The first idle snapshot sees both agents before the outside message.
+  setTimeout(() => {
+    pending--;
+    child.accept({ from: "outside", text: "start" });
+  }, 1);
+  let settled = false;
+  const settling = settle(sim, () => pending).then(() => { settled = true; });
+  try {
+    await vi.runAllTimersAsync();
+    expect(parent.working).toBe(false);
+    expect(parentStore.outbox()).toHaveLength(1);
+    expect(settled, "the parent still has a reply in flight").toBe(false);
+    parentPost.resolve();
+    await vi.runAllTimersAsync();
+    expect(settled).toBe(true);
+    expect(parentStore.outbox()).toEqual([]);
+  } finally {
+    parentPost.resolve();
+    await vi.runAllTimersAsync();
+    await settling;
+    vi.useRealTimers();
+    parentStore.close();
+    childStore.close();
+  }
 });
 
 test("a read-held child releases its parent's wait and replies after a new message", async () => {
