@@ -220,8 +220,10 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     // delivered as any message is: late, not lost. A stop or delete cut short
     // needs nothing: the start finds the sub-agent stopped or gone if it took.
     interrupted(input) {
-      const to = (input as { to?: unknown }).to;
-      if (typeof to === "string") debts.clear(to);
+      const to = field(input, "to");
+      const message = field(input, "text");
+      // Only a valid send could have recorded a debt.
+      if (typeof to === "string" && to !== "" && typeof message === "string" && message !== "") debts.clear(to);
     },
   };
 

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, type Identity } from "./delegation.ts";
-import { Agent, ALL_REPLIED, INTERRUPTED, NOTHING_TO_WAIT_FOR, type Tool } from "./loop.ts";
+import { Agent, ALL_REPLIED, INTERRUPTED, jobEnded, LOST, NOTHING_TO_WAIT_FOR, NOT_RUN_STOPPED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
@@ -578,6 +578,15 @@ describe("a call on a sub-agent that a stop cut short", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  function recovering(runtime?: RuntimeClient) {
+    const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
+    const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
+    return new Agent({
+      store, model, tools: delegationTools(root, runtime ?? client, store), instructions: "", parent: root.parent, wait: true,
+      unreachable: runtime && unreachable(runtime),
+    });
+  }
+
   // Runs call until the runtime has it, where the process dies, then starts
   // a new process on the same store whose model waits. landed says whether
   // the runtime acted on the call before the process died; after says what a
@@ -604,9 +613,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
     return {
       restart(took: boolean) {
         landed = took;
-        const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
-        const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
-        const second = new Agent({ store, model, tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true, unreachable: unreachable(runtime) });
+        const second = recovering(runtime);
         second.start();
         return second;
       },
@@ -649,6 +656,59 @@ describe("a call on a sub-agent that a stop cut short", () => {
     expect(resultOf("w1")).toMatchObject({ output: NOTHING_TO_WAIT_FOR });
     expect(store.owed()).toEqual([]);
     expect(second.working).toBe(false);
+  });
+
+  test.each([false, true])("another crash (results saved: %s) neither strands debt nor treats a skipped send as interrupted", async (saved) => {
+    const other = "b1b1b1b1b1b1";
+    store.owe(other);
+    store.save([
+      { type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } },
+      { type: "tool_call", id: "c2", name: "message_sub_agent", input: { to: other, text: "do this too" } },
+    ]);
+    store.owe(sub);
+    const second = recovering();
+    const crash = () => {
+      throw new Error("crashed again");
+    };
+    if (saved) second.once("saved", crash);
+    else vi.spyOn(store, "save").mockImplementationOnce(crash);
+    expect(() => second.start()).toThrow("crashed again");
+    store.close();
+    store = openStore(join(dir, "agent.db"));
+    expect(store.owed()).toEqual([{ id: other }]);
+    const third = recovering();
+    third.start();
+    await third.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("c2")).toMatchObject({ output: NOT_RUN_STOPPED });
+    expect(store.owed()).toEqual([{ id: other }]);
+    expect(requests).toEqual([]);
+  });
+
+  test("an interrupted send with a job ID leaves the held job to receive its lost result", async () => {
+    const job = store.startJob("do work");
+    store.save([
+      { type: "tool_call", id: "j1", name: "run_command", input: { command: "do work" } },
+      { type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: job, text: "do it" } },
+    ]);
+    store.hold(job, "j1");
+    const second = recovering();
+    second.start();
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("j1")).toMatchObject({ output: jobEnded("do work", LOST) });
+    expect(store.owed()).toEqual([]);
+  });
+
+  test.each([null, { to: sub }])("an interrupted malformed send (%j) preserves earlier debt and lets the agent start", async (input) => {
+    store.owe(sub);
+    store.save([{ type: "tool_call", id: "c1", name: "message_sub_agent", input }]);
+    const second = recovering();
+    second.start();
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("w1")).toBeUndefined();
+    expect(store.owed()).toEqual([{ id: sub }]);
   });
 
   test.each([
