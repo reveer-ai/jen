@@ -56,7 +56,7 @@ describe("the agent knows who it is", () => {
 // up is the root's sub-agent.
 let runtime: http.Server;
 let requests: { method: string; path: string; auth?: string; body: unknown }[];
-let answer: (method: string, path: string) => { status: number; body?: unknown };
+let answer: (method: string, path: string) => { status: number; body?: unknown } | undefined;
 let lookup: (id: string) => { status: number; body?: unknown };
 let client: RuntimeClient;
 const subAgentOf = (parent: string) => (id: string) => ({ status: 200, body: { id, parent, grant: { spawn: false }, state: "running" } });
@@ -70,7 +70,9 @@ beforeEach(async () => {
     req.on("end", () => {
       requests.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, body: body === "" ? undefined : JSON.parse(body) });
       const one = req.method === "GET" ? req.url!.match(/^\/agents\/([^/]+)$/) : null;
-      const { status, body: reply } = one ? lookup(decodeURIComponent(one[1]!)) : answer(req.method!, req.url!);
+      const response = one ? lookup(decodeURIComponent(one[1]!)) : answer(req.method!, req.url!);
+      if (!response) return;
+      const { status, body: reply } = response;
       res.writeHead(status, reply === undefined ? {} : { "Content-Type": "application/json" }).end(reply === undefined ? undefined : JSON.stringify(reply));
     });
   });
@@ -510,23 +512,56 @@ describe("the agent is told how to work in a tree", () => {
 });
 
 describe("a start asks the runtime about sub-agents that owe a reply", () => {
-  test("each one stopped or gone says so, as itself, and one running says nothing", async () => {
-    lookup = (id) =>
-      id === "b1b1b1b1b1b1"
-        ? { status: 200, body: { id, parent: root.id, grant: { spawn: false }, state: "stopped" } }
-        : id === "c1c1c1c1c1c1"
-          ? { status: 404, body: { error: `no agent ${id}` } }
-          : subAgentOf(root.id)(id);
+  test("checks all owed agents in one snapshot: stopped and gone say so, running says nothing", async () => {
+    answer = () => ({
+      status: 200,
+      body: [
+        subAgentOf(root.id)("a0a0a0a0a0a0").body,
+        { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
+        { ...subAgentOf(root.id)("d1d1d1d1d1d1").body, state: "stopped" },
+      ],
+    });
     expect(await unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
       { from: "b1b1b1b1b1b1", text: STILL_STOPPED },
       { from: "c1c1c1c1c1c1", text: GONE },
     ]);
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents/a0a0a0a0a0a0", "GET /agents/b1b1b1b1b1b1", "GET /agents/c1c1c1c1c1c1"]);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents"]);
   });
 
-  test("it rejects when the runtime can't say", async () => {
-    lookup = () => ({ status: 502, body: { error: "agent unreachable" } });
-    await expect(unreachable(client)(["a0a0a0a0a0a0"])).rejects.toThrow(/502/);
+  test("no owed agents means no request", async () => {
+    expect(await unreachable(client)([])).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  test.each([404, 502])("a %s refusal can be retried and does not report deletion", async (status) => {
+    const id = "a0a0a0a0a0a0";
+    const check = unreachable(client);
+    answer = () => ({ status, body: { error: "no agent list available" } });
+    await expect(check([id])).rejects.toMatchObject({ status });
+    answer = () => ({ status: 200, body: [subAgentOf(root.id)(id).body] });
+    expect(await check([id])).toEqual([]);
+  });
+
+  test.each([
+    { error: "no agent list available" },
+    [null],
+    [{ id: "a0a0a0a0a0a0", state: "unknown" }],
+    [subAgentOf(root.id)("a0a0a0a0a0a0").body, subAgentOf(root.id)("a0a0a0a0a0a0").body],
+  ].map((body) => ({ body })))("rejects an invalid snapshot: $body", async ({ body }) => {
+    answer = () => ({ status: 200, body });
+    await expect(unreachable(client)(["b1b1b1b1b1b1"])).rejects.toThrow(/invalid agent list/);
+  });
+
+  test("a runtime that never answers is cut off by the snapshot deadline", async () => {
+    answer = () => undefined;
+    const realTimeout = AbortSignal.timeout;
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementationOnce(() => realTimeout(50));
+    try {
+      await expect(unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1"])).rejects.toMatchObject({ name: "AbortError" });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(60_000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
 
@@ -551,9 +586,10 @@ describe("a call on a sub-agent that a stop cut short", () => {
     let reached = false;
     let landed = false;
     const runtime = {
-      async request(method: string) {
+      async request(method: string, path: string) {
         if (method === "GET") {
           const found = landed ? after() : { id: sub, parent: root.id, grant: { spawn: false }, state: "running" };
+          if (path === "/agents") return found === undefined ? [] : [found];
           if (found === undefined) throw new RuntimeRefusal(404, `no agent ${sub}`);
           return found;
         }
@@ -577,6 +613,32 @@ describe("a call on a sub-agent that a stop cut short", () => {
     };
   }
   const resultOf = (id: string) => store.load().find((i) => i.type === "tool_result" && i.callId === id);
+
+  test("a refused snapshot leaves the reply owed until the next check confirms deletion", async () => {
+    vi.useFakeTimers();
+    try {
+      store.owe(sub);
+      const request = vi.fn<RuntimeClient["request"]>()
+        .mockRejectedValueOnce(new RuntimeRefusal(404, "no agent list available"))
+        .mockResolvedValue([]);
+      const agent = new Agent({
+        store, model: new ScriptedModel([]), tools: [], instructions: "",
+        wake: "w1", later: 10, unreachable: unreachable({ request } as unknown as RuntimeClient),
+      });
+      agent.start();
+      await agent.idle();
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(store.owed()).toEqual([{ id: sub }]);
+      expect(store.inbox()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(10);
+      await agent.idle();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(store.inbox()).toEqual([{ from: sub, text: GONE }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   test("a message leaves no reply owed, so a wait after the restart doesn't wait for good", async () => {
     const run = await cutShort({ type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } }, () => undefined);

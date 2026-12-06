@@ -56,21 +56,26 @@ export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me t
 export const GONE = "I was deleted, so no reply is coming from me.";
 const ASK_DEADLINE_MS = 60_000;
 
-// Asks the runtime about each of these sub-agents, and returns what each one
-// that's stopped or gone says. Rejects if the runtime can't answer, or takes
-// longer than a minute, so a request that's never answered can't stop the
-// asking.
+// Checks every owed reply against one runtime snapshot. If the snapshot is
+// unavailable or invalid, reject so the next check can try again.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
+    if (ids.length === 0) return [];
+    const agents = await runtime.request("GET", "/agents", undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
+    if (!Array.isArray(agents)) throw new Error("the runtime returned an invalid agent list");
+    const states = new Map<string, "running" | "stopped">();
+    for (const agent of agents) {
+      const id = field(agent, "id");
+      const state = field(agent, "state");
+      if (typeof id !== "string" || id === "" || states.has(id) || (state !== "running" && state !== "stopped")) {
+        throw new Error("the runtime returned an invalid agent list");
+      }
+      states.set(id, state);
+    }
     const found: Inbound[] = [];
     for (const id of ids) {
-      try {
-        const agent = await runtime.request("GET", `/agents/${encodeURIComponent(id)}`, undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
-        if (field(agent ?? null, "state") !== "running") found.push({ from: id, text: STILL_STOPPED });
-      } catch (error) {
-        if (!(error instanceof RuntimeRefusal && error.status === 404)) throw error;
-        found.push({ from: id, text: GONE });
-      }
+      const state = states.get(id);
+      if (state !== "running") found.push({ from: id, text: state === "stopped" ? STILL_STOPPED : GONE });
     }
     return found;
   };
