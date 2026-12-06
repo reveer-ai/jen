@@ -12,7 +12,7 @@
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
-import { isJob, type Inbound, type Owed, type Store } from "./store.ts";
+import { endsDebtOnDelivery, isJob, type Inbound, type Owed, type Store } from "./store.ts";
 
 export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
@@ -210,12 +210,10 @@ export class Agent extends EventEmitter {
     if (owing.length === 0) return;
     const found = await unreachable(owing);
     const still = new Set(store.owed().map((o) => o.id));
-    const ending = new Set(store.inbox().filter((m) => !m.working).map((m) => m.from));
+    const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
     const told = found.filter((m) => still.has(m.from) && !ending.has(m.from));
     for (const m of told) store.accept(m);
-    if (told.length === 0) return;
-    this.emit("saved");
-    this.#kick();
+    if (told[0]) this.#received(told[0]);
   }
 
   // Saves a message to the inbox, ending any hold. An empty one that arrives
@@ -225,9 +223,13 @@ export class Agent extends EventEmitter {
     const discard = empty && ended(this.#o.store.load());
     this.#o.store.accept(message, this.#held ? this.#o.wake : undefined, discard);
     this.#held = false;
+    this.#received(message);
+  }
+
+  #received(message: Inbound) {
     // A message makes an agent that gave up try again. An empty one doesn't,
     // but one that ends the last of its work tells its parent so.
-    if (!empty) {
+    if (message.text !== "") {
       this.#gaveUp = undefined;
       this.#stalled = false;
     } else if (this.#stalled && this.#o.store.dropEmpty()) this.#post();

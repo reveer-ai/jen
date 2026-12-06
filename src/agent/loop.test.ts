@@ -1364,6 +1364,35 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.inbox()).toEqual([halfway, stopped]);
   });
 
+  test("an empty reply to an earlier send doesn't hide a later stop from an open wait", async () => {
+    store.owe(stopped.from);
+    store.accept({ from: stopped.from, text: "" });
+    store.owe(stopped.from);
+    store.save([user("go"), waitCall("w1")]);
+    const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], { wait: true, unreachable: async () => [stopped] });
+    a.start();
+    await a.idle();
+    expect(store.load()).toContainEqual(result("w1", ALL_REPLIED));
+    expect(a.working).toBe(false);
+  });
+
+  test("a stopped child's report wakes a parent that gave up while still working", async () => {
+    store.owe(stopped.from);
+    const ask = deferred<typeof stopped[]>();
+    const replies: [string, boolean][] = [];
+    const a = agent(failing(1, [[assistant("the child stopped")]]), [], {
+      parent: P, delays: [], unreachable: () => ask.promise,
+      post: async (text, _signal, working) => (replies.push([text, working]), "delivered"),
+    });
+    a.start();
+    a.accept(plain("go", P));
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(replies[0]![1]).toBe(true);
+    ask.resolve([stopped]);
+    await a.idle();
+    expect(replies[1]).toEqual(["the child stopped", false]);
+  });
+
   test("a sub-agent whose reply ends its debt while the ask is out isn't reported", async () => {
     store.owe(stopped.from);
     let answer!: (found: { from: string; text: string }[]) => void;
