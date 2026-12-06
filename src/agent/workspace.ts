@@ -63,6 +63,7 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
     name: "run_command",
     description:
       "Run a bash command in your workspace, and get its exit code and output, stdout and stderr together, once it ends. " +
+      "For file changes use write_file or edit_file instead of shell quoting or heredocs. " +
       "Each command runs as a job, job-<n>. If a message arrives for you before the command ends, the call returns at once, the command carries on in the background, and its output comes to you as a message from its job. " +
       "Set background to true to get the job's ID at once and carry on with other work while the command runs; its output then comes to you as a message from its job. " +
       "Commands in one response run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
@@ -72,7 +73,7 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
       "A job ends when the command's shell exits, so start anything meant to keep running, such as a server, detached with & and its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
       "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the output names. " +
       "So when output may be large, send it to a file and search it with grep or tail rather than printing it. " +
-      "A command may be at most 64 KB as sent, where escaped newlines and quotes count, so write files with write_file, not in a command. " +
+      "A command may be at most 64 KB as sent, where escaped newlines and quotes count. " +
       "To kill a job, use stop_command.",
     inputSchema: {
       type: "object",
@@ -227,7 +228,7 @@ function editFile(runtime: RuntimeClient): Tool {
       "Change part of a text file in your workspace by replacing an exact string. " +
       "A relative path is relative to your home directory, /home/agent. " +
       "old_string must match the file exactly, whitespace and indentation included, and without read_file's line numbers. " +
-      "It must match only once, so include enough of the surrounding text to make it unique, unless replace_all is set to replace every match. " +
+      "Use the shortest unique match, or set replace_all to replace every match. " +
       "Otherwise the edit fails, says why, and leaves the file unchanged. new_string is inserted exactly as given. " +
       "The result shows the edited lines.",
     inputSchema: {
@@ -254,7 +255,7 @@ function editFile(runtime: RuntimeClient): Tool {
       const parts = text.split(oldString);
       const matches = parts.length - 1;
       if (matches === 0) {
-        throw new Error(`old_string isn't in ${path}. It must match the file exactly, whitespace and indentation included, and without read_file's line numbers.`);
+        throw new Error(`old_string isn't in ${path}. Use read_file and copy the exact text without its line numbers.`);
       }
       if (matches > 1 && !replaceAll) {
         throw new Error(`old_string matches ${matches} times in ${path}. Include more of the surrounding text to make it match once, or set replace_all to replace every match.`);

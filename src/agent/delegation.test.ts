@@ -141,7 +141,7 @@ describe("an agent messages only its own sub-agents", () => {
 });
 
 describe("a send to anyone but a sub-agent fails", () => {
-  const hint = (to: string) => `you have no sub-agent ${to}. To answer your parent, end your turn with your reply.`;
+  const hint = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
   const posts = () => requests.filter((r) => r.method === "POST");
 
@@ -471,7 +471,8 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/send or report something, reply with it/);
     expect(text).toMatch(/no sender line/);
     expect(text).toMatch(/message_sub_agent/);
-    expect(text).toMatch(/ask the sub-agent to reply with its result, not to send it/);
+    expect(text).toMatch(/call spawn_agent, then give its returned ID and the task to message_sub_agent/);
+    expect(text).toMatch(/delegated the question, wait for it to come back/);
     expect(text).toMatch(/call wait/);
     expect(text).toMatch(/leave the work alone/);
     expect(text).toMatch(/If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent/);

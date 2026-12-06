@@ -48,10 +48,7 @@ function isGrant(value: unknown): value is Partial<Grant> {
 }
 
 export const DELIVERED = "delivered. The reply will come to you. Call wait when you have nothing else to do.";
-// The error for a send to anyone but a direct sub-agent. It names how to
-// answer the parent, since that's what a send to a made-up name like "user"
-// is after.
-export const notSubAgent = (to: string) => `you have no sub-agent ${to}. To answer your parent, end your turn with your reply.`;
+export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
 // What a sub-agent that owes a reply says when its parent starts and finds it
 // stopped, or gone, so the parent stops waiting on it.
@@ -186,11 +183,11 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   const send: Tool = {
     name: "message_sub_agent",
     description:
-      "Send a task, or an answer to its question, to one of your sub-agents by its ID. It returns at once, and the sub-agent's reply will come back to you.",
+      "Send a task or follow-up to a sub-agent you started. Its reply comes back to you.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "The sub-agent's ID." },
+        to: { type: "string", description: "The exact ID returned by spawn_agent or list_agents." },
         text: { type: "string", description: "The message." },
       },
       required: ["to", "text"],
@@ -397,11 +394,11 @@ export function instructions({ parent, grant }: Identity): string {
   }
   if (grant.spawn) {
     lines.push(
-      "Hand each piece of work to a sub-agent of your own with message_sub_agent. It returns at once, and the sub-agent's reply comes back to you. To start several tasks together, send them in one response. Let each sub-agent manage any sub-agents of its own. When you write a task, ask the sub-agent to reply with its result, not to send it.",
+      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",
-      `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
+      `Ask ${them} for missing information before delegating. If you've delegated the question, wait for it to come back before asking.`,
     );
   }
   lines.push("Every message wakes its receiver and costs it a model call, so send only a task, a question only the receiver can answer, or a result. Never acknowledge, thank or confirm, and never reply to a message that needs no reply.");
