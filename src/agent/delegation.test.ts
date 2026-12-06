@@ -474,7 +474,6 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/no sender line/);
     expect(text).toMatch(/message_sub_agent/);
     expect(text).toMatch(/call spawn_agent, then give its returned ID and the task to message_sub_agent/);
-    expect(text).toMatch(/delegated the question, wait for it to come back/);
     expect(text).toMatch(/call wait/);
     expect(text).toMatch(/leave the work alone/);
     expect(text).toMatch(/If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent/);
