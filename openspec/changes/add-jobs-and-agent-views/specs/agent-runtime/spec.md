@@ -38,25 +38,6 @@ The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/me
 - **WHEN** the owner posts `{"text": "stop", "urgent": true}`, a field no agent reads any more, to a running root agent
 - **THEN** the agent receives the body unchanged, from `owner`
 
-### Requirement: The runtime tells a parent its child's restarts ran out
-When an agent's container exits and won't be restarted, and its parent is running, the runtime SHALL send the parent, from the agent itself, `My process kept exiting and its restarts ran out, so I've stopped. Message me to start me again.` It comes from the agent, as its last word, so the parent stops counting it as outstanding, as a sub-agent's own notice that it gave up on its model does. A stopped parent SHALL NOT be started for it, since it finds the agent stopped when it next starts. A root agent's exhausted restarts SHALL send nothing.
-
-#### Scenario: A child keeps crashing
-- **WHEN** a sub-agent's process keeps exiting until its restarts run out
-- **THEN** its parent receives that notice from the sub-agent's ID, not marked working
-
-#### Scenario: A parent waiting on the child
-- **WHEN** a parent waits on its sub-agent `a1` alone, and `a1`'s restarts run out
-- **THEN** the parent's `wait` is answered, and `a1` is no longer outstanding
-
-#### Scenario: A stopped parent
-- **WHEN** a sub-agent's restarts run out while its parent is stopped
-- **THEN** nothing is sent, and the parent stays stopped
-
-#### Scenario: A root keeps crashing
-- **WHEN** a root agent's restarts run out
-- **THEN** no message is sent, and the owner sees it as `stopped`
-
 ### Requirement: A start with messages holds the agent until they arrive
 When the runtime starts an agent to deliver a message, it SHALL give the container a new random `JEN_WAKE`, and relay the waking message. A start with nothing to deliver SHALL set no `JEN_WAKE`. The runtime SHALL send a started agent nothing of its stopped sub-agents: the agent asks about those that owe it a reply as it starts.
 
@@ -67,13 +48,6 @@ When the runtime starts an agent to deliver a message, it SHALL give the contain
 #### Scenario: Plain start
 - **WHEN** the owner starts a stopped agent, with or without stopped children
 - **THEN** it is started without `JEN_WAKE`, and is sent nothing
-
-### Requirement: A message from the runtime has a deadline
-The runtime SHALL give up on a message it sends to an agent if the agent hasn't answered within 10 seconds, and treat it as a message that couldn't be sent, so no tree operation waits on an agent that never answers.
-
-#### Scenario: An agent takes a notice and never answers
-- **WHEN** a parent accepts the request for its sub-agent's crash notice and never responds
-- **THEN** the report still ends, and the next tree operation runs
 
 ## ADDED Requirements
 
@@ -92,4 +66,12 @@ When the target of `GET /agents/:id/conversation` is stopped, the runtime SHALL 
 
 ### Requirement: The runtime tells a started agent its sub-agents are stopped
 **Reason**: An agent started again could keep waiting for good on a sub-agent stopped with it, whichever way the runtime sent the notice: from `runtime`, which cleared nothing, or from each child, which a start by a read of the conversation skipped and a failed send lost. An agent now asks about the sub-agents that owe it a reply as it starts.
-**Migration**: None. A sub-agent that owes a reply and is stopped or gone says so as the agent starts, or within a minute, or within a minute (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it").
+**Migration**: None. The parent finds a sub-agent that owes a reply and is stopped or gone at startup or by polling (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it").
+
+### Requirement: The runtime tells a parent its child's restarts ran out
+**Reason**: The parent's polling also covers exhausted restarts and only records a message when the sub-agent owes a reply.
+**Migration**: None. The runtime still removes the exhausted agent's workspace container and keeps its files. It sends no message and starts no parent.
+
+### Requirement: A message from the runtime has a deadline
+**Reason**: The runtime no longer sends notices on an agent's behalf.
+**Migration**: None.
