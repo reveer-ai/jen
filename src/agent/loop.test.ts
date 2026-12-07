@@ -1335,6 +1335,19 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(asked).toBe(5);
   });
 
+  test("close() during a check ends it without the further check a nudge asked for", async () => {
+    store.owe(stopped.from);
+    const first = deferred<typeof stopped[]>();
+    let asked = 0;
+    const a = agent(new ScriptedModel([]), [], { later: Infinity, unreachable: async () => (++asked === 1 ? first.promise : []) });
+    a.start();
+    a.check();
+    a.close();
+    first.resolve([]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(asked).toBe(1);
+  });
+
   test("a check() during a check runs one more check after it, so a stop it raced isn't missed", async () => {
     store.owe(stopped.from);
     const first = deferred<typeof stopped[]>();

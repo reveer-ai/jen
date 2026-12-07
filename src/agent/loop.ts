@@ -229,7 +229,7 @@ export class Agent extends EventEmitter {
         } catch {
           // Asked again a minute from now.
         }
-      } while (this.#again);
+      } while (this.#again && !this.#closed);
     } finally {
       this.#checking = false;
     }

@@ -241,6 +241,8 @@ async function simulate(seed: number): Promise<Sim> {
     sim.agents.set(node.id, { accept: (message: (typeof held)[number]) => void held.push(message), idle: async () => {}, working: true } as unknown as Agent);
     await Promise.race([old.idle(), new Promise<void>((resolve) => stopped.set(`${node.id}#${born}`, resolve))]);
     stopped.delete(`${node.id}#${born}`);
+    // The old process is gone, and its timers with it.
+    old.close();
     const agent = boot(node);
     restarting.delete(node.id);
     for (const message of held) agent.accept(message);
@@ -269,6 +271,7 @@ async function simulate(seed: number): Promise<Sim> {
   }
 
   await settle(sim, () => pending, () => new Promise<void>((resolve) => (killed = resolve)));
+  for (const agent of sim.agents.values()) agent.close?.();
   return sim;
 }
 
@@ -416,6 +419,8 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
   });
   const say = (text: string): Item => ({ type: "message", role: "assistant", text });
   vi.useFakeTimers({ toFake: ["setTimeout"] });
+  // Closed at the end, so no check outlives the test.
+  const opened: Agent[] = [];
   try {
     await runtime.startup(docker.add({ name: "jen-runtime" }).id);
     const root = await runtime.spawn(null, { spawn: true }, "root");
@@ -432,6 +437,7 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
         [say("reply received")],
       ]),
     });
+    opened.push(parent);
     urls.set(`jen-agent-${root.id}`, await listen(createServer({ store: rootStore, agent: parent, token: rootToken })));
     parent.start();
     // The child had accepted work when its previous process stopped.
@@ -482,6 +488,7 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
     await parent.idle();
     expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: "actual child reply" });
   } finally {
+    for (const agent of opened) agent.close();
     vi.useRealTimers();
     for (const server of servers) {
       server.closeAllConnections();

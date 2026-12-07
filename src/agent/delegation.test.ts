@@ -585,7 +585,10 @@ describe("a call on a sub-agent that a stop cut short", () => {
     dir = mkdtempSync(join(tmpdir(), "jen-delegation-"));
     store = openStore(join(dir, "agent.db"));
   });
+  // Every agent a test made, closed before its store, so no timer outlives it.
+  const made: Agent[] = [];
   afterEach(() => {
+    for (const a of made.splice(0)) a.close();
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -593,10 +596,12 @@ describe("a call on a sub-agent that a stop cut short", () => {
   function recovering(runtime?: RuntimeClient) {
     const wait: Item = { type: "tool_call", id: "w1", name: "wait", input: {} };
     const model = new ScriptedModel([[wait], [{ type: "message", role: "assistant", text: "done" }]]);
-    return new Agent({
+    const a = new Agent({
       store, model, tools: delegationTools(root, runtime ?? client, store), instructions: "", parent: root.parent, wait: true,
       unreachable: runtime && unreachable(runtime),
     });
+    made.push(a);
+    return a;
   }
 
   // Runs call until the runtime has it, where the process dies, then starts
@@ -644,6 +649,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
         store, model: new ScriptedModel([]), tools: [], instructions: "",
         wake: "w1", later: 10, unreachable: unreachable({ request } as unknown as RuntimeClient),
       });
+      made.push(agent);
       agent.start();
       await agent.idle();
       expect(request).toHaveBeenCalledTimes(1);
