@@ -2,6 +2,10 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-07
+
+- **The project and its Foundation milestone now target 2026-12-31, and JEN-34 and JEN-33 move to cycle 7 (Dec 7 – 13), in that order.** Set by the maintainer when JEN-32 closed. *Why:* JEN-32 took about 8 points against its 5, and the maintainer expects to add more to Foundation, so the end of the year fits it better than 2026-12-06.
+
 ## 2026-12-06
 
 - **A stopped agent's conversation is read through a reader, and the runtime nudges a running parent whenever one of its sub-agents stops or is deleted; only the parent's own check reports it.** Asked for by the maintainer in [#34](https://github.com/reveer-ai/jen/pull/34)'s review, to remove the minute's delay before a crash reaches the parent and to fix the read-held child at its cause. *Why:* #34 found two faults in #31's recovery. A delayed crash message from the runtime could settle a new task after the check had already reported the old stop, so no message may carry the news itself. And a read of a stopped child started it held, listed as running though it could never reply; #34 worked around that with a `GET /reply-status` probe. A reader is listed as stopped, so the cause is gone. For the same reason the runtime refuses a message the agent would refuse before starting a stopped agent for it, and delivers one it has read whole even if its sender hangs up. A nudge carries nothing, so a late one only makes the parent look again at the tree as it then is; a lost one costs at most the minute check, which stays as the backstop.
