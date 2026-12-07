@@ -180,8 +180,11 @@ function terminal(lead: () => void): Terminal {
     try {
       return await rl.question(question);
     } catch (error) {
-      // Ctrl-C, after which readline has ended the line.
-      if ((error as { code?: string }).code === "ABORT_ERR") process.exit(130);
+      // Ctrl-C, or Ctrl-D, as a hidden question takes Ctrl-C.
+      if ((error as { code?: string }).code === "ABORT_ERR") {
+        process.stderr.write("\n");
+        process.exit(130);
+      }
       throw error;
     } finally {
       rl.close();
