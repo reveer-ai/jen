@@ -106,6 +106,6 @@ The command's `query` kind becomes `message`, the function in `src/cli/roots.ts`
 ## Risks / Trade-offs
 
 - **[`jen config` no longer asks]** Anyone who runs it to change a setting gets a view instead. → The view ends nowhere surprising: it's harmless, and the help lists `jen config set` beside it. jen is at 0.x, with one known user.
-- **[A root from before JEN-25 disappears from `jen list`]** It still runs if it was running, and counts toward the runtime's limit. → Delete it through the API before upgrading. Only the maintainer's own state could hold one.
+- **[A root from before JEN-25 disappears from `jen list`]** It still runs if it was running, and counts toward the runtime's limit. → Only the maintainer's own state could hold one, and on 2026-12-07 they confirmed it holds none. Anyone else can delete one through the API.
 - **[An older runtime's API]** Decision 1 drives the running runtime, which after an upgrade is the previous version's. → The command already does this in `jen update`'s second half, and the list and stop routes haven't changed since JEN-25.
 - **[A follow interrupted by a delete]** `jen @notes <message>` in another terminal while `@notes` is deleted fails with the runtime's `404`. → Acceptable: the user deleted what it was following.
