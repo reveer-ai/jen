@@ -39,8 +39,8 @@ jen is up to date, at 0.3.4.
 **Installing**, in a jen older than the latest:
 
 1. Refuse unless `installedWithNpm`, saying how to update the install it is (below).
-2. Ask npm for the latest version with `npm view jen-ai version`. If it equals the running `VERSION`, go to finishing.
-3. If any root is working, ask, or refuse without a terminal (decision 3).
+2. Ask npm for the latest version with `npm view jen-ai version`. If it equals the running `VERSION`, start the engine and go to finishing.
+3. If any root is working, ask, or refuse without a terminal (decision 3). The engine isn't started for this: with it down, no root runs.
 4. Run `npm install -g jen-ai@<latest>`, naming the exact version it found, and fail with npm's reason if it fails.
 5. Run the new package's entry, `cli/jen.js` beside the running `main.js`, as `jen update`, with this process's stdin, stdout, stderr and environment, and exit with its code. The new version is now the latest, so it finishes.
 
@@ -49,8 +49,10 @@ jen is up to date, at 0.3.4.
 1. Note the roots that are running, when the runtime is running, through its API.
 2. On a Mac, `upgradeMachine`, as `run` does for other commands.
 3. `ensureRuntime`, which pulls, stops what's on old images, replaces the runtime and removes old images, saying so as it does now.
-4. Start each noted root that isn't running now, through the runtime's `POST /agents/<id>/start`, and say which it started. One that fails to start is reported, and the rest still start.
+4. Start each noted root that isn't running now, through the runtime's `POST /agents/<id>/start`, and say which it started. One that fails to start is reported, the rest still start, and the command exits 1.
 5. Say jen is up to date, with its version.
+
+`run` in `main.ts` starts neither the engine nor the machine for `update`, so a refusal or an npm failure starts nothing: `update.ts` starts the engine itself where the steps above say. `installedWithNpm` and the package's name moved to `src/cli/npm.ts`, which `jen uninstall` and the build share.
 
 Finishing with nothing to move pulls nothing and stops nothing, so `jen update` on an up-to-date jen says so and changes nothing.
 
