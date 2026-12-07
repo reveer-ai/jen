@@ -4,6 +4,8 @@ Newest first. Each entry gives the decision and why. When an entry is superseded
 
 ## 2026-12-07
 
+- **`jen update` is finished by the new version: the old one installs it with npm, then runs its `jen update` and exits with its code.** Set with the maintainer in [JEN-37](https://linear.app/reveer/issue/JEN-37) (`add-jen-update`'s design, decision 1). *Why:* only the new version knows every older runtime it may meet, not the reverse, so the old one never drives a runtime of a version it can't know. Nothing passes between the two but the command, so the one contract every later version keeps is that `jen update`, run by the latest release, finishes, and a user who installed with npm by hand gets the same result from it. *Rejected:* the old version stopping and restarting the roots itself, and passing the roots to restart in a hidden argument or variable.
+- **`jen update` asks only when a running root is working, read from its stream's first `synced`, with 5 seconds to say before it counts as working.** Set with the maintainer in [JEN-37](https://linear.app/reveer/issue/JEN-37) (decision 3). *Why:* a root keeps running after a query, so asking whenever one runs would ask nearly every time, and stopping an idle root loses nothing since it starts again. A working one loses its open calls and commands, which is worth a question. Without a terminal it refuses while a root is working.
 - **The project and its Foundation milestone now target 2026-12-31, and JEN-34 and JEN-33 move to cycle 7 (Dec 7 – 13), in that order.** Set by the maintainer when JEN-32 closed. *Why:* JEN-32 took about 8 points against its 5, and the maintainer expects to add more to Foundation, so the end of the year fits it better than 2026-12-06.
 
 ## 2026-12-06
