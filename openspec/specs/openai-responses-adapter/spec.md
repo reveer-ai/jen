@@ -24,7 +24,7 @@ Every request SHALL carry the whole conversation and SHALL turn off the provider
 - **THEN** the request includes every item, turns off response storage, and carries no previous-response reference and no stored item ids
 
 ### Requirement: jen items map to Responses input
-The adapter SHALL send user and assistant messages as messages with that role and text, tool calls as function calls with the same call id, name and JSON-encoded input, and tool results as function call outputs with the same call id and output. A received message SHALL be sent as a user message whose text is `From: <sender>`, a blank line, then the message's text. A received message with an empty sender SHALL be sent as a user message holding only its text.
+The adapter SHALL send user and assistant messages as messages with that role and text, tool calls as function calls with the same call id, name and JSON-encoded input, and tool results as function call outputs with the same call id and output. A received message SHALL be sent as a user message whose text is `From: <sender>`, a blank line, then the message's text. A received message with an empty sender SHALL be sent as a user message holding only its text. An assistant message with empty text, which only marks where a turn ended, SHALL be left out.
 
 #### Scenario: A tool exchange is sent
 - **WHEN** the conversation holds a user message, a tool call with id `c1` and input `{"key": "a"}`, and a result for `c1`
@@ -37,6 +37,10 @@ The adapter SHALL send user and assistant messages as messages with that role an
 #### Scenario: A message with no sender
 - **WHEN** the conversation holds a user message "hi" with an empty sender
 - **THEN** the request input is a user message whose text is `hi`
+
+#### Scenario: An empty assistant message
+- **WHEN** the conversation holds a user message, an assistant message with empty text, and another user message
+- **THEN** the request input is the two user messages
 
 ### Requirement: Tool descriptions map to function tools
 The adapter SHALL send each tool description as a function tool with the same name, description and input schema, without strict schema enforcement.
