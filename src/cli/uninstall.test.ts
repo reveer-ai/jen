@@ -164,5 +164,5 @@ test("an installed jen not installed with npm install -g names npx as the likely
   const h = await harness({ answers: ["y"], version: "0.1.1" });
   close = () => h.api.close();
   expect(await uninstall(h.ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
-  expect(h.out.at(-1)).toBe("the jen command itself wasn't installed with npm install -g. Run through npx, as it most likely is, nothing of it is left to remove.");
+  expect(h.out.at(-1)).toBe("the jen command itself wasn't installed with npm install -g, so remove it the way it was installed. If it ran through npx, only npm's cache holds it.");
 });

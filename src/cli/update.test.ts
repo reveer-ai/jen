@@ -184,7 +184,7 @@ describe("installing, on an older release", () => {
     const { ctx, deps, calls, docker } = await setup();
     const error = await update(ctx, { ...deps, mainPath: join(dir, "elsewhere", "main.js") }).catch((e) => e);
     expect(error).toBeInstanceOf(Refusal);
-    expect(error.message).toBe("the jen command wasn't installed with npm install -g, so jen update can't update it. Run through npx, as it most likely is, get the latest with: npx jen-ai@latest");
+    expect(error.message).toBe("the jen command wasn't installed with npm install -g, so jen update can't update it. If it runs through npx, get the latest with: npx jen-ai@latest");
     expect(calls).toEqual([["root", "-g"]]);
     expect(docker.calls).toEqual([]);
   });

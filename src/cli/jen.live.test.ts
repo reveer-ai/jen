@@ -196,6 +196,8 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
       expect(ids).not.toContain(id);
       expect(docker(["volume", "ls", "-q", "--filter", `label=jen.workspace=${id}`]).trim()).toBe("");
       expect(docker(["volume", "ls", "-q", "--filter", `label=jen.agent=${id}`]).trim()).toBe("");
+      expect(docker(["ps", "-aq", "--filter", `label=jen.agent=${id}`]).trim()).toBe("");
+      expect(docker(["ps", "-aq", "--filter", `label=jen.workspace=${id}`]).trim()).toBe("");
     }
     expect(await jen(["list"])).toMatchObject({ code: 0, stdout: "@live  running\n" });
 

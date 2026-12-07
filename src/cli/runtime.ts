@@ -17,6 +17,7 @@ import {
   Refusal,
   REGISTRY,
   registryRepository,
+  settingsVolume,
   runningRuntime,
   runtimeContainer,
   TARGETS,
@@ -243,8 +244,12 @@ export async function start(ctx: Context): Promise<Api> {
 // jen config: prints the settings, with the key masked, and jen's version.
 // It asks nothing, so a script can read them.
 export async function showConfig(ctx: Context): Promise<void> {
-  await requireRuntimeImage(ctx);
-  const settings = await readSettings(ctx.docker, ctx.names);
+  // With no settings volume there's nothing to read, so no image is needed.
+  let settings: Settings | undefined;
+  if (await ctx.docker.volumeExists(settingsVolume(ctx.names.name))) {
+    await requireRuntimeImage(ctx);
+    settings = await readSettings(ctx.docker, ctx.names);
+  }
   if (!settings) return ctx.print("jen has no settings yet. Set them with: jen config set");
   const rows: [string, string][] = [
     ["model", settings.model],
@@ -277,7 +282,9 @@ export async function setConfig(ctx: Context): Promise<void> {
 // volume is kept. A running runtime is used as it is, whatever its image,
 // since it's removed right after: stopping needs only its list and stop. Only
 // agents running without one need a runtime started first. Answers how many
-// roots it stopped, or undefined when nothing of jen's was running.
+// roots it stopped, or undefined when nothing of jen's was running. With
+// nothing left on them, an earlier version's images are removed, which a
+// runtime replaced here, rather than by a new image, would otherwise leave.
 async function stopEverything(ctx: Context): Promise<number | undefined> {
   const { docker, names } = ctx;
   const runtime = await docker.inspect(runtimeContainer(names.name));
@@ -290,6 +297,7 @@ async function stopEverything(ctx: Context): Promise<number | undefined> {
   const api = running ? await connect(ctx) : await ensureRuntime(ctx);
   const stopped = await stopRoots(api);
   await docker.remove(runtimeContainer(names.name));
+  await removeOtherVersions(ctx);
   return stopped;
 }
 
@@ -300,7 +308,7 @@ const stoppedRoots = (stopped: number) => `stopped ${rootsUnder(stopped)}. Each 
 // machine.
 export async function stopAll(ctx: Context, machine?: Machine): Promise<void> {
   const stopped = await stopEverything(ctx);
-  ctx.print(stopped === undefined ? "nothing of jen's is running." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
+  ctx.print(stopped === undefined ? "nothing of jen's is running." : stopped === 0 ? "stopped the runtime. Every conversation and file is kept." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
   if (machine && (await machine.stop(ctx))) ctx.print("stopped jen's machine.");
 }
 

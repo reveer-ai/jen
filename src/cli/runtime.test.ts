@@ -349,11 +349,13 @@ describe("jen config", () => {
     expect(out.at(-1)).toBe("version    from a checkout");
   });
 
-  test("with no settings, it says how to set them, and asks nothing", async () => {
-    const { ctx, out, asked } = await setup({ settings: null });
+  test("with no settings, it says how to set them, asking nothing and pulling nothing, even offline", async () => {
+    const { docker, ctx, out, err, asked } = await setup({ settings: null, version: "0.3.0" });
+    docker.registry.clear();
     await showConfig(ctx);
     expect(out).toEqual(["jen has no settings yet. Set them with: jen config set"]);
-    expect(asked).toEqual([]);
+    expect([err, asked]).toEqual([[], []]);
+    expect(docker.calls).not.toContain("pull");
   });
 });
 
@@ -446,6 +448,26 @@ describe("jen stop all", () => {
     expect(old.docker.calls).not.toContain("pull");
     expect(runtimeRuns(old.docker)).toHaveLength(1);
     expect(old.docker.find("jen-runtime")).toBeUndefined();
+  });
+
+  test("an earlier version's images are removed once the runtime on them is stopped, even with the new ones already pulled", async () => {
+    const old = await setup({ version: "0.0.9" });
+    await ensureRuntime(old.ctx);
+    old.api.add({ name: "home" });
+    const ctx = { ...old.ctx, names: namesFrom({}, "0.1.0") };
+    for (const key of IMAGE_KEYS) old.docker.registry.add(ctx.names[key]);
+    for (const key of IMAGE_KEYS) await old.docker.pull(ctx.names[key]);
+    await stopAll(ctx);
+    await ensureRuntime(ctx);
+    expect([...old.docker.images.keys()].filter((i) => i.endsWith(":0.0.9"))).toEqual([]);
+  });
+
+  test("with no root running, it says it stopped the runtime", async () => {
+    const { ctx, api, out } = await setup();
+    await ensureRuntime(ctx);
+    api.add({ name: "home", state: "stopped" });
+    await stopAll(ctx);
+    expect(out).toEqual(["stopped the runtime. Every conversation and file is kept."]);
   });
 
   test("agents running without a runtime are stopped through one started for it", async () => {
