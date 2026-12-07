@@ -132,6 +132,23 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
     expect((await call(base, `/agents/${childId}`)).body.state).toBe("stopped");
     expect(docker(["inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container(childId)])).toContain("JEN_READ_ONLY=1");
 
+    // The parent then follows up: its message replaces the reader with the
+    // child, which replies. The reply reaches the parent, whose own reply
+    // answers it, so the tree is settled before the runtime goes.
+    const rootSeen = (await readEvents(`${base}/agents/${rootId}/events`, ownerToken, 0, (all) => all.length > 0, 1_000)).at(-1)!.id;
+    const followUp = await call(base, `/agents/${childId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenOf(rootId)}` },
+      body: JSON.stringify({ text: "Reply only with the word READY." }),
+    });
+    expect(followUp.status).toBe(202);
+    expect((await call(base, `/agents/${childId}`)).body.state).toBe("running");
+    expect(docker(["inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", container(childId)])).not.toContain("JEN_READ_ONLY=1");
+    expect((await reply(`${base}/agents/${childId}/events`, ownerToken, 0)).text).not.toBe("");
+    // The parent sent the follow-up outside its model, so it may answer the
+    // reply with any message, an empty one included.
+    await readEvents(`${base}/agents/${rootId}/events`, ownerToken, rootSeen, (all) => all.some(({ item }) => item.type === "message" && item.role === "assistant"), 2_000);
+
     // A replaced runtime reads back the same tree, and relays to it.
     // Docker lists volumes in no fixed order, so compare the trees by ID.
     const tree = async () => ((await call(base, "/agents")).body as { id: string }[]).sort((a, b) => a.id.localeCompare(b.id));
