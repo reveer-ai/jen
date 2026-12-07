@@ -313,7 +313,7 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
 On start, on the runtime's nudge, and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one runtime list under one minute's deadline. A nudge during a check SHALL be followed by one more check once it ends. It SHALL report a child that is stopped or deleted. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
 
-The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent` or `start_agent` call to it was pending at lookup start or saved since. An inconclusive lookup SHALL NOT produce a report.
+The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent`, `start_agent`, `stop_agent` or `delete_agent` call on it was pending at lookup start or saved since: the first two can start it, and the last two end its debt themselves. An inconclusive lookup SHALL NOT produce a report.
 
 #### Scenario: A stopped child was read before the check
 - **WHEN** a child that owes a reply is stopped, the nudge is lost, and its parent reads its conversation before the next check
@@ -335,6 +335,10 @@ The agent SHALL enqueue reports immediately unless a model request is in flight.
 - **WHEN** a `message_sub_agent` or `start_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued
 - **THEN** that check does not report `a1` stopped or gone, and can still report other sub-agents
 - **AND** a later lookup that finds `a1` stopped after the call has settled can report it and end its debt
+
+#### Scenario: The agent's own stop overlaps a lookup
+- **WHEN** the agent's `stop_agent` call on `a1` has stopped it, and a check looks before the call returns
+- **THEN** the agent is told of the stop only by the call's result, not by a message from `a1`
 
 #### Scenario: A model response follows a lookup
 - **WHEN** a lookup finds `a1` and `a2` stopped while a model request is in flight, and the response calls `message_sub_agent` for `a1`

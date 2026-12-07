@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, wakeTarget, type Identity } from "./delegation.ts";
+import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, subAgentTarget, type Identity } from "./delegation.ts";
 import { Agent, ALL_REPLIED, INTERRUPTED, jobEnded, LOST, NOTHING_TO_WAIT_FOR, NOT_RUN_STOPPED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
@@ -512,14 +512,16 @@ describe("the agent is told how to work in a tree", () => {
 });
 
 describe("a start asks the runtime about sub-agents that owe a reply", () => {
-  test("wakeTarget names the sub-agent a send or a start can wake, and nothing else", () => {
+  test("subAgentTarget names the sub-agent a send, start, stop or delete acts on, and nothing else", () => {
     const call = (name: string, input: Json) => ({ type: "tool_call" as const, id: "c", name, input });
-    expect(wakeTarget(call("message_sub_agent", { to: "a1", text: "x" }))).toBe("a1");
-    expect(wakeTarget(call("start_agent", { id: "a2" }))).toBe("a2");
-    expect(wakeTarget(call("stop_agent", { id: "a3" }))).toBeUndefined();
-    expect(wakeTarget(call("message_sub_agent", { to: 4 }))).toBeUndefined();
-    expect(wakeTarget(call("start_agent", null))).toBeUndefined();
-    expect(wakeTarget({ type: "message", role: "assistant", text: "a1" })).toBeUndefined();
+    expect(subAgentTarget(call("message_sub_agent", { to: "a1", text: "x" }))).toBe("a1");
+    expect(subAgentTarget(call("start_agent", { id: "a2" }))).toBe("a2");
+    expect(subAgentTarget(call("stop_agent", { id: "a3" }))).toBe("a3");
+    expect(subAgentTarget(call("delete_agent", { id: "a4" }))).toBe("a4");
+    expect(subAgentTarget(call("view_sub_agent", { id: "a5" }))).toBeUndefined();
+    expect(subAgentTarget(call("message_sub_agent", { to: 4 }))).toBeUndefined();
+    expect(subAgentTarget(call("start_agent", null))).toBeUndefined();
+    expect(subAgentTarget({ type: "message", role: "assistant", text: "a1" })).toBeUndefined();
   });
 
   test("one list finds the stopped and the deleted, and a running agent is never asked about", async () => {

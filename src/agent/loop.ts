@@ -103,9 +103,9 @@ export interface AgentOptions {
   // Asked as the agent starts, when check() is called, and a later after
   // each check.
   unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
-  // The sub-agent a saved tool call can start, if any. A check doesn't report
-  // a sub-agent such a call may have started since it looked.
-  wakes?: (item: Item) => string | undefined;
+  // The sub-agent a saved tool call acts on, if any. A check doesn't report a
+  // sub-agent such a call may have started, stopped or deleted since it looked.
+  targets?: (item: Item) => string | undefined;
 }
 
 export const POST_DEADLINE_MS = 60_000;
@@ -123,6 +123,7 @@ export class Agent extends EventEmitter {
   readonly #o: AgentOptions & { delays: readonly number[] };
   readonly #specs: ToolSpec[];
   #started = false;
+  #closed = false;
   #held: boolean;
   #running = false;
   #loop: Promise<void> = Promise.resolve();
@@ -196,11 +197,18 @@ export class Agent extends EventEmitter {
     this.#asking = this.#ask();
   }
 
+  // Ends the agent's timers: no later check and no later retry of the
+  // outbox. The process ending does the same, so only tests need it.
+  close() {
+    this.#closed = true;
+    clearTimeout(this.#later);
+  }
+
   // Checks now on the sub-agents that owe a reply, as when the runtime says
   // one stopped or was deleted. A check under way is followed by another, so
   // what changed during it is seen.
   check() {
-    if (!this.#started) return;
+    if (!this.#started || this.#closed) return;
     if (this.#checking) this.#again = true;
     else void this.#ask();
   }
@@ -225,7 +233,7 @@ export class Agent extends EventEmitter {
     } finally {
       this.#checking = false;
     }
-    if (Number.isFinite(later)) this.#later = setTimeout(() => this.check(), later).unref();
+    if (Number.isFinite(later) && !this.#closed) this.#later = setTimeout(() => this.check(), later).unref();
   }
 
   // Saves a message from each sub-agent that owes a reply and can't give it,
@@ -236,19 +244,19 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
-    const wakeTarget = this.#o.wakes ?? (() => undefined);
-    // A call can wake a stopped agent. Exclude its target if the call was
-    // pending at lookup start or has been saved since then.
+    const target = this.#o.targets ?? (() => undefined);
+    // A call can start a stopped sub-agent or end what it owes. Exclude its
+    // target if the call was pending at lookup start or has been saved since.
     const position = store.before(undefined, 1)[0]?.seq ?? 0;
-    const pending = new Set(outstandingCalls(store.load()).map(wakeTarget));
+    const pending = new Set(outstandingCalls(store.load()).map(target));
     const asked = new Set(owing.filter((id) => !pending.has(id)));
     if (asked.size === 0) return;
     const found = await unreachable([...asked]);
     const report = () => {
       if (found.length === 0) return;
       for (const { item } of store.after(position)) {
-        const target = wakeTarget(item);
-        if (target !== undefined) asked.delete(target);
+        const acted = target(item);
+        if (acted !== undefined) asked.delete(acted);
       }
       const still = new Set(store.owed().map((o) => o.id));
       const ending = new Set(store.inbox().filter(endsDebtOnDelivery).map((m) => m.from));
@@ -256,7 +264,7 @@ export class Agent extends EventEmitter {
       for (const m of told) store.accept(m);
       if (told[0]) this.#received(told[0]);
     };
-    // An unsaved response can still introduce a call that wakes the child.
+    // An unsaved response can still introduce a call on the child.
     // Keep the latest successful lookup for the model step's checkpoint.
     if (this.#modelStep) this.#modelStep.report = report;
     else report();
@@ -489,7 +497,7 @@ export class Agent extends EventEmitter {
             if (failures === delays.length) {
               this.#unsent = `A reply to my parent couldn't be sent. It stays in my outbox, and is tried again every minute. Error: ${message(error)}.`;
               this.emit("notice", this.#unsent);
-              if (Number.isFinite(later)) setTimeout(() => this.#post(), later).unref();
+              if (Number.isFinite(later)) setTimeout(() => this.#closed || this.#post(), later).unref();
               return;
             }
             await new Promise((resolve) => setTimeout(resolve, delays[failures]!));

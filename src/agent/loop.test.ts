@@ -6,7 +6,7 @@ import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, ALL_REPLIED, ARRIVED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
-import { wakeTarget } from "./delegation.ts";
+import { subAgentTarget } from "./delegation.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
@@ -56,17 +56,21 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "jen-loop-"));
   store = openStore(join(dir, "agent.db"));
 });
+// Every agent a test made, closed before its store, so no timer outlives it.
+const made: Agent[] = [];
 afterEach(() => {
+  for (const a of made.splice(0)) a.close();
   vi.useRealTimers();
   store.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
 function agent(model: Model, tools: Tool[] = [], options: Partial<AgentOptions> = {}) {
-  // No later retry of the outbox unless a test asks, so no timer outlives it.
-  const made = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], later: Infinity, ...options });
-  made.on("failure", () => {});
-  return made;
+  // No later check or retry of the outbox unless a test asks.
+  const a = new Agent({ store, model, tools, instructions: "", delays: [0, 0, 0], later: Infinity, ...options });
+  a.on("failure", () => {});
+  made.push(a);
+  return a;
 }
 
 // Starts an agent, sends it a message, and waits until it's idle.
@@ -390,6 +394,7 @@ describe("a failed model call is retried, then the agent waits", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const model = failing(3, [[assistant("hi")]]);
     const a = new Agent({ store, model, tools: [], instructions: "" });
+    made.push(a);
     a.on("failure", () => {});
     a.start();
     a.accept(plain("hello"));
@@ -1305,6 +1310,31 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.owed()).toEqual([]);
   });
 
+  test("a check() puts off the minute's check rather than adding one, and close() ends it", async () => {
+    vi.useFakeTimers();
+    store.owe(stopped.from);
+    let asked = 0;
+    const a = agent(new ScriptedModel([]), [], { later: 60_000, unreachable: async () => (asked++, []) });
+    a.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toBe(1);
+    // Three nudges between minutes, each a check of its own.
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      a.check();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(asked).toBe(4);
+    // One minute after the last check, one more: not one for each nudge.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toBe(5);
+    a.close();
+    await vi.advanceTimersByTimeAsync(180_000);
+    a.check();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toBe(5);
+  });
+
   test("a check() during a check runs one more check after it, so a stop it raced isn't missed", async () => {
     store.owe(stopped.from);
     const first = deferred<typeof stopped[]>();
@@ -1469,7 +1499,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const asked: string[][] = [];
     const model = new HeldModel();
     const a = agent(model, [wake], {
-      wait: true, later: 10, wakes: wakeTarget,
+      wait: true, later: 10, targets: subAgentTarget,
       unreachable: async (ids) => {
         asked.push([...ids]);
         if (asked.length === 1) return [];
@@ -1519,6 +1549,42 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     await a.idle();
   });
 
+  test.each(["stop_agent", "delete_agent"])("a check while the agent's own %s is out doesn't tell it the stop as news", async (name) => {
+    store.owe(stopped.from);
+    const stopping = deferred();
+    const done = deferred();
+    const end = tool(name, async () => {
+      stopping.resolve();
+      await done.promise;
+      store.clear(stopped.from);
+      return "done";
+    });
+    let checks = 0;
+    const model = new HeldModel();
+    const a = agent(model, [end], {
+      targets: subAgentTarget,
+      // The first check, at start, finds it running.
+      unreachable: async (ids) => (++checks === 1 ? [] : [stopped].filter((report) => ids.includes(report.from))),
+    });
+    a.start();
+    await a.idle();
+    a.accept(plain("stop it"));
+    (await model.called(1)).answer([call("s1", name, { id: stopped.from })]);
+    await stopping.promise;
+    // The runtime has stopped the sub-agent, and a check looks before the
+    // call returns.
+    a.check();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.inbox()).toEqual([]);
+    done.resolve();
+    const second = await model.called(2);
+    expect(second.items).toContainEqual(result("s1", "done"));
+    expect(second.items).not.toContainEqual(user(stopped.text, stopped.from));
+    expect(store.owed()).toEqual([]);
+    second.answer([assistant("stopped it")]);
+    await a.idle();
+  });
+
   test("a stop found during a model request reaches the next step of the same turn", async () => {
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
@@ -1532,7 +1598,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const send = tool("message_sub_agent");
     let checks = 0;
     const a = agent(model, [send], {
-      wait: true, later: 10, wakes: wakeTarget,
+      wait: true, later: 10, targets: subAgentTarget,
       unreachable: async (ids) => {
         if (++checks === 1) return [];
         return [stopped, sibling].filter((report) => ids.includes(report.from));

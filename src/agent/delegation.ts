@@ -78,14 +78,15 @@ export function unreachable(runtime: RuntimeClient) {
   };
 }
 
-// The sub-agent a saved call can start: a message_sub_agent call starts a
-// stopped receiver, and start_agent starts its agent.
-export function wakeTarget(item: Item): string | undefined {
+// The sub-agent a saved call acts on, which a check must not report while the
+// call is out or once it's saved: message_sub_agent and start_agent can start
+// it, and stop_agent and delete_agent end what it owes themselves.
+export function subAgentTarget(item: Item): string | undefined {
   if (item.type !== "tool_call") return;
   const { input } = item;
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
-  if (item.name === "start_agent" && typeof input.id === "string") return input.id;
+  if (["start_agent", "stop_agent", "delete_agent"].includes(item.name) && typeof input.id === "string") return input.id;
 }
 
 // A refusal from the runtime, with its status.

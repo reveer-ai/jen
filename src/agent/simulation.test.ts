@@ -20,7 +20,7 @@ import { createRuntimeServer } from "../runtime/server.ts";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, LATER_MS } from "./loop.ts";
-import { instructions, offersWait, RuntimeClient, STILL_STOPPED, toolsFor, unreachable, wakeTarget, type Grant, type Identity } from "./delegation.ts";
+import { instructions, offersWait, RuntimeClient, STILL_STOPPED, toolsFor, unreachable, subAgentTarget, type Grant, type Identity } from "./delegation.ts";
 import { createReaderServer, createServer } from "./server.ts";
 import { openStore, type Store } from "./store.ts";
 
@@ -425,7 +425,7 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
     const child = await rootClient.request("POST", "/agents", { grant: {} }) as { id: string };
     const check = vi.fn(unreachable(rootClient));
     const parent = new Agent({
-      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check, wakes: wakeTarget,
+      store: rootStore, tools: [], instructions: "", wait: true, unreachable: check, targets: subAgentTarget,
       model: new ScriptedModel([
         [{ type: "tool_call", name: "wait", id: "wait", input: {} }],
         [say("wait settled")],
