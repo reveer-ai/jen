@@ -15,12 +15,10 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLATFORM_PACKAGE } from "../src/cli/machine.ts";
+import { PACKAGE } from "../src/cli/npm.ts";
 import { machineVersion, SYSTEM_FILES } from "./machine.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-
-// The package's name on npm, which jen uninstall removes as well.
-export const PACKAGE = "jen-ai";
 
 export function checkVersion(version: string | undefined): string {
   if (version === undefined || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {

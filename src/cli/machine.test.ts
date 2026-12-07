@@ -335,6 +335,9 @@ async function onMac(options: Parameters<typeof mac>[0] = {}, given: Parameters<
     interrupt: new AbortController().signal,
     mainPath: "/nowhere",
     npm: async () => ({ code: 1, stdout: "", stderr: "" }),
+    handOff: async () => {
+      throw new Error("nothing is installed to hand off to");
+    },
   };
   return { m, h, d, out, err };
 }

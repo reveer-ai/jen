@@ -17,6 +17,8 @@ export class FakeRuntime {
   readonly conversations = new Map<string, Item[]>();
   // The agents whose synced events say they're working.
   readonly working = new Set<string>();
+  // The agents whose streams, once open, send nothing.
+  readonly silent = new Set<string>();
   // Every request, as "<method> <path>", in order.
   readonly requests: string[] = [];
   // Every message posted, in order.
@@ -134,8 +136,9 @@ export class FakeRuntime {
       this.opened.push(last);
       res.writeHead(200, { "content-type": "text/event-stream" });
       const stream = { id: agent.id, seq: last === undefined ? 0 : Number(last) };
-      this.#streams.set(res, stream);
       res.on("close", () => this.#streams.delete(res));
+      if (this.silent.has(agent.id)) return void res.flushHeaders();
+      this.#streams.set(res, stream);
       const notice = this.gaveUp.get(agent.id);
       if (notice === undefined) return this.#deliver(res, stream);
       this.#deliver(res, stream, this.conversations.get(agent.id)!.length);

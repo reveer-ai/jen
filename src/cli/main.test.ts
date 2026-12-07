@@ -11,6 +11,7 @@ test.each([
   [["stop", "all"], { kind: "stop-all" }],
   [["config"], { kind: "config" }],
   [["uninstall"], { kind: "uninstall" }],
+  [["update"], { kind: "update" }],
   [["help"], { kind: "help" }],
   [["@home", "open"], { kind: "open", name: "home" }],
   [["@home", "what", "is", "up?"], { kind: "query", name: "home", text: "what is up?" }],
@@ -20,7 +21,7 @@ test.each([
   expect(parse(args)).toEqual(command);
 });
 
-test.each([[[]], [["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@home"]], [["@"]], [["help", "me"]]])("%j prints the usage", (args) => {
+test.each([[[]], [["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@home"]], [["@"]], [["help", "me"]], [["update", "x"]]])("%j prints the usage", (args) => {
   expect(parse(args)).toEqual({ kind: "usage" });
 });
 
@@ -49,6 +50,9 @@ async function deps(): Promise<{ deps: Deps; out: string[]; err: string[]; h: Aw
       interrupt: new AbortController().signal,
       mainPath: "/nowhere",
       npm: async () => ({ code: 1, stdout: "", stderr: "" }),
+      handOff: async () => {
+        throw new Error("nothing is installed to hand off to");
+      },
       open: async () => true,
     },
   };
@@ -60,6 +64,7 @@ test("jen help prints the usage, pointing to jen uninstall, and exits 0 without 
   expect(await run({ kind: "help" }, d)).toBe(0);
   expect(out.join("")).toBe(`${USAGE}\n`);
   expect(USAGE).toMatch(/to remove jen, run jen uninstall/);
+  expect(USAGE).toMatch(/^  jen update {14}update jen to its latest release$/m);
 });
 
 test("jen start prints the usage to stderr and exits 2", async () => {
@@ -96,6 +101,15 @@ test.each([[["stop", "all"]], [["stop", "@home"]]])("jen %j with Docker down sta
   expect(err).toEqual([]);
   expect(h.docker.reachable).toBe(false);
   expect(h.docker.calls).toEqual(["checkEngine"]);
+});
+
+test("jen update from a checkout refuses saying how to update it, without starting the engine", async () => {
+  const { deps: d, err, h } = await deps();
+  h.docker.reachable = false;
+  h.docker.startable = true;
+  expect(await run(parse(["update"]), d)).toBe(1);
+  expect(err.join("")).toBe("jen: jen runs from a checkout here, so update it there: git pull, then rebuild the images.\n");
+  expect(h.docker.calls).toEqual([]);
 });
 
 test("a missing image fails naming it and its docker build command", async () => {

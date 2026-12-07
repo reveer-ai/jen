@@ -7,6 +7,7 @@
 // imported here, at startup, so jen uninstall can remove the command's own
 // files while it finishes.
 
+import { spawn } from "node:child_process";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,7 @@ import { listRoots, newRoot, openRoot, query, stopRoot } from "./roots.ts";
 import { config, stopAll, upgradeMachine, type Context } from "./runtime.ts";
 import { MissingImage, namesFrom, Refusal, type Terminal } from "./settings.ts";
 import { uninstall } from "./uninstall.ts";
+import { update } from "./update.ts";
 
 export const USAGE = `jen runs your agents.
 
@@ -27,6 +29,7 @@ export const USAGE = `jen runs your agents.
   jen stop @<name>        stop that root and everything under it
   jen stop all            stop every agent and the runtime, and on a Mac jen's machine
   jen config              set the model, the base URL and the model key
+  jen update              update jen to its latest release
   jen uninstall           delete everything of jen's, then the command itself
   jen help                show this
 
@@ -46,6 +49,7 @@ export type Command =
   | { kind: "stop-all" }
   | { kind: "config" }
   | { kind: "uninstall" }
+  | { kind: "update" }
   | { kind: "open"; name: string }
   | { kind: "query"; name: string; text: string };
 
@@ -56,6 +60,7 @@ export function parse(args: string[]): Command {
   if (first === "list") return only({ kind: "list" });
   if (first === "config") return only({ kind: "config" });
   if (first === "uninstall") return only({ kind: "uninstall" });
+  if (first === "update") return only({ kind: "update" });
   if (first === "new" && rest.length === 1) return { kind: "new", name: rest[0]! };
   if (first === "stop" && rest.length === 1) {
     if (rest[0] === "all") return { kind: "stop-all" };
@@ -83,6 +88,9 @@ export interface Deps {
   interrupt: AbortSignal;
   mainPath: string;
   npm: Runner;
+  // Runs the installed command's entry as jen update, with this process's
+  // stdio and environment, and answers its exit code.
+  handOff: (entry: string) => Promise<number>;
   open?: (url: string) => Promise<boolean>;
   // jen's machine, on macOS, which docker reaches.
   machine?: Machine;
@@ -115,8 +123,10 @@ export async function run(command: Command, deps: Deps): Promise<number> {
         ctx.print(machine ? "jen's machine isn't running, so nothing of jen's is." : "docker isn't running, so nothing of jen's is.");
         return 0;
       }
-    } else if (!(command.kind === "uninstall" && machine)) {
+    } else if (command.kind !== "update" && !(command.kind === "uninstall" && machine)) {
       // Uninstalling on macOS deletes the machine without starting it.
+      // Updating checks npm before it starts the engine, and moves jen's
+      // machine itself, once it has noted the running roots.
       await deps.docker.ensureEngine({ ...engine, start: true });
       if (machine) await upgradeMachine(ctx, machine);
     }
@@ -138,6 +148,14 @@ export async function run(command: Command, deps: Deps): Promise<number> {
         return 0;
       case "uninstall":
         return await uninstall(ctx, { mainPath: deps.mainPath, npm: deps.npm, machine });
+      case "update":
+        return await update(ctx, {
+          mainPath: deps.mainPath,
+          npm: deps.npm,
+          engine: (start) => deps.docker.ensureEngine({ ...engine, start }),
+          handOff: deps.handOff,
+          machine,
+        });
       case "open":
         await openRoot(ctx, command.name, deps.open);
         return 0;
@@ -226,6 +244,15 @@ export async function start(): Promise<void> {
     interrupt: interrupt.signal,
     mainPath: fileURLToPath(import.meta.url),
     npm: runProcess,
+    handOff: (entry) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [entry, "update"], { stdio: "inherit" });
+        child.on("error", (error) => {
+          process.stderr.write(`jen: couldn't run ${entry}: ${error.message}\n`);
+          resolve(1);
+        });
+        child.on("exit", (code, signal) => resolve(code ?? (signal === "SIGINT" ? 130 : 1)));
+      }),
   });
   process.exitCode = code;
   // An open stream or a keep-alive connection would hold the process.

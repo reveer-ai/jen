@@ -4,16 +4,13 @@
 // runtime, which is removed too, so it works when one can't start. On macOS it
 // deletes jen's machine instead, which holds all of it, without starting it.
 
-import { realpathSync } from "node:fs";
-import { join, sep } from "node:path";
 import type { Runner } from "./docker.ts";
 import type { Machine } from "./machine.ts";
+import { installedWithNpm, PACKAGE } from "./npm.ts";
 import type { Context } from "./runtime.ts";
 import { IMAGE_KEYS, Refusal, REGISTRY, registryRepository, runtimeContainer } from "./settings.ts";
 
 export const QUESTION = "this deletes every agent's conversation and files, and can't be undone. Continue? [y/N] ";
-// The package's name on npm.
-const PACKAGE = "jen-ai";
 
 // The exit code: 0 once everything is removed, 1 when the user declined or a
 // step failed.
@@ -99,17 +96,4 @@ async function removeFromDocker(ctx: Context, step: (what: string, act: () => Pr
   }
 
   ctx.print(`removed ${agents === 1 ? "1 agent" : `${agents} agents`} with their conversations and files, the runtime, the settings${images.length ? ` and the images ${images.join(", ")}` : ""}.`);
-}
-
-// Whether the running main.ts, or the package's main.js, is inside the
-// global npm folder's package.
-async function installedWithNpm(mainPath: string, npm: Runner): Promise<boolean> {
-  const output = await npm("npm", ["root", "-g"]);
-  if (output.code !== 0) return false;
-  try {
-    const root = realpathSync(output.stdout.trim());
-    return realpathSync(mainPath).startsWith(join(root, PACKAGE) + sep);
-  } catch {
-    return false;
-  }
 }
