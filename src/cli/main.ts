@@ -179,6 +179,10 @@ function terminal(lead: () => void): Terminal {
     const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
     try {
       return await rl.question(question);
+    } catch (error) {
+      // Ctrl-C, after which readline has ended the line.
+      if ((error as { code?: string }).code === "ABORT_ERR") process.exit(130);
+      throw error;
     } finally {
       rl.close();
     }
@@ -217,13 +221,15 @@ function terminal(lead: () => void): Terminal {
 export async function start(): Promise<void> {
   // In a terminal, a blank line sets jen's output apart from the command
   // typed above it, written with the first output so the two arrive
-  // together, and another from the next prompt, however jen exits.
+  // together, and another from the next prompt, however jen exits, unless
+  // a jen it handed off to wrote that.
   let led = !process.stderr.isTTY;
+  let handedOff = false;
   const lead = () => {
     if (led) return;
     led = true;
     process.stderr.write("\n");
-    process.on("exit", () => process.stderr.write("\n"));
+    process.on("exit", () => handedOff || process.stderr.write("\n"));
   };
   const interrupt = new AbortController();
   const command = parse(process.argv.slice(2));
@@ -246,6 +252,7 @@ export async function start(): Promise<void> {
     npm: runProcess,
     handOff: (entry) =>
       new Promise((resolve) => {
+        handedOff = true;
         const child = spawn(process.execPath, [entry, "update"], { stdio: "inherit" });
         child.on("error", (error) => {
           process.stderr.write(`jen: couldn't run ${entry}: ${error.message}\n`);

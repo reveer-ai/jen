@@ -125,6 +125,16 @@ describe("finishing, on the latest release", () => {
     expect(out).toEqual([`jen is up to date, at ${V}.`]);
   });
 
+  test("with the engine down, it starts it and finishes", async () => {
+    const { ctx, docker, deps, out } = await setup({ latest: V });
+    docker.reachable = false;
+    docker.startable = true;
+    expect(await update(ctx, deps)).toBe(0);
+    expect(docker.calls[0]).toBe("ensureEngine");
+    expect(docker.reachable).toBe(true);
+    expect(out).toEqual([`jen is up to date, at ${V}.`]);
+  });
+
   test("on a Mac, an outdated machine is restarted after the running roots are noted, and they start again", async () => {
     const { ctx, api, deps, out } = await setup({ latest: V });
     const home = api.add({ name: "home" });
@@ -210,6 +220,14 @@ describe("installing, on an older release", () => {
     expect(asked).toEqual([{ question: `updating to jen ${LATEST} stops @home, which is working, and ends any command it's running. It starts again on ${LATEST}. Continue? [y/N] `, hidden: false }]);
     expect(calls.at(-1)).toEqual(["install", "-g", `jen-ai@${LATEST}`]);
     expect(handedOff).toHaveLength(1);
+  });
+
+  test("a working sub-agent is not asked about, only its root", async () => {
+    const { ctx, api, deps, asked } = await setup({ answers: ["y"] });
+    const home = api.add({ name: "home" });
+    api.working.add(api.add({ parent: home.id }).id);
+    expect(await update(ctx, deps)).toBe(7);
+    expect(asked).toEqual([]);
   });
 
   test("several working roots are named together", async () => {
