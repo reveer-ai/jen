@@ -46,7 +46,7 @@ test("the version is written into cli/release.js, which the command reads it fro
 
 test("the compiled command runs from node as jen", () => {
   const help = spawnSync(process.execPath, [join(out, "cli", "jen.js"), "help"], { encoding: "utf8" });
-  expect([help.status, help.stdout]).toMatchObject([0, expect.stringMatching(/^jen runs your agents\./)]);
+  expect([help.status, help.stdout]).toMatchObject([0, expect.stringMatching(/^  jen new <name> /)]);
 });
 
 test.each([undefined, "", "1.2", "v1.2.3", "1.2.3-beta.1", "01.2.3", "1.2.3 "])("the version %j is refused", (version) => {

@@ -13,9 +13,9 @@ const result = (callId: string, output: string): Item => ({ type: "tool_result",
 let runtime: FakeRuntime;
 afterEach(() => runtime?.close());
 
-// A root named home, and a follow of query to it, with everything it wrote in
-// order. turn is what the root does once the query arrives.
-async function setup(query: string, turn: (id: string) => void | Promise<void>, { state = "running" as "running" | "stopped", history = [] as Item[][] } = {}) {
+// A root named home, and a follow of message to it, with everything it wrote
+// in order. turn is what the root does once the message arrives.
+async function setup(message: string, turn: (id: string) => void | Promise<void>, { state = "running" as "running" | "stopped", history = [] as Item[][] } = {}) {
   runtime = new FakeRuntime();
   const port = await runtime.listen();
   const root = runtime.add({ name: "home", state });
@@ -29,7 +29,7 @@ async function setup(query: string, turn: (id: string) => void | Promise<void>, 
   const options: FollowOptions = {
     api: new Api(`http://127.0.0.1:${port}`, runtime.token),
     root: { ...root, name: "home" },
-    query,
+    message,
     say: (line) => log.push(`err ${line}`),
     write: (text) => log.push(`out ${text}`),
     columns: 40,
@@ -64,7 +64,7 @@ test("a stopped root is started, and its reply still arrives", async () => {
   expect(log).toEqual(["out hello\n"]);
 });
 
-test("nothing from history is written, even a query with the same text", async () => {
+test("nothing from history is written, even a message with the same text", async () => {
   const { log, run } = await setup("again", (id) => runtime.save(id, [assistant("second")]), {
     history: [[owner("again")], [call("c0", "run_command", { command: "old" })], [result("c0", "x")], [assistant("first")]],
   });
@@ -174,7 +174,7 @@ test("a stream cut mid-turn resumes after the last item, repeating no line", asy
   expect(runtime.opened).toEqual([undefined, "2"]);
 });
 
-test("a runtime that's unreachable for a while is waited for, and the query carries on", async () => {
+test("a runtime that's unreachable for a while is waited for, and the follow carries on", async () => {
   let resolveDown!: () => void;
   const down = new Promise<void>((resolve) => (resolveDown = resolve));
   const { log, run, port } = await setup("work", async (id) => {
@@ -200,7 +200,7 @@ test("a root that stops before replying exits 1 saying so", async () => {
     runtime.cut(id);
   });
   expect(await run()).toBe(1);
-  expect(log).toEqual(["err → run_command make", "err @home stopped before it replied. Its conversation is kept: send it another query to start it again."]);
+  expect(log).toEqual(["err → run_command make", "err @home stopped before it replied. Its conversation is kept: send it another message to start it again."]);
 });
 
 test("Ctrl-C exits 130 saying the root is still working, and neither stops nor messages it", async () => {
@@ -224,7 +224,7 @@ test("a root that gives up on its model ends the wait with its notice, whole, an
   expect(log).toEqual(["err ! 401 Incorrect API key provided", `err ! ${notice}`]);
 });
 
-test("a notice that the root gave up before the query is history, and the reply to the query still arrives", async () => {
+test("a notice that the root gave up before the message is history, and the reply to the message still arrives", async () => {
   const { root, log, options } = await setup("try again", (id) => runtime.save(id, [assistant("Working now.")]), { history: [[owner("hello")]] });
   runtime.gaveUp.set(root.id, "My model is failing, so I've stopped working. Error: timeout. Message me to try again.");
   runtime.onMessage = (id, text) => {
@@ -236,7 +236,7 @@ test("a notice that the root gave up before the query is history, and the reply 
   expect(log).toEqual(["out Working now.\n"]);
 });
 
-test("Ctrl-C before the query is sent says nothing was sent, and neither starts nor messages the root", async () => {
+test("Ctrl-C before the message is sent says nothing was sent, and neither starts nor messages the root", async () => {
   const { log, run, interrupt } = await setup("work", () => {}, { state: "stopped" });
   interrupt.abort();
   expect(await run()).toBe(130);

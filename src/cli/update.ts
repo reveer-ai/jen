@@ -8,10 +8,11 @@
 // hand finishes the same way.
 
 import { dirname, extname, join } from "node:path";
-import { Api, type Agent } from "./api.ts";
+import { Api } from "./api.ts";
 import type { Runner } from "./docker.ts";
 import type { Machine } from "./machine.ts";
 import { installedWithNpm, PACKAGE } from "./npm.ts";
+import { roots, type Root } from "./roots.ts";
 import { ensureRuntime, upgradeMachine, type Context } from "./runtime.ts";
 import { Refusal, runningRuntime } from "./settings.ts";
 
@@ -37,7 +38,7 @@ export async function update(ctx: Context, deps: UpdateDeps): Promise<number> {
   const { version } = ctx.names;
   if (version === undefined) throw new Refusal("jen runs from a checkout here, so update it there: git pull, then rebuild the images.");
   if (!(await installedWithNpm(deps.mainPath, deps.npm))) {
-    throw new Refusal("the jen command wasn't installed with npm install -g, so update it the way it was installed.");
+    throw new Refusal("the jen command wasn't installed with npm install -g, so jen update can't update it. Run through npx, as it most likely is, get the latest with: npx jen-ai@latest");
   }
   const latest = await npm(deps.npm, ["view", PACKAGE, "version"]);
   if (latest === version) {
@@ -48,12 +49,12 @@ export async function update(ctx: Context, deps: UpdateDeps): Promise<number> {
   // With the engine down, no root runs, so none is working.
   const working = (await deps.engine(false)) ? await workingRoots(ctx) : [];
   if (working.length > 0) {
-    const roots = list(working.map(label));
+    const named = list(working.map(label));
     const one = working.length === 1;
     if (!ctx.terminal.interactive) {
-      throw new Refusal(`${roots} ${one ? "is" : "are"} working, and updating would stop ${one ? "it" : "them"}, so jen update asks first and needs a terminal. Run it in one, or stop ${one ? "that root" : "those roots"} first.`);
+      throw new Refusal(`${named} ${one ? "is" : "are"} working, and updating would stop ${one ? "it" : "them"}, so jen update asks first and needs a terminal. Run it in one, or stop ${one ? "that root" : "those roots"} first.`);
     }
-    const question = `updating to jen ${latest} stops ${roots}, which ${one ? "is" : "are"} working, and ends any command ${one ? "it's" : "they're"} running. ${one ? "It starts" : "They start"} again on ${latest}. Continue? [y/N] `;
+    const question = `updating to jen ${latest} stops ${named}, which ${one ? "is" : "are"} working, and ends any command ${one ? "it's" : "they're"} running. ${one ? "It starts" : "They start"} again on ${latest}. Continue? [y/N] `;
     const answer = (await ctx.terminal.ask(question)).trim();
     // A blank line between the answer and what follows.
     ctx.say("");
@@ -73,7 +74,7 @@ export async function update(ctx: Context, deps: UpdateDeps): Promise<number> {
 // root that was running before and isn't now.
 async function finish(ctx: Context, machine: Machine | undefined, version: string): Promise<number> {
   const found = await runningRuntime(ctx.docker, ctx.names);
-  const noted = found ? (await new Api(`http://127.0.0.1:${found.port}`, found.token, ctx.fetch).list()).filter((a) => a.parent === null && a.state === "running") : [];
+  const noted = found ? roots(await new Api(`http://127.0.0.1:${found.port}`, found.token, ctx.fetch).list()).filter((a) => a.state === "running") : [];
   if (machine) await upgradeMachine(ctx, machine);
   const api = await ensureRuntime(ctx);
   const now = new Map((await api.list()).map((a) => [a.id, a.state]));
@@ -96,11 +97,11 @@ async function finish(ctx: Context, machine: Machine | undefined, version: strin
 
 // The running roots that are working, as each one's stream first says, or
 // that don't say within WORKING_MS. None when the runtime isn't running.
-async function workingRoots(ctx: Context): Promise<Agent[]> {
+async function workingRoots(ctx: Context): Promise<Root[]> {
   const found = await runningRuntime(ctx.docker, ctx.names);
   if (!found) return [];
   const api = new Api(`http://127.0.0.1:${found.port}`, found.token, ctx.fetch);
-  const running = (await api.list()).filter((a) => a.parent === null && a.state === "running");
+  const running = roots(await api.list()).filter((a) => a.state === "running");
   const working = await Promise.all(running.map((root) => isWorking(ctx, api, root.id)));
   return running.filter((_, i) => working[i]);
 }
@@ -127,6 +128,6 @@ async function npm(run: Runner, args: string[]): Promise<string> {
   return output.stdout.trim();
 }
 
-const label = (root: Agent) => (root.name === null ? root.id : `@${root.name}`);
+const label = (root: Root) => `@${root.name}`;
 
 const list = (items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);

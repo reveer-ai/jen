@@ -97,8 +97,20 @@ describe("finishing, on the latest release", () => {
     expect(stops(api.requests).sort()).toEqual([home, work, old].map((a) => `POST /agents/${a.id}/stop`).sort());
     expect(starts(api.requests).sort()).toEqual([home, work].map((a) => `POST /agents/${a.id}/start`).sort());
     expect([home, work, old, sub].map((a) => api.agents.get(a.id)!.state)).toEqual(["running", "running", "stopped", "stopped"]);
-    expect(err.join("\n")).toMatch(/jen-agent:0\.1\.0 changed, so jen stopped every agent/);
+    expect(err).toEqual(["stopped 2 root agents and everything under them. Each starts again at its next message."]);
     expect(out).toEqual(["started @home and @work again.", `jen is up to date, at ${V}.`]);
+  });
+
+  test("a root without a name isn't started again", async () => {
+    const { ctx, api, docker, deps, out } = await setup({ latest: V });
+    const home = api.add({ name: "home" });
+    const nameless = api.add({ name: null });
+    docker.add({ name: `jen-agent-${home.id}`, image: "sha256:old", labels: { "jen.runtime": "jen", "jen.agent": home.id } });
+    api.requests.length = 0;
+    expect(await update(ctx, deps)).toBe(0);
+    expect(starts(api.requests)).toEqual([`POST /agents/${home.id}/start`]);
+    expect(api.agents.get(nameless.id)!.state).toBe("stopped");
+    expect(out).toEqual(["started @home again.", `jen is up to date, at ${V}.`]);
   });
 
   test("a root that fails to start is reported, and the others still start", async () => {
@@ -168,11 +180,11 @@ describe("installing, on an older release", () => {
     expect(docker.calls).toEqual([]);
   });
 
-  test("installed some other way, it refuses saying to update it that way, and starts no engine", async () => {
+  test("not installed with npm install -g, it refuses naming npx, and starts no engine", async () => {
     const { ctx, deps, calls, docker } = await setup();
     const error = await update(ctx, { ...deps, mainPath: join(dir, "elsewhere", "main.js") }).catch((e) => e);
     expect(error).toBeInstanceOf(Refusal);
-    expect(error.message).toMatch(/wasn't installed with npm install -g, so update it the way it was installed/);
+    expect(error.message).toBe("the jen command wasn't installed with npm install -g, so jen update can't update it. Run through npx, as it most likely is, get the latest with: npx jen-ai@latest");
     expect(calls).toEqual([["root", "-g"]]);
     expect(docker.calls).toEqual([]);
   });
@@ -226,6 +238,13 @@ describe("installing, on an older release", () => {
     const { ctx, api, deps, asked } = await setup({ answers: ["y"] });
     const home = api.add({ name: "home" });
     api.working.add(api.add({ parent: home.id }).id);
+    expect(await update(ctx, deps)).toBe(7);
+    expect(asked).toEqual([]);
+  });
+
+  test("a working root without a name is not waited on or asked about", async () => {
+    const { ctx, api, deps, asked } = await setup();
+    api.working.add(api.add({ name: null }).id);
     expect(await update(ctx, deps)).toBe(7);
     expect(asked).toEqual([]);
   });

@@ -14,31 +14,27 @@ import { fileURLToPath } from "node:url";
 import { ApiError, Unanswered } from "./api.ts";
 import { createDocker, DockerError, EngineError, runProcess, type Docker, type Runner } from "./docker.ts";
 import { Machine } from "./machine.ts";
-import { listRoots, newRoot, openRoot, query, stopRoot } from "./roots.ts";
-import { config, stopAll, upgradeMachine, type Context } from "./runtime.ts";
+import { deleteRoot, listRoots, newRoot, openRoot, send, stopRoot } from "./roots.ts";
+import { setConfig, showConfig, stopAll, upgradeMachine, type Context } from "./runtime.ts";
 import { MissingImage, namesFrom, Refusal, type Terminal } from "./settings.ts";
 import { uninstall } from "./uninstall.ts";
 import { update } from "./update.ts";
 
-export const USAGE = `jen runs your agents.
+export const USAGE = `  jen new <name>            create a root agent named <name>
+  jen @<name> <message>     send <message> to that root, show its progress and print its reply
+  jen @<name> open          open that root's UI in the browser
 
-  jen new <name>          create a root agent named <name>
-  jen @<name> <query>     send <query> to that root, show its progress and print its reply
-  jen @<name> open        open that root's UI in the browser
-  jen list                list the roots and whether each is running
-  jen stop @<name>        stop that root and everything under it
-  jen stop all            stop every agent and the runtime, and on a Mac jen's machine
-  jen config              set the model, the base URL and the model key
-  jen update              update jen to its latest release
-  jen uninstall           delete everything of jen's, then the command itself
-  jen help                show this
+  jen list                  list the roots and whether each is running
+  jen stop @<name>          stop that root and everything under it
+  jen stop all              stop every agent and the runtime, and on a Mac jen's machine
+  jen delete @<name>        delete that root and everything under it, with their conversations and files
 
-to remove jen, run jen uninstall: npm uninstall alone leaves every agent and setting behind.
+  jen config                show jen's settings
+  jen config set            set the model, the base URL and the model key
+  jen update                update jen to its latest release
+  jen uninstall             delete every agent, setting and image of jen's, then jen itself
 
-in zsh, a ? or * in an unquoted query is a pattern, and zsh stops before jen runs
-when no file matches it. To pass them as typed, add this to ~/.zshrc:
-
-  alias jen='noglob jen'`;
+  jen help                  show this`;
 
 export type Command =
   | { kind: "help" }
@@ -47,18 +43,21 @@ export type Command =
   | { kind: "list" }
   | { kind: "stop"; name: string }
   | { kind: "stop-all" }
+  | { kind: "delete"; name: string }
   | { kind: "config" }
+  | { kind: "config-set" }
   | { kind: "uninstall" }
   | { kind: "update" }
   | { kind: "open"; name: string }
-  | { kind: "query"; name: string; text: string };
+  | { kind: "message"; name: string; text: string };
 
 export function parse(args: string[]): Command {
   const [first, ...rest] = args;
   const only = (command: Command) => (rest.length === 0 ? command : { kind: "usage" as const });
   if (first === "help") return only({ kind: "help" });
   if (first === "list") return only({ kind: "list" });
-  if (first === "config") return only({ kind: "config" });
+  if (first === "config" && rest.length === 0) return { kind: "config" };
+  if (first === "config" && rest.length === 1 && rest[0] === "set") return { kind: "config-set" };
   if (first === "uninstall") return only({ kind: "uninstall" });
   if (first === "update") return only({ kind: "update" });
   if (first === "new" && rest.length === 1) return { kind: "new", name: rest[0]! };
@@ -66,10 +65,11 @@ export function parse(args: string[]): Command {
     if (rest[0] === "all") return { kind: "stop-all" };
     if (rest[0]!.startsWith("@") && rest[0]!.length > 1) return { kind: "stop", name: rest[0]!.slice(1) };
   }
+  if (first === "delete" && rest.length === 1 && rest[0]!.startsWith("@") && rest[0]!.length > 1) return { kind: "delete", name: rest[0]!.slice(1) };
   if (first?.startsWith("@") && first.length > 1 && rest.length > 0) {
     const name = first.slice(1);
     if (rest.length === 1 && rest[0] === "open") return { kind: "open", name };
-    return { kind: "query", name, text: rest.join(" ") };
+    return { kind: "message", name, text: rest.join(" ") };
   }
   return { kind: "usage" };
 }
@@ -84,7 +84,7 @@ export interface Deps {
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   columns: number;
-  // Ctrl-C, while a query is followed.
+  // Ctrl-C, while a message is followed.
   interrupt: AbortSignal;
   mainPath: string;
   npm: Runner;
@@ -143,8 +143,13 @@ export async function run(command: Command, deps: Deps): Promise<number> {
       case "stop-all":
         await stopAll(ctx, machine);
         return 0;
+      case "delete":
+        return await deleteRoot(ctx, command.name);
       case "config":
-        await config(ctx);
+        await showConfig(ctx);
+        return 0;
+      case "config-set":
+        await setConfig(ctx);
         return 0;
       case "uninstall":
         return await uninstall(ctx, { mainPath: deps.mainPath, npm: deps.npm, machine });
@@ -159,8 +164,8 @@ export async function run(command: Command, deps: Deps): Promise<number> {
       case "open":
         await openRoot(ctx, command.name, deps.open);
         return 0;
-      case "query":
-        return await query(ctx, command.name, command.text, { interrupt: deps.interrupt, columns: deps.columns, write: deps.stdout });
+      case "message":
+        return await send(ctx, command.name, command.text, { interrupt: deps.interrupt, columns: deps.columns, write: deps.stdout });
     }
   } catch (error) {
     if ([Refusal, MissingImage, EngineError, ApiError, DockerError, Unanswered].some((type) => error instanceof type)) {
@@ -236,8 +241,8 @@ export async function start(): Promise<void> {
   };
   const interrupt = new AbortController();
   const command = parse(process.argv.slice(2));
-  // Only a followed query handles Ctrl-C, by leaving the root working.
-  if (command.kind === "query") process.on("SIGINT", () => interrupt.abort());
+  // Only a followed message handles Ctrl-C, by leaving the root working.
+  if (command.kind === "message") process.on("SIGINT", () => interrupt.abort());
   const machine = process.platform === "darwin" ? new Machine(namesFrom(process.env).name) : undefined;
   const code = await run(command, {
     docker: createDocker(runProcess, machine),

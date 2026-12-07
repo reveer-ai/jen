@@ -157,5 +157,12 @@ test("run through npm link from a checkout, the checkout is left and jen says ho
   const { calls, npm } = stubNpm(root);
   expect(await uninstall(ctx, { mainPath: linked, npm })).toBe(0);
   expect(calls).toEqual([["root", "-g"]]);
-  expect(out.at(-1)).toMatch(/wasn't installed with npm install -g.*npm unlink -g jen/);
+  expect(out.at(-1)).toBe("the jen command itself runs from a checkout, which is left as it is. If it's linked with npm link, remove the link with: npm unlink -g jen");
+});
+
+test("an installed jen not installed with npm install -g names npx as the likely case", async () => {
+  const h = await harness({ answers: ["y"], version: "0.1.1" });
+  close = () => h.api.close();
+  expect(await uninstall(h.ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
+  expect(h.out.at(-1)).toBe("the jen command itself wasn't installed with npm install -g. Run through npx, as it most likely is, nothing of it is left to remove.");
 });

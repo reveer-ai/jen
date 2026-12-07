@@ -7,6 +7,8 @@ import { EngineError, type Runner } from "./docker.ts";
 import { harness, SETTINGS } from "./harness.ts";
 import { DOCKER_CONFIG_JSON, Machine, machineFiles, PLATFORM_PACKAGE, START_MS, type MachineHost } from "./machine.ts";
 import { parse, run, type Deps } from "./main.ts";
+import { ensureRuntime, upgradeMachine } from "./runtime.ts";
+import { IMAGE_KEYS, namesFrom } from "./settings.ts";
 import { QUESTION } from "./uninstall.ts";
 
 let dir: string;
@@ -350,7 +352,7 @@ describe("jen on a Mac", () => {
     const { d, err, h, m } = await onMac({ arm64: false });
     close = () => h.api.close();
     for (const args of [["list"], ["new", "home"], ["stop", "all"], ["uninstall"]]) expect(await run(parse(args), d)).toBe(1);
-    expect(new Set(err)).toEqual(new Set(["jen: jen needs a Mac with Apple silicon, and this one has an Intel processor.\n"]));
+    expect(new Set(err)).toEqual(new Set(["jen: jen runs only on Macs with Apple silicon, not Intel.\n"]));
     expect(h.docker.calls).toEqual([]);
     expect(m.launches).toEqual([]);
   });
@@ -376,20 +378,52 @@ describe("jen on a Mac", () => {
     expect(await m.machine.launcher()).toBeUndefined();
   });
 
-  test("a machine on another system is restarted on the package's, stopping every agent first", async () => {
+  test("a machine on another system is restarted on the package's, stopping every agent first through the runtime as it is", async () => {
     const { d, err, h, m } = await onMac();
     close = () => h.api.close();
     await m.machine.ensure(m.options);
     expect(await run(parse(["new", "home"]), d)).toBe(0);
     const before = m.launcher!.pid;
     writeFileSync(join(m.pkg.system, "version"), "b2\n");
+    // The new version's runtime image, which the runtime isn't on.
+    h.docker.build("jen-runtime");
+    // Whether the machine had been stopped each time a runtime started.
+    const started: boolean[] = [];
+    const onRuntime = h.docker.onRuntime;
+    h.docker.onRuntime = (container, asked) => (started.push(m.signals.some(([pid]) => pid === before)), onRuntime(container, asked));
     expect(await run(parse(["list"]), d)).toBe(0);
-    expect(err).toEqual(["jen's machine has a new version, so jen is restarting it on that.\n", "stopped 1 root agent and everything under it. Each starts again at its next message.\n", "starting jen's machine...\n"]);
+    expect(err).toEqual(["updating jen's machine...\n", "stopped 1 root agent and everything under it. Each starts again at its next message.\n", "starting jen's machine...\n"]);
+    expect(started).toEqual([true]);
     expect(m.signals).toContainEqual([before, "SIGTERM"]);
     expect(m.launches).toHaveLength(2);
     expect(readFileSync(join(m.machine.folder, "version"), "utf8")).toBe("b2\n");
     expect(await m.machine.outdated()).toBe(false);
     expect([...h.api.agents.values()].map((a) => a.state)).toEqual(["stopped"]);
+  });
+
+  test("an upgrade says each step once, in order, and pulls only once the machine has started again", async () => {
+    const { h, m } = await onMac({}, { version: "0.1.0" });
+    close = () => h.api.close();
+    await m.machine.ensure(m.options);
+    const old = { ...h.ctx, machine: m.machine, sleep: m.options.sleep, now: m.options.now };
+    await ensureRuntime(old);
+    h.api.add({ name: "home" });
+    // 0.2.0 installed over it, with a machine of its own.
+    const ctx = { ...old, names: namesFrom({}, "0.2.0") };
+    for (const key of IMAGE_KEYS) h.docker.registry.add(ctx.names[key]);
+    writeFileSync(join(m.pkg.system, "version"), "b2\n");
+    h.err.length = 0;
+    h.docker.calls.length = 0;
+    await upgradeMachine(ctx, m.machine);
+    expect(h.docker.calls).not.toContain("pull");
+    expect(h.docker.calls).not.toContain("run");
+    await ensureRuntime(ctx);
+    expect(h.err).toEqual([
+      "updating jen's machine...",
+      "stopped 1 root agent and everything under it. Each starts again at its next message.",
+      "starting jen's machine...",
+      "pulling images: runtime, agent, workspace...",
+    ]);
   });
 
   test("the runtime is published on a port the Mac has free, not a saved one something on the Mac holds, which hears nothing", async () => {

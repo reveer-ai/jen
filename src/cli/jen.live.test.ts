@@ -3,14 +3,16 @@
 // of the user's jen. On macOS, its engine is a machine of its own, started
 // from the checkout's dist/machine/, which npm run build:machine writes. It
 // builds and packs the package at a test version, with the platform package on
-// macOS, and installs it globally into a temporary npm prefix. It sets the settings with
-// jen config, creates a root, gets a reply and a tool call's progress line,
-// opens the UI with no browser and fetches its page, lists, updates to a later
-// test version from a stand-in npm registry of its own with the root running,
-// gets a reply on it, stops the root, stops everything and uninstalls, then
-// finds nothing of its runtime left and the package gone from the prefix. jen config and jen uninstall ask in a
-// terminal, so they run in-process, from source, with a scripted one; every
-// other command runs as the installed jen. Its image names are overridden, so
+// macOS, and installs it globally into a temporary npm prefix. It sets the
+// settings with jen config set and reads them with jen config, creates a root,
+// gets a reply and a tool call's progress line, opens the UI with no browser
+// and fetches its page, lists, deletes a second root with a sub-agent, updates
+// to a later test version from a stand-in npm registry of its own with the
+// root running, gets a reply on it, stops the root, stops everything and
+// uninstalls, then finds nothing of its runtime left and the package gone from
+// the prefix. jen config set, jen delete and jen uninstall ask in a terminal,
+// so they run in-process, from source, with a scripted one; every other
+// command runs as the installed jen. Its image names are overridden, so
 // it pulls nothing. Skipped when the key or model is missing; with them set, a
 // missing Docker, or on macOS a machine that isn't built, fails the check.
 
@@ -119,6 +121,16 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     };
     return { code: await run(parse(args), deps), stdout: out.join(""), stderr: err.join("") };
   };
+  // The runtime's API as the owner, with the token jen started it with.
+  const owner = async (path: string) => {
+    const port = docker(["port", `${name}-runtime`, "8080/tcp"]).trim().split(":").at(-1);
+    const token = JSON.parse(docker(["inspect", "-f", "{{json .Config.Env}}", `${name}-runtime`]))
+      .find((e: string) => e.startsWith("JEN_OWNER_TOKEN="))
+      .slice("JEN_OWNER_TOKEN=".length);
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { id: string; parent: string | null; name: string | null }[];
+  };
   const left = () => ({
     containers: docker(["ps", "-aq", "--filter", `label=jen.runtime=${name}`]).trim() + docker(["ps", "-aq", "--filter", `name=^${name}-runtime$`]).trim(),
     volumes: docker(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).trim(),
@@ -135,12 +147,14 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
       docker(["build", "-q", "--target", target, "-t", `jen-${target}`, checkout], 300_000);
       docker(["tag", `jen-${target}`, image]);
     }
-    const configured = await scripted(["config"], [model!, baseURL, apiKey!]);
+    const configured = await scripted(["config", "set"], [model!, baseURL, apiKey!]);
     expect(configured, configured.stderr).toMatchObject({ code: 0 });
     expect(docker(["volume", "inspect", "-f", "{{json .Labels}}", `${name}-settings`]).trim()).toBe(JSON.stringify({ "jen.runtime": name, "jen.settings": "" }));
+    const shown = await jen(["config"]);
+    expect(shown, shown.stderr).toMatchObject({ code: 0, stdout: `model      ${model}\nbase URL   ${baseURL}\nmodel key  …${apiKey!.slice(-4)}\nversion    ${VERSION}\n` });
 
     const created = await jen(["new", "live"]);
-    expect(created, created.stderr).toMatchObject({ code: 0, stdout: "created @live. Talk to it with: jen @live <query>\n" });
+    expect(created, created.stderr).toMatchObject({ code: 0, stdout: "created @live. Message it with: jen @live <message>\n" });
     expect((await jen(["new", "live"])).code).toBe(1);
 
     const heron = await jen(["@live", "Reply with just the word heron."]);
@@ -154,7 +168,7 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     expect(command.code, command.stderr).toBe(0);
     expect(command.stderr).toMatch(/^→ run_command /m);
     expect(command.stdout).toMatch(/linux/i);
-    // Nothing of the first query's turn is written again.
+    // Nothing of the first message's turn is written again.
     expect(command.stdout).not.toMatch(/heron/i);
 
     const opened = await jen(["@live", "open"]);
@@ -165,6 +179,24 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toMatch(/^text\/html/);
 
+    expect(await jen(["list"])).toMatchObject({ code: 0, stdout: "@live  running\n" });
+
+    // A second root with a sub-agent, deleted with everything under it.
+    expect((await jen(["new", "doomed"])).code).toBe(0);
+    const spawned = await jen(["@doomed", "Call spawn_agent once, then reply with just the word done. Don't message the sub-agent."]);
+    expect(spawned.code, spawned.stderr).toBe(0);
+    const tree = await owner("/agents");
+    const doomed = tree.find((a) => a.parent === null && a.name === "doomed")!;
+    const under = tree.filter((a) => a.parent === doomed.id).map((a) => a.id);
+    expect(under).toHaveLength(1);
+    const deleted = await scripted(["delete", "@doomed"], ["y"]);
+    expect(deleted, deleted.stderr).toMatchObject({ code: 0, stdout: "deleted @doomed and everything under it.\n" });
+    const ids = (await owner("/agents")).map((a) => a.id);
+    for (const id of [doomed.id, ...under]) {
+      expect(ids).not.toContain(id);
+      expect(docker(["volume", "ls", "-q", "--filter", `label=jen.workspace=${id}`]).trim()).toBe("");
+      expect(docker(["volume", "ls", "-q", "--filter", `label=jen.agent=${id}`]).trim()).toBe("");
+    }
     expect(await jen(["list"])).toMatchObject({ code: 0, stdout: "@live  running\n" });
 
     // npm in the check's prefix, reaching only the stand-in registry, whose
