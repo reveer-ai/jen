@@ -33,8 +33,8 @@ try {
   fail(error instanceof Error ? error.message : String(error));
 }
 
-// Reports to each parent a sub-agent whose restarts ran out.
-runtime.watch((error) => process.stderr.write(`jen-runtime: a crashed agent wasn't reported: ${error instanceof Error ? error.message : String(error)}\n`));
+// Removes workspaces left running when an agent's restarts run out.
+runtime.watch((error) => process.stderr.write(`jen-runtime: workspace cleanup after an agent exit failed: ${error instanceof Error ? error.message : String(error)}\n`));
 
 // Every interface, so docker run -p can reach it.
 createRuntimeServer({

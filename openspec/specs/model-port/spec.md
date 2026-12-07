@@ -56,11 +56,15 @@ A scripted model SHALL fail when it is called after its last turn has been retur
 - **THEN** the call fails with an error saying the script is exhausted
 
 ### Requirement: A received message names its sender
-A message the agent receives SHALL be a user message carrying `from`, the sender's agent ID, `owner` or `runtime`. The agent's own messages SHALL be assistant messages with no `from`.
+A message the agent receives SHALL be a user message carrying `from`: the sender's agent ID, one of the agent's job IDs, `owner` or `runtime`. The agent's own messages SHALL be assistant messages with no `from`.
 
 #### Scenario: Message from a parent
 - **WHEN** an agent receives "check the logs" from `owner`
 - **THEN** the conversation holds `{"type": "message", "role": "user", "from": "owner", "text": "check the logs"}`
+
+#### Scenario: Message from a job
+- **WHEN** an agent's `job-1` ends
+- **THEN** the conversation holds a user message whose `from` is `job-1`
 
 ### Requirement: A model call carries system instructions
 A model call SHALL take system instructions as text alongside the conversation and tools. A scripted model SHALL record the instructions it received on each call.

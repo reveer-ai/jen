@@ -5,11 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { openStore, type Store } from "./store.ts";
+
 import type { Item, Json, Model } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, type AgentOptions, type Tool } from "./loop.ts";
-import { createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
+import { createReaderServer, createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
 import { PAGE, TEXTBOX } from "./ui.ts";
+
+// A synced event at seq, saying whether the agent is working.
+const syncedWith = (seq: number, working: boolean) => ({ event: "synced", data: JSON.stringify({ seq, working }) });
+// A synced event at seq, whether or not the agent is working.
+const syncedAt = (seq: number) => ({ event: "synced", data: expect.stringMatching(new RegExp(`^\\{"seq":${seq},"working":(true|false)\\}$`)) });
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
@@ -136,6 +142,63 @@ describe("every request carries the agent's token", () => {
   });
 });
 
+describe("the runtime's nudge checks on owed sub-agents now", () => {
+  test("POST /check answers 202 and runs a check at once, not a minute later", async () => {
+    store.owe("a1a1a1a1a1a1");
+    const asked: string[][] = [];
+    await serve(new ScriptedModel([]), { later: Infinity, unreachable: async (ids) => (asked.push([...ids]), []) });
+    await agent.idle();
+    expect(asked).toHaveLength(1);
+    const res = await fetch(`${base}/check`, { method: "POST", headers: auth });
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+  });
+
+  test("a nudge without the token is refused", async () => {
+    await serve(new ScriptedModel([]));
+    expect((await fetch(`${base}/check`, { method: "POST" })).status).toBe(401);
+  });
+});
+
+describe("a stopped agent's reader serves its conversation and nothing else", () => {
+  async function serveReader(idle?: { idleMs: number; onIdle: () => void }) {
+    server = createReaderServer({ store, token, ...idle });
+    await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  test("it pages the conversation with the token, and changes nothing", async () => {
+    store.save([user("go"), assistant("working on it")]);
+    store.owe("a1a1a1a1a1a1");
+    store.queue("partial");
+    await serveReader();
+    const res = await fetch(`${base}/conversation?limit=1`, { headers: auth });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items: [{ seq: 2, item: assistant("working on it") }] });
+    expect((await fetch(`${base}/conversation`)).status).toBe(401);
+    expect(store.owed()).toEqual([{ id: "a1a1a1a1a1a1" }]);
+    expect(store.outbox().map((r) => r.text)).toEqual(["partial"]);
+  });
+
+  test("it ends once nothing has been read for a while, each request putting that off", async () => {
+    let ended = 0;
+    await serveReader({ idleMs: 150, onIdle: () => ended++ });
+    for (let i = 0; i < 3; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect((await fetch(`${base}/conversation`, { headers: auth })).status).toBe(200);
+    }
+    expect(ended).toBe(0);
+    await vi.waitFor(() => expect(ended).toBe(1));
+  });
+
+  test.each([["POST", "/messages"], ["GET", "/events"], ["POST", "/check"], ["GET", "/ui"]])("%s %s gets 404", async (method, path) => {
+    await serveReader();
+    const res = await fetch(`${base}${path}`, { method, headers: sender, ...(method === "POST" ? { body: JSON.stringify({ text: "hi" }) } : {}) });
+    expect(res.status).toBe(404);
+    expect(store.inbox()).toEqual([]);
+  });
+});
+
 describe("sending a message puts it in the inbox", () => {
   test("a message to an idle agent gets 202 with no reply, and the agent works on it", async () => {
     await serve(new ScriptedModel([[assistant("hi")]]));
@@ -200,13 +263,13 @@ describe("every message carries its sender", () => {
     expect((await stream.items(1))[0]!.item).toEqual({ type: "message", role: "user", from: "a1b2c3d4e5f6", text: "hello" });
   });
 
-  test("an urgent message is saved as urgent", async () => {
+  test("an old urgent field is ignored: the message is saved as any other", async () => {
     await serve({ next: () => new Promise(() => {}) }, { wake: "w1" });
-    await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: true }) });
+    expect((await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: true }) })).status).toBe(202);
     await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "later" }) });
     // The first message ended the hold and was delivered; the second waits.
     expect(store.load()).toEqual([user("stop")]);
-    expect(store.inbox()).toEqual([{ from: "owner", text: "later", urgent: false }]);
+    expect(store.inbox()).toEqual([{ from: "owner", text: "later" }]);
   });
 });
 
@@ -230,6 +293,17 @@ describe("an invalid message is rejected", () => {
     expect(store.load()).toEqual([]);
   });
 
+  test("a working that isn't a boolean gets 400 and changes nothing; true is kept with the message", async () => {
+    await serve(stalled, { wake: "w1" });
+    const bad = await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "391", working: "yes" }) });
+    expect(bad.status).toBe(400);
+    unchanged();
+    const from = { ...auth, "Jen-From": "a1b2c3d4e5f6" };
+    await fetch(`${base}/messages`, { method: "POST", headers: from, body: JSON.stringify({ text: "a", working: false }) });
+    await fetch(`${base}/messages`, { method: "POST", headers: from, body: JSON.stringify({ text: "b", working: true }) });
+    expect(store.inbox().slice(-1)).toEqual([{ from: "a1b2c3d4e5f6", text: "b", working: true }]);
+  });
+
   test("a body that isn't JSON gets 400 and changes nothing", async () => {
     await serve(stalled);
     const res = await fetch(`${base}/messages`, { method: "POST", headers: sender, body: "hello" });
@@ -238,11 +312,10 @@ describe("an invalid message is rejected", () => {
     unchanged();
   });
 
-  test("an urgent that isn't a boolean gets 400 and changes nothing", async () => {
+  test("an urgent that isn't a boolean is no longer read, so it gets 202", async () => {
     await serve(stalled);
     const res = await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: "yes" }) });
-    expect(res.status).toBe(400);
-    unchanged();
+    expect(res.status).toBe(202);
   });
 
   test("a body over 1 MiB gets 413, declared or chunked, and changes nothing", async () => {
@@ -292,8 +365,10 @@ describe("the event stream sends the conversation", () => {
   test("an empty conversation sends no items until a message is delivered", async () => {
     await serve(new ScriptedModel([[assistant("hi")]]));
     const stream = await openEvents();
-    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 0 }) });
+    expect(await stream.next()).toEqual(syncedWith(0, false));
     await post("hello");
+    // A message makes the agent working at once, before it's delivered.
+    expect(await stream.next()).toEqual(syncedWith(0, true));
     // The next event is the message's, so no item came before it.
     expect(await stream.next()).toEqual({ id: "1", event: "item", data: JSON.stringify(user("hello")) });
   });
@@ -376,7 +451,7 @@ describe("the event stream sends only saved items, each as it's saved", () => {
 });
 
 describe("the event stream says when it has caught up", () => {
-  const synced = (seq: number) => ({ event: "synced", data: JSON.stringify({ seq }) });
+  const synced = syncedAt;
   const item = (seq: number, value: Item) => ({ id: String(seq), event: "item", data: JSON.stringify(value) });
 
   test("on history of four items: the four, then synced with seq 4", async () => {
@@ -398,19 +473,21 @@ describe("the event stream says when it has caught up", () => {
     const lookup: Tool = { name: "lookup", description: "", inputSchema: { type: "object" }, run: () => new Promise((resolve) => (finish = resolve)) };
     await serve(new ScriptedModel([[assistant("checking"), call("c1", "lookup")], [assistant("42")]]), { tools: [lookup] });
     const stream = await openEvents();
-    expect(await stream.next()).toEqual(synced(0));
+    expect(await stream.next()).toEqual(syncedWith(0, false));
     await post("what is a?");
+    expect(await stream.next()).toEqual(syncedWith(0, true));
     expect(await stream.next()).toEqual(item(1, user("what is a?")));
-    expect(await stream.next()).toEqual(synced(1));
+    expect(await stream.next()).toEqual(syncedWith(1, true));
     expect(await stream.next()).toEqual(item(2, assistant("checking")));
     expect(await stream.next()).toEqual(item(3, call("c1", "lookup")));
-    expect(await stream.next()).toEqual(synced(3));
+    expect(await stream.next()).toEqual(syncedWith(3, true));
     await vi.waitFor(() => expect(finish).toBeDefined());
     finish("42");
     expect(await stream.next()).toEqual(item(4, result("c1", "42")));
-    expect(await stream.next()).toEqual(synced(4));
+    expect(await stream.next()).toEqual(syncedWith(4, true));
     expect(await stream.next()).toEqual(item(5, assistant("42")));
-    expect(await stream.next()).toEqual(synced(5));
+    // The turn has ended: the agent is no longer working.
+    expect(await stream.next()).toEqual(syncedWith(5, false));
   });
 
   test("resuming with Last-Event-ID: 2 on four items: items 3 and 4, then synced with seq 4", async () => {
@@ -427,10 +504,11 @@ describe("model failures are sent as error events", () => {
     const model = flaky([[assistant("hi")]]);
     await serve(model, { delays: [0] });
     const stream = await openEvents();
-    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 0 }) });
+    expect(await stream.next()).toEqual(syncedAt(0));
     await post("hello");
+    expect(await stream.next()).toEqual(syncedWith(0, true));
     expect(await stream.next()).toEqual({ id: "1", event: "item", data: JSON.stringify(user("hello")) });
-    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 1 }) });
+    expect(await stream.next()).toEqual(syncedAt(1));
     expect(await stream.next()).toEqual({ event: "error", data: JSON.stringify({ message: "model unreachable" }) });
     expect(await stream.next()).toEqual({ event: "error", data: JSON.stringify({ message: "model unreachable" }) });
     await agent.idle();
@@ -448,7 +526,7 @@ describe("a root agent that gave up tells every watcher", () => {
     await post("hello");
     await agent.idle();
     await open.items(1);
-    expect(await open.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 1 }) });
+    expect(await open.next()).toEqual(syncedAt(1));
     expect(await open.next()).toEqual({ event: "error", data: JSON.stringify({ message: "model unreachable" }) });
     expect(await open.next()).toEqual({ event: "error", data: JSON.stringify({ message: notice, gaveUp: true }) });
 
@@ -456,7 +534,7 @@ describe("a root agent that gave up tells every watcher", () => {
     expect(await late.next()).toMatchObject({ id: "1", event: "item" });
     expect(await late.next()).toEqual({ event: "error", data: JSON.stringify({ message: notice, gaveUp: true }) });
     // The notice is part of what the stream had to send when it opened.
-    expect(await late.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 1 }) });
+    expect(await late.next()).toEqual(syncedAt(1));
   });
 
   test("after the agent recovers, a new stream gets no notice", async () => {
@@ -472,7 +550,7 @@ describe("a root agent that gave up tells every watcher", () => {
 
     const stream = await openEvents();
     expect((await stream.items(3)).map((e) => e.item)).toEqual([user("hello"), user("try again"), assistant("back")]);
-    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 3 }) });
+    expect(await stream.next()).toEqual(syncedAt(3));
     // Nothing else is waiting: the next event is the keepalive.
     vi.advanceTimersByTime(15_000);
     expect(await stream.next()).toEqual({ comment: "keepalive" });
@@ -482,10 +560,10 @@ describe("a root agent that gave up tells every watcher", () => {
 test("a sub-agent's notice that its reply couldn't be sent isn't marked as giving up", async () => {
   await serve(new ScriptedModel([[assistant("done")]]), { delays: [], post: () => Promise.reject(new Error("parent unreachable")) });
   const stream = await openEvents();
-  expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 0 }) });
+  expect(await stream.next()).toEqual(syncedAt(0));
   await post("hello");
   await stream.items(2);
-  expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 2 }) });
+  expect(await stream.next()).toEqual(syncedAt(2));
   const error = await stream.next();
   expect(error.event).toBe("error");
   expect(JSON.parse(error.data!)).toEqual({ message: expect.stringMatching(/couldn't be sent.*parent unreachable/) });
@@ -501,7 +579,7 @@ test("a root that gave up and is messaged again sends no notice to a stream open
   await new Promise((resolve) => setTimeout(resolve, 50));
   const stream = await openEvents();
   await stream.items(2);
-  expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 2 }) });
+  expect(await stream.next()).toEqual(syncedAt(2));
   model.fail = false;
   expect(await stream.next()).toEqual({ id: "3", event: "item", data: JSON.stringify(assistant("back")) });
   await agent.idle();
@@ -556,6 +634,36 @@ describe("a quiet event stream is kept alive", () => {
     expect(await stream.next()).toMatchObject({ event: "synced" });
     vi.advanceTimersByTime(15_000);
     expect(await stream.next()).toEqual({ comment: "keepalive" });
+  });
+});
+
+describe("the agent serves its conversation in pages", () => {
+  const stalled = { next: () => new Promise<Item[]>(() => {}) };
+  const page = async (query = "") => {
+    const res = await fetch(`${base}/conversation${query}`, { headers: auth });
+    return { status: res.status, body: await res.json() };
+  };
+
+  test("the latest items, oldest first, each with its position, and paging back from a position", async () => {
+    store.save([user("1"), assistant("2"), user("3"), assistant("4"), user("5")]);
+    await serve(stalled, { wake: "w1" });
+    const seqs = store.after(0).map((e) => e.seq);
+    expect(await page("?limit=2")).toEqual({ status: 200, body: { items: store.after(0).slice(3) } });
+    expect((await page(`?before=${seqs[3]}&limit=2`)).body.items.map((e: { item: Item }) => e.item)).toEqual([assistant("2"), user("3")]);
+    expect((await page()).body.items).toHaveLength(5);
+  });
+
+  test("a limit or before out of range gets 400", async () => {
+    await serve(stalled);
+    for (const query of ["?limit=500", "?limit=0", "?limit=x", "?before=0", "?before=-1", "?limit=1.5"]) {
+      expect((await page(query)).status, query).toBe(400);
+    }
+    expect((await page("?limit=200")).status).toBe(200);
+  });
+
+  test("it needs the token", async () => {
+    await serve(stalled);
+    expect((await fetch(`${base}/conversation`)).status).toBe(401);
   });
 });
 

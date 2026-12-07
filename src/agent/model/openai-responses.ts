@@ -34,7 +34,7 @@ export class OpenAIResponsesModel implements Model {
         {
           model: this.#model,
           instructions,
-          input: items.map(toInput),
+          input: items.flatMap(toInput),
           tools: tools.map(toFunctionTool),
           store: false,
         },
@@ -54,17 +54,17 @@ export class OpenAIResponsesModel implements Model {
   }
 }
 
-function toInput(item: Item): ResponseInputItem {
+function toInput(item: Item): ResponseInputItem[] {
   switch (item.type) {
     case "message":
-      // A received message names its sender in a header line, unless it has none.
-      return item.role === "user"
-        ? { role: "user", content: item.from === "" ? item.text : `From: ${item.from}\n\n${item.text}` }
-        : { role: "assistant", content: item.text };
+      // A received message names its sender in a header line, unless it has
+      // none. An empty assistant message only marks where a turn ended.
+      if (item.role === "user") return [{ role: "user", content: item.from === "" ? item.text : `From: ${item.from}\n\n${item.text}` }];
+      return item.text === "" ? [] : [{ role: "assistant", content: item.text }];
     case "tool_call":
-      return { type: "function_call", call_id: item.id, name: item.name, arguments: JSON.stringify(item.input) };
+      return [{ type: "function_call", call_id: item.id, name: item.name, arguments: JSON.stringify(item.input) }];
     case "tool_result":
-      return { type: "function_call_output", call_id: item.callId, output: item.output };
+      return [{ type: "function_call_output", call_id: item.callId, output: item.output }];
   }
 }
 

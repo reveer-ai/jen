@@ -1,11 +1,13 @@
 // jen @<name> <query>: sends the query to a root and follows its work on the
 // root's event stream until the reply. Everything the stream sends before its
 // first synced is history, and isn't shown. Progress goes to stderr, one line
-// for each tool call, each message from a sub-agent and each error, and the
-// reply to stdout: the text of the first model response after the query's
-// own message with no tool call, read once a synced says every item saved
-// with it has arrived. A root that gives up on its model ends the wait, with
-// its notice.
+// for each tool call, each message from a sub-agent or job and each error,
+// and the reply to stdout: the text of the first turn end after the query's
+// own message, a model response with no tool call, read once a synced says
+// every item saved with it has arrived. A reply with no text ends it too,
+// saying so on stderr. When that synced says the root is still working,
+// stderr says so, since more replies may follow. A root that gives up on its
+// model ends the wait, with its notice.
 
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
 import { READY_MS } from "./runtime.ts";
@@ -50,9 +52,11 @@ export async function follow(o: FollowOptions): Promise<number> {
   let response = { open: false, text: "", called: false };
   let reply: string | undefined;
   let gaveUp: string | undefined;
+  // Whether the root's last synced said it's working.
+  let working = false;
 
   const end = () => {
-    if (found && response.open && !response.called && response.text.trim() !== "") reply = response.text.trim();
+    if (found && response.open && !response.called) reply = response.text.trim();
     response = { open: false, text: "", called: false };
   };
   const line = (text: string) => o.say(cut(text, o.columns));
@@ -70,6 +74,9 @@ export async function follow(o: FollowOptions): Promise<number> {
       line(`→ ${item.name} ${summary(item.input)}`);
     } else {
       end();
+      // An item after the reply means the root has gone on working, whatever
+      // the last synced said.
+      if (reply !== undefined) working = true;
       if (item.type === "message" && item.role === "user" && item.from !== "owner" && item.from !== "runtime" && item.from !== "") line(`← ${item.from}: ${item.text}`);
     }
   };
@@ -79,6 +86,7 @@ export async function follow(o: FollowOptions): Promise<number> {
       if (!history) onItem(event.item);
     } else if (event.type === "synced") {
       last = event.seq;
+      working = event.working === true;
       if (!history) end();
     } else if (event.type === "error" && !history) {
       if (event.gaveUp) gaveUp = event.message;
@@ -101,7 +109,9 @@ export async function follow(o: FollowOptions): Promise<number> {
         await api.post(root.id, query);
       }
       if (reply !== undefined) {
-        o.write(`${reply}\n`);
+        if (reply === "") o.say(`@${root.name} answered with no text.`);
+        else o.write(`${reply}\n`);
+        if (working) o.say(`@${root.name} is still working, and may reply again. To see it, run: jen @${root.name} open`);
         return 0;
       }
       // Whole, unlike a progress line: it says how to go on.

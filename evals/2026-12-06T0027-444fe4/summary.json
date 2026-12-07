@@ -1,0 +1,449 @@
+{
+ "id": "444fe4",
+ "command": "npm run eval -- --build clarify-delegation --against jen-32-harden-how-agents-sub-agents-and-their-workspaces --tasks question,relay,nested,files,project,sub-busy,delegated-build --runs 30 --parallel 8",
+ "started": "2026-12-06T00:27:01.084Z",
+ "ended": "2026-12-06T01:29:49.075Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "clarify-delegation",
+    "tree": "1a4eb6cc7984578ff68e18fee6b60a313af36bb0",
+    "commit": "8b818ec207448b9c189aae92e532db1922f21799",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "jen-32-harden-how-agents-sub-agents-and-their-workspaces",
+    "tree": "81779cbaf8d9555f1d3c3dceebac73d4a8790e91",
+    "commit": "4d6dcde243123f049b7a1469086c52cf7cb92a91",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "question",
+   "hash": "dfd21e4d90e456fb"
+  },
+  {
+   "name": "relay",
+   "hash": "b3e18ef4e8e531f6"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "files",
+   "hash": "2de6eb54f3ab0511"
+  },
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  },
+  {
+   "name": "delegated-build",
+   "hash": "a9e54e6ce2f5906f"
+  }
+ ],
+ "results": [
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8715.5,
+    "calls": 6,
+    "tokens": 6305.5
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 30,
+   "passes": 20,
+   "errored": 0,
+   "interval": [
+    0.4878005164454384,
+    0.8076950191632386
+   ],
+   "faults": {
+    "tool_error": 10
+   },
+   "median": {
+    "durationMs": 8754.5,
+    "calls": 6,
+    "tokens": 6561.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 30,
+   "passes": 21,
+   "errored": 0,
+   "interval": [
+    0.5212421254128504,
+    0.8333525173175619
+   ],
+   "faults": {
+    "replies": 8,
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 24370,
+    "calls": 17,
+    "tokens": 22613
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 30,
+   "passes": 21,
+   "errored": 0,
+   "interval": [
+    0.5212421254128504,
+    0.8333525173175619
+   ],
+   "faults": {
+    "replies": 7,
+    "list_agents": 2,
+    "tool_error": 4
+   },
+   "median": {
+    "durationMs": 22711,
+    "calls": 17,
+    "tokens": 23244
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 30,
+   "passes": 27,
+   "errored": 0,
+   "interval": [
+    0.7437891742081593,
+    0.9654001112526658
+   ],
+   "faults": {
+    "tool_error": 3
+   },
+   "median": {
+    "durationMs": 13507,
+    "calls": 12,
+    "tokens": 14013
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 30,
+   "passes": 25,
+   "errored": 0,
+   "interval": [
+    0.6643564949358398,
+    0.9266345762815145
+   ],
+   "faults": {
+    "tool_error": 5
+   },
+   "median": {
+    "durationMs": 13869.5,
+    "calls": 13,
+    "tokens": 15663
+   }
+  },
+  {
+   "task": "files",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 4815.5,
+    "calls": 4,
+    "tokens": 8401.5
+   }
+  },
+  {
+   "task": "files",
+   "side": "b",
+   "runs": 30,
+   "passes": 24,
+   "errored": 0,
+   "interval": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "faults": {
+    "tool_error": 1,
+    "check": 6
+   },
+   "median": {
+    "durationMs": 8024,
+    "calls": 3.5,
+    "tokens": 8160.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 30,
+   "passes": 26,
+   "errored": 0,
+   "interval": [
+    0.703186733179637,
+    0.9469034451594526
+   ],
+   "faults": {
+    "tool_error": 4
+   },
+   "median": {
+    "durationMs": 20316,
+    "calls": 7,
+    "tokens": 26959.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "tool_error": 7
+   },
+   "median": {
+    "durationMs": 20501.5,
+    "calls": 6,
+    "tokens": 23975
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 96638,
+    "calls": 10,
+    "tokens": 23372.5
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 97143,
+    "calls": 10,
+    "tokens": 23770
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 73467,
+    "calls": 9.5,
+    "tokens": 23776.5
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 74464,
+    "calls": 10,
+    "tokens": 24052
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.0007970131314101209,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 0.6100075070562436,
+    "direction": "unclear",
+    "ratio": 0.9955451482094922
+   },
+   "tokens": {
+    "p": 3.012295292147596e-11,
+    "direction": "lower",
+    "ratio": 0.9609845309761488
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.14944871012419966,
+    "direction": "unclear",
+    "ratio": 1.0730483025846507
+   },
+   "tokens": {
+    "p": 0.42038631943637916,
+    "direction": "unclear",
+    "ratio": 0.9728532094303907
+   }
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 0.7064691994252975,
+    "verdict": "unclear",
+    "runsPerSide": 407
+   },
+   "duration": {
+    "p": 0.4642728856539303,
+    "direction": "unclear",
+    "ratio": 0.9738635134647968
+   },
+   "tokens": {
+    "p": 4.1127056624087514e-7,
+    "direction": "lower",
+    "ratio": 0.8946561961310094
+   }
+  },
+  {
+   "task": "files",
+   "passes": {
+    "p": 0.023720703916957367,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 0.00001635057304215572,
+    "direction": "lower",
+    "ratio": 0.6001370887337986
+   },
+   "tokens": {
+    "p": 0.7844568804491745,
+    "direction": "unclear",
+    "ratio": 1.029532504135776
+   }
+  },
+  {
+   "task": "project",
+   "passes": {
+    "p": 0.5061775943272606,
+    "verdict": "unclear",
+    "runsPerSide": 234
+   },
+   "duration": {
+    "p": 0.46879138281708593,
+    "direction": "unclear",
+    "ratio": 0.9909518815696412
+   },
+   "tokens": {
+    "p": 0.40353753441303897,
+    "direction": "unclear",
+    "ratio": 1.1244838373305526
+   }
+  },
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 0.9999999999999901,
+    "verdict": "unclear",
+    "runsPerSide": 670
+   },
+   "duration": {
+    "p": 0.0012681380640089236,
+    "direction": "lower",
+    "ratio": 0.9948014782331203
+   },
+   "tokens": {
+    "p": 0.00037703959642379633,
+    "direction": "lower",
+    "ratio": 0.9832772402187632
+   }
+  },
+  {
+   "task": "delegated-build",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.07244162438219284,
+    "direction": "unclear",
+    "ratio": 0.9866109798023206
+   },
+   "tokens": {
+    "p": 0.07978164273424407,
+    "direction": "unclear",
+    "ratio": 0.9885456510893065
+   }
+  }
+ ],
+ "chanceFlags": 0.35000000000000003,
+ "errors": []
+}

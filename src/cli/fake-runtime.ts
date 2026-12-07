@@ -15,6 +15,8 @@ export class FakeRuntime {
   token: string;
   readonly agents = new Map<string, Agent>();
   readonly conversations = new Map<string, Item[]>();
+  // The agents whose synced events say they're working.
+  readonly working = new Set<string>();
   // Every request, as "<method> <path>", in order.
   readonly requests: string[] = [];
   // Every message posted, in order.
@@ -85,7 +87,7 @@ export class FakeRuntime {
   #deliver(res: http.ServerResponse, stream: { id: string; seq: number }, upTo?: number) {
     const items = this.conversations.get(stream.id)!;
     for (; stream.seq < (upTo ?? items.length); stream.seq++) res.write(`id: ${stream.seq + 1}\nevent: item\ndata: ${JSON.stringify(items[stream.seq])}\n\n`);
-    if (upTo === undefined) res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq })}\n\n`);
+    if (upTo === undefined) res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working: this.working.has(stream.id) })}\n\n`);
   }
 
   async #route(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -138,7 +140,7 @@ export class FakeRuntime {
       if (notice === undefined) return this.#deliver(res, stream);
       this.#deliver(res, stream, this.conversations.get(agent.id)!.length);
       res.write(errorEvent(notice, true));
-      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq })}\n\n`);
+      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working: this.working.has(agent.id) })}\n\n`);
       return;
     }
     json(404, { error: `no route for ${method} ${path}` });

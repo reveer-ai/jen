@@ -27,7 +27,9 @@ export const SANDBOX: Sandbox = {
   pids: 512,
 };
 // The longest a command may run, in seconds.
-export const MAX_TIMEOUT = 600;
+export const MAX_TIMEOUT = 3600;
+// The most commands one workspace may run at once.
+export const MAX_COMMANDS = 16;
 // Output within OUTPUT_CAP bytes is returned whole, and longer output is cut
 // to its first OUTPUT_START and last OUTPUT_END bytes.
 const OUTPUT_CAP = 8 * 1024;

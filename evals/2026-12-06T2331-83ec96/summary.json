@@ -1,0 +1,99 @@
+{
+ "id": "83ec96",
+ "command": "npm run eval -- --tasks project --build jen-32-delegation-wording --against jen-32-harden-how-agents-sub-agents-and-their-workspaces --runs 30 --parallel 8",
+ "started": "2026-12-06T23:31:29.513Z",
+ "ended": "2026-12-06T23:38:27.838Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "jen-32-delegation-wording",
+    "tree": "8844c65df78ea342251709771396d0d48fd2fc26",
+    "commit": "a6fa394084b110197c2c08feb03e6e24c5e8cae6",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "jen-32-harden-how-agents-sub-agents-and-their-workspaces",
+    "tree": "81779cbaf8d9555f1d3c3dceebac73d4a8790e91",
+    "commit": "4d6dcde243123f049b7a1469086c52cf7cb92a91",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  }
+ ],
+ "results": [
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "tool_error": 6,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 16830.5,
+    "calls": 7,
+    "tokens": 27420
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 30,
+   "passes": 24,
+   "errored": 0,
+   "interval": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "faults": {
+    "tool_error": 5,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 17644.5,
+    "calls": 6.5,
+    "tokens": 25474
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "project",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 2397
+   },
+   "duration": {
+    "p": 0.42038631943637916,
+    "direction": "unclear",
+    "ratio": 0.9538666439967128
+   },
+   "tokens": {
+    "p": 0.5792941627071451,
+    "direction": "unclear",
+    "ratio": 1.0763916149799795
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

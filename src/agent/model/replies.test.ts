@@ -32,3 +32,7 @@ test("a response read only in part can look like a reply until the rest arrives"
   expect(replies([heard("go"), ...response.slice(0, 1)])).toEqual(["Checking."]);
   expect(replies([heard("go"), ...response])).toEqual([]);
 });
+
+test("a turn's text is a reply while work is still running, and so is the next turn's", () => {
+  expect(replies([heard("go"), said("Running the tests."), heard("job done"), said("All tests pass.")])).toEqual(["Running the tests.", "All tests pass."]);
+});
