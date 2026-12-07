@@ -9,7 +9,7 @@
 
 ## 2. The live check
 
-- [ ] 2.1 In `src/cli/jen.live.test.ts`, also build and pack `0.0.2`, serve both versions, and on a Mac both platform packages, from a stand-in npm registry the check starts on `127.0.0.1`, and give the installed jen's npm `npm_config_registry` pointing at it. With a root running, run `jen update` as the installed `jen`, then check the prefix holds `0.0.2`, the root is running, and a query gets its reply. Verify by running `npm run test:live -- src/cli/jen.live.test.ts` on Linux, and on a Mac by hand, and record both in the pull request.
+- [x] 2.1 In `src/cli/jen.live.test.ts`, also build and pack `0.0.2`, serve both versions, and on a Mac both platform packages, from a stand-in npm registry the check starts on `127.0.0.1`, and give the installed jen's npm `npm_config_registry` pointing at it. With a root running, run `jen update` as the installed `jen`, then check the prefix holds `0.0.2`, the root is running, and a query gets its reply. Verify by running `npm run test:live -- src/cli/jen.live.test.ts` on Linux, and on a Mac by hand, and record both in the pull request.
 
 ## 3. The record
 
