@@ -1,10 +1,10 @@
 # Plan
 
-Last updated 2026-11-22.
+Last updated 2026-12-07.
 
 ## Current project: Agent harness & UI engine
 
-[Linear P-JEN-1](https://linear.app/reveer/project/agent-harness-and-ui-engine-46e7fa62626c). Target date: 2026-11-29, the Sunday after Thanksgiving.
+[Linear P-JEN-1](https://linear.app/reveer/project/agent-harness-and-ui-engine-46e7fa62626c). Target date: 2026-12-31, moved from 2026-12-06 (see [decisions.md](decisions.md), 2026-12-07).
 
 This project builds the first working jen, end to end. Agents run in containers, delegate to sub-agents, and present themselves as the UI. It isn't a throwaway prototype: the agent architecture and UI generation both get designed in depth here.
 
@@ -15,9 +15,9 @@ This project builds the first working jen, end to end. Agents run in containers,
 | 3 | Agent workspace | A jen agent has a workspace that survives its restarts, and runs commands and reads and writes files in it, without holding its owner's model key or reaching the internet | none: scoped on 2026-11-10 while aligning [JEN-18](https://linear.app/reveer/issue/JEN-18)'s proposal | JEN-1 | 3–4 (Nov 9 – 22) |
 | 4 | UI engine | A jen agent presents itself to the user through UI it generates | [JEN-3](https://linear.app/reveer/issue/JEN-3) Design and scope the UI engine | JEN-1; JEN-18 by [JEN-19](https://linear.app/reveer/issue/JEN-19) | 3 (Nov 9 – 15) |
 | 5 | Distribution | A user installs jen from npm and uses it through the `jen` command | [JEN-4](https://linear.app/reveer/issue/JEN-4) Design and scope distribution | JEN-2, JEN-3 | 4 (Nov 16 – 22) |
-| 6 | Foundation | jen's first iteration is cleaned up so the next project builds on it: how it installs, how it displays and the commands it offers, how its agents work together and the prompts they get, and its correctness and performance | [JEN-27](https://linear.app/reveer/issue/JEN-27) Design and scope cleaning up jen's first iteration | none | 5 (Nov 23 – 29) |
+| 6 | Foundation | jen's first iteration is cleaned up so the next project builds on it: how it installs, how it displays and the commands it offers, how its agents work together and the prompts they get, and its correctness and performance | [JEN-27](https://linear.app/reveer/issue/JEN-27) Design and scope cleaning up jen's first iteration | none | 5–7 (Nov 23 – Dec 13), target 2026-12-31 |
 
-The maintainer added the Foundation milestone on 2026-11-20, in cycle 5, which had been slack, and on 2026-11-22 widened it to a self-contained install in one command ([JEN-31](https://linear.app/reveer/issue/JEN-31)) and hardening how agents, sub-agents and their workspaces work together ([JEN-32](https://linear.app/reveer/issue/JEN-32)). JEN-27 sized it at 15 points against about 9 for the 30 hours the maintainer has that week, and the maintainer kept the target date (see [decisions.md](decisions.md), 2026-11-22).
+The maintainer added the Foundation milestone on 2026-11-20, in cycle 5, which had been slack, and on 2026-11-22 widened it to a self-contained install in one command ([JEN-31](https://linear.app/reveer/issue/JEN-31)) and hardening how agents, sub-agents and their workspaces work together ([JEN-32](https://linear.app/reveer/issue/JEN-32)). JEN-27 sized it at 15 points against about 9 for the 30 hours the maintainer had that week. Cycle 5 delivered 9, and the remaining tasks moved to cycle 6 in the order JEN-32, JEN-34, JEN-33 (see [decisions.md](decisions.md), 2026-11-30), with JEN-13 folded into JEN-32 (2026-12-01). Cycle 6 delivered JEN-32, and JEN-34 and JEN-33 moved to cycle 7 with the target at 2026-12-31 (see [decisions.md](decisions.md), 2026-12-07).
 
 **After this project:** communication between agents that aren't parent and child, such as two root agents or two siblings, is a milestone of its own. The protocol and the runtime's grants already leave room for it (see [decisions.md](decisions.md), 2026-11-01), but nothing builds it until that milestone is scoped. So is the UI work after JEN-18, a data layer for agents' apps and jen's shell (see [ideas.md](ideas.md) and [decisions.md](decisions.md), 2026-11-14), which likely needs a project of its own. So is hosting: where agents that several people share run, with login and TLS (see [decisions.md](decisions.md), 2026-11-16).
 
@@ -29,6 +29,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-07 | [JEN-32](https://linear.app/reveer/issue/JEN-32) | [#31](https://github.com/reveer-ai/jen/pull/31) | Agents, sub-agents and their workspaces work together without losing an answer or waiting for good: commands run as jobs a message can move to the background, every final text is a reply marked working while something is outstanding, parents view sub-agents' conversations, and a parent hears at once when a sub-agent stops, reading a stopped one leaving it stopped. Folded in JEN-13. |
 | 2026-12-04 | [JEN-36](https://linear.app/reveer/issue/JEN-36) | [#32](https://github.com/reveer-ai/jen/pull/32) | On a Mac, every connection in a burst to a port published in jen's machine reaches it: the machine's relays listened with socat's queue of 5, and a burst of 32 lost half. The machine's live check sends a burst of 64. |
 | 2026-11-25 | [JEN-35](https://linear.app/reveer/issue/JEN-35) | [#29](https://github.com/reveer-ai/jen/pull/29) | On a Mac, jen's own `docker` pulls anonymously whatever the keychain holds: `0.2.0` sent a stale ghcr.io login Docker Desktop left, and every pull of jen's images was denied. |
 | 2026-11-25 | [JEN-31](https://linear.app/reveer/issue/JEN-31) | [#28](https://github.com/reveer-ai/jen/pull/28) | On an Apple silicon Mac, jen brings its own machine, a small Linux VM with Docker's engine, in the platform package `@jen-ai/darwin-arm64`, so `npm install -g jen-ai` is the whole install; Linux keeps the user's Docker. |
