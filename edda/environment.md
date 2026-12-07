@@ -127,4 +127,7 @@ Every push to `main` runs `.github/workflows/release.yml`: CI (`ci.yml`, which s
 - **`git push` to `origin` can fail with `Permission denied (publickey)`.** The remote is `git@github.com`, but the maintainer's SSH config reaches the `joshtgi` GitHub account only through the host alias `joshtgi`. Push with `git push joshtgi:reveer-ai/jen.git HEAD:refs/heads/<branch>`; `gh` works as it is. Seen on 2026-11-16.
 - **The Linear MCP can't create cycles or change team settings.** Someone has to do that in the Linear UI. For example, the number of upcoming cycles is set under jen team settings → Cycles.
 - **Adding an issue to a cycle moves it from Backlog to Todo.**
+- **`gh pr edit` fails** with a GraphQL error about Projects (classic) on this repo. Change a pull request through the REST API instead: `gh api -X PATCH repos/reveer-ai/jen/pulls/<n> -F body=@<file>`.
+- **`openspec` may not be on the path.** Run the pinned version with `npx -y @fission-ai/openspec@1.15.0` instead.
+- **A Claude Code worktree under `.claude/worktrees/` starts without `node_modules`.** `npx` finds the main checkout's tools, but `scripts/build.ts` runs `tsc` from the worktree's own, so run `npm ci` there first.
 - **`openspec init` deletes OpenSpec's old global Codex prompts** in `~/.codex/prompts/opsx-*.md`. That's outside the repo, and it does it without asking.
