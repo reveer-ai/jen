@@ -34,6 +34,14 @@ jen @home open
 
 Agents keep running until you stop them, and keep their conversations and files when stopped. `jen stop all` stops every agent, and on a Mac jen's machine. `jen help` lists every command.
 
+## Update
+
+```sh
+jen update
+```
+
+It installs jen's latest release and moves jen onto it before it exits: its new images, and on a Mac its machine. Agents that were running start again on it, each carrying on from its last saved step. It asks first only when an agent is working, since updating stops it and ends any command it's running.
+
 ## Uninstall
 
 ```sh
