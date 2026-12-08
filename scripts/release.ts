@@ -1,17 +1,26 @@
-// Plans a release of jen from the commit checked out, for the release
-// workflow (.github/workflows/release.yml):
+// Plans a release of jen from the commit checked out, and waits for npm to
+// serve what it publishes, for the release workflow
+// (.github/workflows/release.yml):
 //
 //   node scripts/release.ts plan >> "$GITHUB_OUTPUT"
+//   node scripts/release.ts served <prefix> <version> <package> [<dependency>...]
 //
-// It prints `release`, true or false, and when true the `version` and the
+// plan prints `release`, true or false, and when true the `version` and the
 // `notes`, as the workflow's outputs, and says what it decided on stderr. The
 // last release is the highest v<x.y.z> tag reachable from HEAD. What ships is
 // the commits since then that change the package or the images. Their pull
 // requests' labels choose the bump, and their subjects are the notes. It reads
 // the labels from the GitHub API, with GITHUB_TOKEN, in GITHUB_REPOSITORY.
+//
+// served installs the package at the version from npm into the prefix, as a
+// user's npm install -g does, until it installs with each dependency at the
+// same version, and leaves it installed there.
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 // What ships: the packages and the images. README.md, LICENSE and NOTICE are
@@ -96,15 +105,89 @@ export function githubLabels(repository: string, token: string | undefined, fetc
   };
 }
 
-if (import.meta.main) {
-  if (process.argv[2] !== "plan") {
-    process.stderr.write("usage: node scripts/release.ts plan\n");
-    process.exit(2);
-  }
+// How long npm may take to serve a package a release published, and how
+// often a release tries installing it meanwhile. npm takes a publish at once
+// and serves it later: the platform package, over 100 MB, took from 23 to 54
+// minutes longer than jen-ai from 0.2.0 to 0.2.5.
+export const SERVED_MS = 2 * 60 * 60_000;
+export const SERVED_POLL_MS = 30_000;
+
+export interface ServedDeps {
+  // Runs npm with args, answering its exit code and output.
+  npm: (args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  // Writes a line to stderr.
+  say: (line: string) => void;
+}
+
+// The version of pkg installed globally in prefix, or of dependency as Node
+// resolves it from there, as jen finds its platform package, or undefined.
+export function installed(prefix: string, pkg: string, dependency?: string): string | undefined {
+  const root = join(prefix, "lib", "node_modules", pkg);
   try {
-    const planned = await plan({ git: realGit, labels: githubLabels(process.env.GITHUB_REPOSITORY || "reveer-ai/jen", process.env.GITHUB_TOKEN) });
-    process.stderr.write(`${describe(planned)}\n`);
-    process.stdout.write(outputs(planned));
+    const path = dependency === undefined ? join(root, "package.json") : createRequire(join(root, "package.json")).resolve(`${dependency}/package.json`);
+    return (JSON.parse(readFileSync(path, "utf8")) as { version?: string }).version;
+  } catch {
+    return undefined;
+  }
+}
+
+// Installs pkg at version from npm into prefix, fresh each time, until it
+// installs with each dependency at the same version, and leaves it there.
+// npm installs an optional dependency it doesn't serve yet as nothing, so the
+// install alone proves nothing. Fails once SERVED_MS has passed.
+export async function served({ npm, sleep, now, say }: ServedDeps, prefix: string, pkg: string, version: string, dependencies: string[] = []): Promise<void> {
+  const what = `${pkg} ${version}${dependencies.length > 0 ? ` with ${dependencies.join(", ")}` : ""}`;
+  const start = now();
+  say(`installing ${what} from npm...`);
+  for (;;) {
+    rmSync(prefix, { recursive: true, force: true });
+    const output = await npm(["install", "--global", "--prefix", prefix, "--prefer-online", "--no-audit", "--no-fund", `${pkg}@${version}`]);
+    const why = output.code === 0 ? lacking(prefix, pkg, version, dependencies) : reason(output.stderr) || `npm exited ${output.code}`;
+    const minutes = Math.round((now() - start) / 60_000);
+    if (why === undefined) return say(`npm serves ${what}, ${minutes} minutes after the first try.`);
+    if (now() - start >= SERVED_MS) throw new Error(`npm didn't serve ${what} within ${SERVED_MS / 60_000} minutes: ${why}`);
+    say(`not yet, after ${minutes} minutes: ${why}`);
+    await sleep(SERVED_POLL_MS);
+  }
+}
+
+// What an install in prefix lacks, or undefined when it holds pkg and each
+// dependency at version.
+function lacking(prefix: string, pkg: string, version: string, dependencies: string[]): string | undefined {
+  const found = installed(prefix, pkg);
+  if (found !== version) return `npm installed ${pkg} ${found ?? "nowhere"}`;
+  const without = dependencies.filter((dependency) => installed(prefix, pkg, dependency) !== version);
+  return without.length > 0 ? `npm installed it without ${without.join(", ")} ${version}` : undefined;
+}
+
+// npm's first error line that says why, past its code and before the path
+// to its log.
+const reason = (stderr: string) => stderr.split("\n").find((line) => line.startsWith("npm error ") && !/^npm error (code |A complete log)/.test(line))?.trim();
+
+const realNpm: ServedDeps["npm"] = (args) =>
+  new Promise((resolve) =>
+    execFile("npm", args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr })),
+  );
+
+const USAGE = "usage: node scripts/release.ts plan\n       node scripts/release.ts served <prefix> <version> <package> [<dependency>...]\n";
+
+if (import.meta.main) {
+  const [command, ...args] = process.argv.slice(2);
+  try {
+    if (command === "plan" && args.length === 0) {
+      const planned = await plan({ git: realGit, labels: githubLabels(process.env.GITHUB_REPOSITORY || "reveer-ai/jen", process.env.GITHUB_TOKEN) });
+      process.stderr.write(`${describe(planned)}\n`);
+      process.stdout.write(outputs(planned));
+    } else if (command === "served" && args.length >= 3) {
+      const [prefix, version, pkg, ...dependencies] = args as [string, string, string, ...string[]];
+      const deps = { npm: realNpm, sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: Date.now, say: (line: string) => void process.stderr.write(`${line}\n`) };
+      await served(deps, prefix, pkg, version, dependencies);
+    } else {
+      process.stderr.write(USAGE);
+      process.exit(2);
+    }
   } catch (error) {
     process.stderr.write(`release: ${(error as Error).message}\n`);
     process.exit(1);

@@ -178,16 +178,11 @@ export class Machine {
     if (arm64.stdout.trim() !== "1") throw new EngineError("jen runs only on Macs with Apple silicon, not Intel.");
   }
 
-  // Whether the engine answers. Without the machine's files, it can't be
-  // running.
+  // Whether the engine answers. Without this jen's files for the machine, it
+  // fails naming them: a machine another jen started may still be running,
+  // and taking it for one that doesn't answer would wait on it and stop it.
   async answers(): Promise<boolean> {
-    let docker;
-    try {
-      docker = this.docker();
-    } catch (error) {
-      if (error instanceof EngineError) return false;
-      throw error;
-    }
+    const docker = this.docker();
     return (await this.host.run(docker.program, ["version", "--format", "{{.Server.Version}}"], { env: docker.env })).code === 0;
   }
 

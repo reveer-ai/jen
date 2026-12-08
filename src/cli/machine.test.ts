@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { EngineError, type Runner } from "./docker.ts";
+import { createDocker, EngineError, type Runner } from "./docker.ts";
 import { harness, SETTINGS } from "./harness.ts";
 import { DOCKER_CONFIG_JSON, Machine, machineFiles, PLATFORM_PACKAGE, START_MS, type MachineHost } from "./machine.ts";
 import { parse, run, type Deps } from "./main.ts";
@@ -27,7 +27,8 @@ function files(version = "a1") {
 
 // A Mac with a stand-in launcher: launching it records the process and the
 // system it boots, and its engine answers bootPolls checks later. A clock that
-// sleep moves on.
+// sleep moves on. It boots no VM and runs no engine: the machine's live check
+// (machine.live.test.ts) and the command's on a Mac run the real ones.
 function mac({ bootPolls = 3, arm64 = true, version = "a1" } = {}) {
   const pkg = files(version);
   const launches: string[][] = [];
@@ -85,6 +86,19 @@ function mac({ bootPolls = 3, arm64 = true, version = "a1" } = {}) {
     },
     crash: () => launcher && (launcher.exited = true),
   };
+}
+
+// The same Mac's machine as a jen without its files for it sees it, as after
+// npm installed jen-ai without its platform package over a jen whose machine
+// is still running.
+const MISSING = `jen's machine is missing, since npm didn't install its package, ${PLATFORM_PACKAGE}. Reinstall jen with: npm install -g jen-ai`;
+function withoutFiles(m: ReturnType<typeof mac>) {
+  return new Machine("jen", {
+    ...m.host,
+    files: () => {
+      throw new EngineError(MISSING);
+    },
+  });
 }
 
 describe("starting", () => {
@@ -194,6 +208,18 @@ describe("starting", () => {
     const error = await new Machine("jen", m.host).ensure(m.options).catch((e) => e);
     expect(error.message).toBe(`jen's machine stopped as it started. Its console is in ${m.machine.folder}/console.log`);
     expect(m.elapsed()).toBeLessThan(START_MS);
+  });
+
+  test.each([true, false])("without this jen's files, a machine another jen started fails at once naming them, waiting for and stopping nothing (start %s)", async (start) => {
+    const m = mac({ bootPolls: 0 });
+    await m.machine.ensure(m.options);
+    const error = await withoutFiles(m).ensure({ ...m.options, start }).catch((e) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect(error.message).toBe(MISSING);
+    expect(m.elapsed()).toBe(0);
+    expect(m.signals).toEqual([]);
+    expect(await m.machine.launcher()).toBe(m.launcher!.pid);
+    expect(existsSync(join(m.machine.folder, "start.lock"))).toBe(false);
   });
 
   test("without start, a machine that doesn't answer answers false, starting nothing", async () => {
@@ -321,6 +347,7 @@ describe("the machine's files", () => {
 async function onMac(options: Parameters<typeof mac>[0] = {}, given: Parameters<typeof harness>[0] = {}) {
   const m = mac(options);
   const h = await harness(given);
+  h.docker.machine = m.machine;
   const out: string[] = [];
   const err: string[] = [];
   const d: Deps = {
@@ -360,8 +387,6 @@ describe("jen on a Mac", () => {
   test.each([[["stop", "all"]], [["stop", "@home"]]])("jen %j with the machine stopped starts nothing and says nothing of jen's is running", async (args) => {
     const { d, out, h, m } = await onMac();
     close = () => h.api.close();
-    // The stand-in machine is the engine: it answers only once launched.
-    h.docker.reachable = false;
     expect(await run(parse(args), d)).toBe(0);
     expect(out.join("")).toBe("jen's machine isn't running, so nothing of jen's is.\n");
     expect(m.launches).toEqual([]);
@@ -447,6 +472,18 @@ describe("jen on a Mac", () => {
     close = () => h.api.close();
     expect(await run(parse(["list"]), d)).toBe(0);
     expect(h.docker.runs.flatMap((r) => r.args.filter((arg) => arg.endsWith(":8080")))).toEqual([`127.0.0.1:${free}:8080`]);
+  });
+
+  test.each([[["list"]], [["stop", "all"]]])("jen %j without this jen's files for the machine names them, and a machine another jen started keeps running", async (args) => {
+    const { d, err, h, m } = await onMac({ bootPolls: 0 });
+    close = () => h.api.close();
+    await m.machine.ensure(m.options);
+    d.machine = withoutFiles(m);
+    d.docker = createDocker(m.host.run!, d.machine);
+    expect(await run(parse(args), d)).toBe(1);
+    expect(err).toEqual([`jen: ${MISSING}\n`]);
+    expect(m.signals).toEqual([]);
+    expect(await m.machine.launcher()).toBe(m.launcher!.pid);
   });
 
   test("a missing image is named with the command that builds it into the machine", async () => {

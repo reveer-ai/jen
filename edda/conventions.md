@@ -30,6 +30,13 @@ How work is done on this project. These apply to anyone working on it.
 - **No machinery for a case that doesn't exist.** If nothing a mechanism would serve exists yet, a line in the docs covers it until something does. The same goes for guarding something transient: remove it when it's done rather than adding configuration around it.
 - **A prompted convention can beat costly enforcement.** When enforcing a rule would take new infrastructure, identities or configuration to keep in sync, state it as a convention instead. Unenforced is acceptable; undetectable isn't, so say how a breach would show.
 
+## Testing
+
+- **Check what users get, from where they get it.** A release is checked by installing it from npm once it's published, as a user does, and is tagged only once that works. A check of what was built or packed locally proves only that.
+- **A stand-in proves only what it models.** A fake engine, runtime, machine, registry or model says beside it what the real one does that it doesn't, and which check runs the real one. A stand-in that skips a path the code takes, as the fake engine skipped the machine on a Mac, hides every bug on that path, so it takes the path too.
+- **Test from the states users leave behind, not only fresh ones.** What outlives a command (the installed packages, the machine, the runtime, the settings) is tested as an update, a checkout or a failed install leaves it, such as another build's machine still running or an optional package missing. The live checks start everything fresh under names of their own, so the unit tests cover these states.
+- **What a design rests on is a claim until a test shows it.** When a proposal or design relies on what the code already does, name the test that shows it, or write one. JEN-33's proposal rejected an alternative because every command checked for the machine first, and none did.
+
 ## Skills and prompts
 
 - **Say only what's specific to this project, or what a capable model wouldn't do on its own.** Generic advice, such as an API's contract, a list of common failure modes or a severity scale, costs every run tokens and pulls the model toward it.
