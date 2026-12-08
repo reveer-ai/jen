@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import type { Runner } from "./docker.ts";
+import { EngineError, type Runner } from "./docker.ts";
+import { fakeMac, MISSING } from "./fake-machine.ts";
 import { harness } from "./harness.ts";
-import type { Machine } from "./machine.ts";
 import { ensureRuntime } from "./runtime.ts";
 import { Refusal } from "./settings.ts";
 import { update, WORKING_MS, type UpdateDeps } from "./update.ts";
@@ -32,7 +32,9 @@ function installed() {
 }
 
 // An npm whose global folder is root and whose latest jen-ai is latest. fail
-// makes the command starting with it fail with its stderr.
+// makes the command starting with it fail with its stderr. It installs
+// nothing: the command's live check (jen.live.test.ts) runs jen update with
+// the real npm.
 function scriptedNpm(root: string, latest: string, fail: Record<string, string> = {}) {
   const calls: string[][] = [];
   const npm: Runner = async (_, args) => {
@@ -148,30 +150,60 @@ describe("finishing, on the latest release", () => {
   });
 
   test("on a Mac, an outdated machine is restarted after the running roots are noted, and they start again", async () => {
-    const { ctx, api, deps, out } = await setup({ latest: V });
+    const { ctx, api, docker, deps, out } = await setup({ latest: V });
+    // The machine an earlier version booted, running, and this version's.
+    const m = fakeMac(dir, { bootPolls: 0 });
+    await m.machine.ensure(m.options);
+    const before = m.launcher!.pid;
+    writeFileSync(join(m.pkg.system, "version"), "b2\n");
+    docker.machine = m.machine;
     const home = api.add({ name: "home" });
-    const order: string[] = [];
+    // Whether the machine had been stopped each time the roots were listed.
+    const stopped: boolean[] = [];
     const listed = api.intercept;
     api.intercept = (method, path) => {
-      if (method === "GET" && path === "/agents") order.push("list");
+      if (method === "GET" && path === "/agents") stopped.push(m.signals.some(([pid]) => pid === before));
       return listed(method, path);
     };
-    let outdated = true;
-    const machine = {
-      outdated: async () => outdated,
-      stop: async () => (order.push("machine stop"), true),
-      ensure: async () => ((outdated = false), order.push("machine start"), true),
-    } as unknown as Machine;
-    expect(await update(ctx, { ...deps, machine })).toBe(0);
-    expect(order[0]).toBe("list");
-    expect(order.indexOf("machine stop")).toBeGreaterThan(0);
-    expect(order.indexOf("machine start")).toBeGreaterThan(order.indexOf("machine stop"));
+    expect(await update(ctx, { ...deps, machine: m.machine })).toBe(0);
+    expect(stopped[0]).toBe(false);
+    expect(m.signals).toContainEqual([before, "SIGTERM"]);
+    expect(m.launches).toHaveLength(2);
+    expect(await m.machine.outdated()).toBe(false);
     expect(api.agents.get(home.id)!.state).toBe("running");
     expect(out).toEqual(["started @home again.", `jen is up to date, at ${V}.`]);
+  });
+
+  // As after npm installed jen-ai without its platform package over a jen
+  // whose machine is still running.
+  test("on a Mac without its files for the machine, it fails at once naming them, and a machine an earlier jen started keeps running", async () => {
+    const { ctx, docker, deps, calls } = await setup({ latest: V });
+    const m = fakeMac(dir, { bootPolls: 0 });
+    await m.machine.ensure(m.options);
+    const machine = m.withoutFiles();
+    docker.machine = machine;
+    const error = await update(ctx, { ...deps, machine }).catch((e) => e);
+    expect(error).toEqual(new EngineError(MISSING));
+    expect(calls.map((c) => c[0])).toEqual(["root", "view"]);
+    expect(m.signals).toEqual([]);
+    expect(await m.machine.launcher()).toBe(m.launcher!.pid);
   });
 });
 
 describe("installing, on an older release", () => {
+  test("on a Mac without its files for the machine, it fails naming them before installing, and a machine an earlier jen started keeps running", async () => {
+    const { ctx, docker, deps, calls, handedOff } = await setup();
+    const m = fakeMac(dir, { bootPolls: 0 });
+    await m.machine.ensure(m.options);
+    const machine = m.withoutFiles();
+    docker.machine = machine;
+    const error = await update(ctx, { ...deps, machine }).catch((e) => e);
+    expect(error).toEqual(new EngineError(MISSING));
+    expect(calls.map((c) => c[0])).toEqual(["root", "view"]);
+    expect(handedOff).toEqual([]);
+    expect(m.signals).toEqual([]);
+  });
+
   test("run from a checkout, it refuses saying to update with git, and runs no npm", async () => {
     const { ctx, deps, calls, docker } = await setup({ version: null });
     const error = await update(ctx, deps).catch((e) => e);

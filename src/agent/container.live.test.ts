@@ -67,7 +67,8 @@ test.skipIf(!apiKey || !model)("a new container on the same volume recalls the f
 // agent's token is sent on to the provider with the key, and its answer
 // passed back. It listens on every interface, since on Linux the container
 // reaches the host at the bridge's gateway, so it takes only the agent's
-// token. calls counts the calls forwarded.
+// token. calls counts the calls forwarded. It checks no grant and keeps no
+// usage: the runtime's live check (runtime.live.test.ts) runs the real route.
 async function serveProxy(token: string) {
   let forwarded = 0;
   const server = http.createServer((req, res) => {

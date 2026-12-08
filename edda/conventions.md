@@ -32,7 +32,7 @@ How work is done on this project. These apply to anyone working on it.
 
 ## Testing
 
-- **Check what users get, from where they get it.** A release is checked by installing it from npm once it's published, as a user does, and is tagged only once that works. A check of what was built or packed locally proves only that.
+- **Check what users get, from where they get it.** A check of what was built or packed locally proves only that, so what ships is also checked as users get it, as a release is installed from npm before it's tagged (see [environment.md](environment.md#releases)).
 - **A stand-in proves only what it models.** A fake engine, runtime, machine, registry or model says beside it what the real one does that it doesn't, and which check runs the real one. A stand-in that skips a path the code takes, as the fake engine skipped the machine on a Mac, hides every bug on that path, so it takes the path too.
 - **Test from the states users leave behind, not only fresh ones.** What outlives a command (the installed packages, the machine, the runtime, the settings) is tested as an update, a checkout or a failed install leaves it, such as another build's machine still running or an optional package missing. The live checks start everything fresh under names of their own, so the unit tests cover these states.
 - **What a design rests on is a claim until a test shows it.** When a proposal or design relies on what the code already does, name the test that shows it, or write one. JEN-33's proposal rejected an alternative because every command checked for the machine first, and none did.

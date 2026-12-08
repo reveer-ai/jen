@@ -4,7 +4,8 @@
 // with a stand-in of the runtime's API on a port of its own. Given jen's
 // machine, it reaches the engine through it, as docker.ts does on a Mac, so a
 // Mac's tests start, wait on and fail with the machine as jen does. It runs
-// whatever it's asked whether the machine answers or not.
+// whatever it's asked whether the machine answers or not, and runs no
+// container: the command's live check (jen.live.test.ts) runs the real engine.
 
 import { randomBytes } from "node:crypto";
 import { DockerError, EngineError, type ContainerInfo, type Docker, type EngineOptions, type Output, type RunOptions } from "./docker.ts";

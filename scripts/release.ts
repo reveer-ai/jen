@@ -3,7 +3,7 @@
 // (.github/workflows/release.yml):
 //
 //   node scripts/release.ts plan >> "$GITHUB_OUTPUT"
-//   node scripts/release.ts served <prefix> <version> <package> [<dependency>...]
+//   node scripts/release.ts served <new-folder> <version> <package> [<dependency>...]
 //
 // plan prints `release`, true or false, and when true the `version` and the
 // `notes`, as the workflow's outputs, and says what it decided on stderr. The
@@ -14,7 +14,8 @@
 //
 // served installs the package at the version from npm into the prefix, as a
 // user's npm install -g does, until it installs with each dependency at the
-// same version, and leaves it installed there.
+// same version, and leaves it installed there. It deletes the prefix before
+// each try, so give it a folder of its own.
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -146,18 +147,17 @@ export async function served({ npm, sleep, now, say }: ServedDeps, prefix: strin
     const output = await npm(["install", "--global", "--prefix", prefix, "--prefer-online", "--no-audit", "--no-fund", `${pkg}@${version}`]);
     const why = output.code === 0 ? lacking(prefix, pkg, version, dependencies) : reason(output.stderr) || `npm exited ${output.code}`;
     const minutes = Math.round((now() - start) / 60_000);
-    if (why === undefined) return say(`npm serves ${what}, ${minutes} minutes after the first try.`);
+    const after = `${minutes} minute${minutes === 1 ? "" : "s"}`;
+    if (why === undefined) return say(`npm serves ${what}, ${after} after the first try.`);
     if (now() - start >= SERVED_MS) throw new Error(`npm didn't serve ${what} within ${SERVED_MS / 60_000} minutes: ${why}`);
-    say(`not yet, after ${minutes} minutes: ${why}`);
+    say(`not yet, after ${after}: ${why}`);
     await sleep(SERVED_POLL_MS);
   }
 }
 
-// What an install in prefix lacks, or undefined when it holds pkg and each
-// dependency at version.
+// What an install of pkg at version in prefix lacks of the dependencies at
+// that version, or undefined when it has them all.
 function lacking(prefix: string, pkg: string, version: string, dependencies: string[]): string | undefined {
-  const found = installed(prefix, pkg);
-  if (found !== version) return `npm installed ${pkg} ${found ?? "nowhere"}`;
   const without = dependencies.filter((dependency) => installed(prefix, pkg, dependency) !== version);
   return without.length > 0 ? `npm installed it without ${without.join(", ")} ${version}` : undefined;
 }
@@ -171,7 +171,7 @@ const realNpm: ServedDeps["npm"] = (args) =>
     execFile("npm", args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr })),
   );
 
-const USAGE = "usage: node scripts/release.ts plan\n       node scripts/release.ts served <prefix> <version> <package> [<dependency>...]\n";
+const USAGE = "usage: node scripts/release.ts plan\n       node scripts/release.ts served <new-folder> <version> <package> [<dependency>...]\n";
 
 if (import.meta.main) {
   const [command, ...args] = process.argv.slice(2);

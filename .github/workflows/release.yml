@@ -142,9 +142,12 @@ jobs:
           "$RUNNER_TEMP/prefix/bin/jen" help
       # The platform package first, and jen-ai only once npm installs it, so
       # jen-ai never names one npm lacks: npm takes a publish at once and
-      # serves it later, the platform package up to an hour later. A version
-      # npm has from this commit is an earlier run's, and is kept. One from
-      # another commit stops the release, to be sorted by hand.
+      # serves it later, the platform package up to an hour later. Then 5
+      # minutes more, since npm's registry lets its CDN and npm's own cache
+      # keep a package's document that long (Cache-Control: max-age=300), so
+      # a user's npm may not see the platform package yet. A version npm has
+      # from this commit is an earlier run's, and is kept. One from another
+      # commit stops the release, to be sorted by hand.
       - name: Publish to npm
         run: |
           npm --version
@@ -162,6 +165,7 @@ jobs:
           }
           publish @jen-ai/darwin-arm64 ./dist/platform
           node scripts/release.ts served "$RUNNER_TEMP/served" "$VERSION" @jen-ai/darwin-arm64
+          sleep 300
           publish jen-ai ./dist
       # What a user gets: jen-ai from npm, with its platform package, running,
       # or no tag.

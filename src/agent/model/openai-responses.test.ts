@@ -8,7 +8,9 @@ interface Sent {
   body: Record<string, unknown>;
 }
 
-// A fetch that records each request and answers with the given status and body.
+// A fetch that records each request and answers with the given status and
+// body, which a test writes as the provider's: the live checks call real
+// providers.
 function stubFetch(status: number, body: unknown) {
   const sent: Sent[] = [];
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {

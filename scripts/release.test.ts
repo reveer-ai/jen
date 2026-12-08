@@ -157,7 +157,8 @@ test("any other answer from the API fails the plan", async () => {
 // from the time given, as npm serves a publish once it has processed it, and
 // installs jen-ai's optional dependency on the platform package as nothing
 // while it doesn't serve that, writing what it installs as npm install -g
-// lays it out.
+// lays it out. It fails only as npm does on a version it doesn't serve, and
+// has no cache or CDN: the release's own run of served installs from npm.
 const PLATFORM = "@jen-ai/darwin-arm64";
 function registry(servedAt: Record<string, number>) {
   let clock = 0;
@@ -198,11 +199,12 @@ test("a package npm took but doesn't serve yet is tried again until it installs"
   expect(r.elapsed()).toBeGreaterThanOrEqual(23 * MINUTE);
   expect(r.elapsed()).toBeLessThan(23 * MINUTE + SERVED_POLL_MS);
   expect(r.said[1]).toBe(`not yet, after 0 minutes: npm error notarget No matching version found for ${PLATFORM}@0.2.5.`);
+  expect(r.said[2]).toBe(`not yet, after 1 minute: npm error notarget No matching version found for ${PLATFORM}@0.2.5.`);
   expect(r.said.at(-1)).toBe(`npm serves ${PLATFORM} 0.2.5, 23 minutes after the first try.`);
   expect(installed(prefix, PLATFORM)).toBe("0.2.5");
 });
 
-// As npm installed 0.2.5 for 23 minutes after its release.
+// As npm installed 0.2.4 for 54 minutes after its release.
 test("jen-ai installed without its platform package isn't served yet, and is tried again until it comes with it", async () => {
   const r = registry({ "jen-ai@0.2.5": 0, [`${PLATFORM}@0.2.5`]: 54 * MINUTE });
   const prefix = join(dir, "served");
@@ -216,7 +218,7 @@ test("jen-ai installed without its platform package isn't served yet, and is tri
 test("a try that fails leaves nothing of itself for the next", async () => {
   const r = registry({ "jen-ai@0.2.5": 0, [`${PLATFORM}@0.2.5`]: MINUTE });
   const prefix = join(dir, "served");
-  // An earlier version's install left in the prefix.
+  // An earlier try's install left in the prefix, with the platform package.
   mkdirSync(join(prefix, "lib", "node_modules", "jen-ai", "node_modules", PLATFORM), { recursive: true });
   writeFileSync(join(prefix, "lib", "node_modules", "jen-ai", "node_modules", PLATFORM, "package.json"), JSON.stringify({ version: "0.2.5" }));
   await served(r.deps, prefix, "jen-ai", "0.2.5", [PLATFORM]);

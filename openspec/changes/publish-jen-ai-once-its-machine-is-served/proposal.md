@@ -13,9 +13,9 @@ On 2026-12-08, `npm install -g jen-ai@latest` on the maintainer's Apple silicon 
 
 ## What Changes
 
-- **A release publishes `jen-ai` only once npm installs the platform package at its version, and tags only once `jen-ai` installs from npm with it and `jen help` runs.** `node scripts/release.ts served` installs a package from npm into a fresh prefix, as a user's `npm install -g` does, every 30 seconds until it holds the package and each dependency named at the version, and fails after two hours.
-- **A missing machine is named at once.** `answers()` no longer swallows the error, so every command that reaches the engine without `jen`'s files for the machine fails naming them, and neither waits on nor stops a machine another `jen` started.
-- **The tests check what users get.** The fake engine reaches the engine through the machine on a Mac, as `docker.ts` does, and each stand-in on these paths says what it doesn't model and which check runs the real thing. `edda/conventions.md` gains a Testing section.
+- **A release publishes `jen-ai` only once npm installs the platform package at its version, and tags only once `jen-ai` installs from npm with it and `jen help` runs.** `node scripts/release.ts served` installs a package from npm into a fresh prefix, as a user's `npm install -g` does, every 30 seconds until it holds the package and each dependency named at the version, and fails after two hours. Between the platform package's install and `jen-ai`'s publish, the release waits 5 minutes more, the time npm's registry lets its CDN and npm's cache keep a package's document (`Cache-Control: max-age=300`).
+- **A missing machine is named at once.** `answers()` no longer swallows the error, so every command that reaches the engine without `jen`'s files for the machine fails naming them, and neither waits on nor stops a machine another `jen` started. That includes `jen update` on an older version, which used to install the latest release without asking, since it couldn't see whether any root was working. `jen uninstall` doesn't reach the engine and is unchanged: it deletes the machine's folder, stopping a machine that's running.
+- **The tests check what users get.** The command's tests on a Mac run on one stand-in Mac (`src/cli/fake-machine.ts`) whose engine the fake engine reaches through the machine, as `docker.ts` does, `jen update`'s included. Every stand-in in the tests says what it doesn't model and which check runs the real thing. `edda/conventions.md` gains a Testing section.
 
 *Alternatives, each rejected:*
 - *A required dependency on the platform package.* npm would then refuse `jen-ai` everywhere but on an Apple silicon Mac, whose `os` and `cpu` it names.
@@ -36,5 +36,5 @@ None.
 ## Impact
 
 - **Code:** `scripts/release.ts`, `.github/workflows/release.yml`, `src/cli/machine.ts`.
-- **Tests:** `scripts/release.test.ts`, `src/cli/machine.test.ts`, `src/cli/fake-docker.ts`, and comments on the stand-ins in `src/cli/fake-runtime.ts` and `src/cli/jen.live.test.ts`. The release's waits run only in a real release, the first of which is this change's own.
+- **Tests:** `scripts/release.test.ts`, `src/cli/fake-machine.ts` (new), `src/cli/machine.test.ts`, `src/cli/update.test.ts`, `src/cli/fake-docker.ts`, and a comment on each other stand-in, two of them outside tests: `src/agent/model/scripted.ts` and `src/runtime/fake-docker.ts`, comments only, so no evaluation is needed. The release's waits run only in a real release, the first of which is this change's own.
 - **Record:** `edda/conventions.md`, `edda/decisions.md` and `edda/environment.md`.
