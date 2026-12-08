@@ -122,6 +122,20 @@ export class FakeRuntime {
       this.cut(agent.id);
       return json(200, agent);
     }
+    if (action === undefined && method === "DELETE") {
+      // The agent and every agent under it, however deep.
+      const gone = new Set([agent.id]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const a of this.agents.values()) if (a.parent !== null && gone.has(a.parent) && !gone.has(a.id)) grew = !!gone.add(a.id);
+      }
+      for (const id of gone) {
+        this.cut(id);
+        this.agents.delete(id);
+        this.conversations.delete(id);
+      }
+      return void res.writeHead(204).end();
+    }
     if (action === "messages" && method === "POST") {
       agent.state = "running";
       const { text } = JSON.parse(body) as { text: string };

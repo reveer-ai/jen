@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { harness, SETTINGS } from "./harness.ts";
-import { config, ensureRuntime, READY_MS, stopAll } from "./runtime.ts";
+import { ensureRuntime, READY_MS, setConfig, showConfig, stopAll } from "./runtime.ts";
 import { DockerError } from "./docker.ts";
 import { IMAGE_KEYS, MissingImage, namesFrom, Refusal } from "./settings.ts";
 
@@ -121,15 +121,15 @@ describe("ensureRuntime", () => {
     expect(docker.settings()).toMatchObject({ ...SETTINGS, baseURL: "https://b.test/v1" });
   });
 
-  test("settings saved without a base URL and no terminal fail saying to run jen config, and start nothing", async () => {
+  test("settings saved without a base URL and no terminal fail saying to run jen config set, and start nothing", async () => {
     const { docker, ctx } = await setup({ settings: { ...SETTINGS, baseURL: "" }, interactive: false });
-    await expect(ensureRuntime(ctx)).rejects.toThrow(/no base URL\. Run jen config/);
+    await expect(ensureRuntime(ctx)).rejects.toThrow(/no base URL\. Run jen config set to set it/);
     expect(runtimeRuns(docker)).toEqual([]);
   });
 
-  test("with no settings and no terminal, it fails saying to run jen config, and starts nothing", async () => {
+  test("with no settings and no terminal, it fails saying to run jen config set, and starts nothing", async () => {
     const { docker, ctx } = await setup({ settings: null, interactive: false });
-    await expect(ensureRuntime(ctx)).rejects.toThrow(/Run jen config/);
+    await expect(ensureRuntime(ctx)).rejects.toThrow(/Run jen config set to set the model/);
     expect(runtimeRuns(docker)).toEqual([]);
   });
 
@@ -156,7 +156,7 @@ describe("a new image", () => {
     docker.build("jen-agent");
     await ensureRuntime(ctx);
     expect(api.requests.filter((r) => r.includes("/stop")).sort()).toEqual([`POST /agents/${home.id}/stop`, `POST /agents/${work.id}/stop`].sort());
-    expect(err.join("\n")).toMatch(/jen-agent changed, so jen stopped every agent\. Each agent starts on the new image at its next message\./);
+    expect(err).toEqual(["stopped 2 root agents and everything under them. Each starts again at its next message."]);
     // A second command finds nothing stale.
     api.requests.length = 0;
     docker.containers_.delete(docker.find(`jen-agent-${home.id}`)!.id);
@@ -185,7 +185,17 @@ describe("a new image", () => {
     expect(order).toEqual(["stop", "remove jen-runtime"]);
     expect(docker.find("jen-runtime")!.image).toBe(id);
     expect(api.agents.get(home.id)!.state).toBe("stopped");
-    expect(err.join("\n")).toMatch(/jen-runtime changed, so jen stopped every agent and restarted the runtime/);
+    expect(err).toEqual(["stopped 1 root agent and everything under it. Each starts again at its next message."]);
+  });
+
+  test("a new runtime image with no root running replaces the runtime, saying nothing", async () => {
+    const { docker, ctx, api, err } = await setup();
+    await ensureRuntime(ctx);
+    api.add({ name: "home", state: "stopped" });
+    const id = docker.build("jen-runtime");
+    await ensureRuntime(ctx);
+    expect(docker.find("jen-runtime")!.image).toBe(id);
+    expect(err).toEqual([]);
   });
 
   test("agents on an old image without a runtime are stopped through one started first", async () => {
@@ -203,7 +213,7 @@ describe("a new image", () => {
     docker.add({ name: `jen-workspace-${home.id}`, image: "sha256:old", labels: { "jen.runtime": "jen", "jen.workspace": home.id } });
     await ensureRuntime(ctx);
     expect(api.agents.get(home.id)!.state).toBe("stopped");
-    expect(err.join("\n")).toMatch(/jen-workspace changed/);
+    expect(err).toEqual(["stopped 1 root agent and everything under it. Each starts again at its next message."]);
   });
 });
 
@@ -214,7 +224,7 @@ describe("an installed jen's images", () => {
   test("missing ones are pulled from the registry, saying so, before the runtime starts on them", async () => {
     const { docker, ctx, err } = await setup({ version: V });
     await ensureRuntime(ctx);
-    expect(err.slice(0, 3)).toEqual([`pulling ${image("runtime")}...`, `pulling ${image("agent")}...`, `pulling ${image("workspace")}...`]);
+    expect(err).toEqual(["pulling images: runtime, agent, workspace..."]);
     expect(docker.calls.indexOf("pull")).toBeLessThan(docker.calls.indexOf("run"));
     const [run] = runtimeRuns(docker);
     expect(run!.args.at(-1)).toBe(image("runtime"));
@@ -223,6 +233,20 @@ describe("an installed jen's images", () => {
     err.length = 0;
     await ensureRuntime(ctx);
     expect(err).toEqual([]);
+  });
+
+  test("only the missing ones are pulled, named under one line", async () => {
+    const { docker, ctx, err } = await setup({ version: V });
+    docker.images.set(image("agent"), "sha256:agent");
+    await ensureRuntime(ctx);
+    expect(err).toEqual(["pulling images: runtime, workspace..."]);
+  });
+
+  test("a missing image that isn't pulled fails before any pull", async () => {
+    const { docker, ctx } = await setup({ version: V, env: { JEN_WORKSPACE_IMAGE: "w:t" } });
+    const error = await ensureRuntime(ctx).catch((e) => e);
+    expect(error).toBeInstanceOf(MissingImage);
+    expect(docker.calls).not.toContain("pull");
   });
 
   test("a pull that fails stops the command with Docker's reason, having started nothing", async () => {
@@ -244,17 +268,17 @@ describe("an installed jen's images", () => {
     expect(docker.images.has("w:t")).toBe(false);
   });
 
-  test("jen config pulls the runtime's image it keeps the settings with", async () => {
+  test("jen config set pulls the runtime's image it keeps the settings with", async () => {
     const { docker, ctx, err } = await setup({ version: V, answers: ["", "", ""] });
-    await config(ctx);
-    expect(err[0]).toBe(`pulling ${image("runtime")}...`);
+    await setConfig(ctx);
+    expect(err[0]).toBe("pulling images: runtime...");
     expect(docker.images.has(image("runtime"))).toBe(true);
   });
 
-  test("jen config fails with Docker's reason when that pull fails", async () => {
+  test("jen config set fails with Docker's reason when that pull fails", async () => {
     const { docker, ctx } = await setup({ version: V, answers: ["", "", ""] });
     docker.registry.clear();
-    await expect(config(ctx)).rejects.toThrow(`docker pull failed: Error response from daemon: manifest unknown: ${image("runtime")}`);
+    await expect(setConfig(ctx)).rejects.toThrow(`docker pull failed: Error response from daemon: manifest unknown: ${image("runtime")}`);
   });
 
   test("an upgrade stops every agent onto the new version, then removes the other versions' images, and nothing else", async () => {
@@ -310,9 +334,35 @@ describe("an installed jen's images", () => {
 });
 
 describe("jen config", () => {
+  test("shows the model, the base URL, the key's last four characters and no more, and the version, asking nothing", async () => {
+    const { docker, ctx, out, asked } = await setup({ interactive: false, version: "0.3.0" });
+    await showConfig(ctx);
+    expect(out).toEqual(["model      gpt-x", "base URL   https://api.test/v1", "model key  …6789", "version    0.3.0"]);
+    expect(out.join("\n")).not.toContain(SETTINGS.apiKey.slice(0, -4));
+    expect(asked).toEqual([]);
+    expect(runtimeRuns(docker)).toEqual([]);
+  });
+
+  test("from a checkout, the version says so", async () => {
+    const { ctx, out } = await setup();
+    await showConfig(ctx);
+    expect(out.at(-1)).toBe("version    from a checkout");
+  });
+
+  test("with no settings, it says how to set them, asking nothing and pulling nothing, even offline", async () => {
+    const { docker, ctx, out, err, asked } = await setup({ settings: null, version: "0.3.0" });
+    docker.registry.clear();
+    await showConfig(ctx);
+    expect(out).toEqual(["jen has no settings yet. Set them with: jen config set"]);
+    expect([err, asked]).toEqual([[], []]);
+    expect(docker.calls).not.toContain("pull");
+  });
+});
+
+describe("jen config set", () => {
   test("first settings are saved in a labelled volume with an owner token", async () => {
     const { docker, ctx, err } = await setup({ settings: null, answers: ["gpt-y", "https://y.test/v1", "sk-y-123456789"] });
-    await config(ctx);
+    await setConfig(ctx);
     // A blank line between the answers and what follows.
     expect(err).toEqual([""]);
     expect(docker.volumes_.get("jen-settings")!.labels).toEqual({ "jen.runtime": "jen", "jen.settings": "" });
@@ -322,13 +372,13 @@ describe("jen config", () => {
 
   test("an empty key keeps the key and the token", async () => {
     const { docker, ctx } = await setup({ answers: ["gpt-new", "", ""] });
-    await config(ctx);
+    await setConfig(ctx);
     expect(docker.settings()).toEqual({ ...SETTINGS, model: "gpt-new" });
   });
 
   test("without a terminal it fails, and the settings are unchanged", async () => {
     const { docker, ctx } = await setup({ interactive: false });
-    await expect(config(ctx)).rejects.toThrow(/needs a terminal/);
+    await expect(setConfig(ctx)).rejects.toThrow(/needs a terminal/);
     expect(docker.settings()).toEqual(SETTINGS);
     expect(docker.runs).toEqual([]);
   });
@@ -336,7 +386,7 @@ describe("jen config", () => {
   test("without the runtime's image it fails naming it", async () => {
     const { docker, ctx } = await setup({ answers: ["", "", ""] });
     docker.images.delete("jen-runtime");
-    await expect(config(ctx)).rejects.toThrow("docker build --target runtime -t jen-runtime .");
+    await expect(setConfig(ctx)).rejects.toThrow("docker build --target runtime -t jen-runtime .");
   });
 
   test("a running runtime is replaced with one that has the new settings, and no agent is stopped", async () => {
@@ -344,7 +394,7 @@ describe("jen config", () => {
     await ensureRuntime(ctx);
     const home = api.add({ name: "home" });
     const before = docker.find("jen-runtime")!.id;
-    await config(ctx);
+    await setConfig(ctx);
     const after = docker.find("jen-runtime")!;
     expect(after.id).not.toBe(before);
     expect(after.env).toContain("JEN_MODEL=gpt-new");
@@ -383,6 +433,40 @@ describe("jen stop all", () => {
     api.add({ name: "work" });
     await stopAll(ctx);
     expect(out.at(-1)).toBe("stopped 2 root agents and everything under them, and the runtime. Their conversations and files are kept.");
+  });
+
+  test("a root on an old image is stopped through the runtime as it is, pulling and starting nothing", async () => {
+    const old = await setup({ version: "0.0.9" });
+    await ensureRuntime(old.ctx);
+    const home = old.api.add({ name: "home" });
+    // 0.1.0, installed over it, whose images aren't pulled yet.
+    const ctx = { ...old.ctx, names: namesFrom({}, "0.1.0") };
+    for (const key of IMAGE_KEYS) old.docker.registry.add(ctx.names[key]);
+    old.docker.calls.length = 0;
+    await stopAll(ctx);
+    expect(old.api.agents.get(home.id)!.state).toBe("stopped");
+    expect(old.docker.calls).not.toContain("pull");
+    expect(runtimeRuns(old.docker)).toHaveLength(1);
+    expect(old.docker.find("jen-runtime")).toBeUndefined();
+  });
+
+  test("an earlier version's images are removed once the runtime on them is stopped, even with the new ones already pulled", async () => {
+    const old = await setup({ version: "0.0.9" });
+    await ensureRuntime(old.ctx);
+    old.api.add({ name: "home" });
+    const ctx = { ...old.ctx, names: namesFrom({}, "0.1.0") };
+    for (const key of IMAGE_KEYS) old.docker.registry.add(ctx.names[key]);
+    for (const key of IMAGE_KEYS) await old.docker.pull(ctx.names[key]);
+    await stopAll(ctx);
+    expect([...old.docker.images.keys()].filter((i) => i.endsWith(":0.0.9"))).toEqual([]);
+  });
+
+  test("with no root running, it says it stopped the runtime", async () => {
+    const { ctx, api, out } = await setup();
+    await ensureRuntime(ctx);
+    api.add({ name: "home", state: "stopped" });
+    await stopAll(ctx);
+    expect(out).toEqual(["stopped the runtime. Every conversation and file is kept."]);
   });
 
   test("agents running without a runtime are stopped through one started for it", async () => {

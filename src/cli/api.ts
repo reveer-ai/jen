@@ -81,6 +81,12 @@ export class Api {
   stop(id: string): Promise<Agent> {
     return this.#json(`/agents/${id}/stop`, { method: "POST" });
   }
+  // Deletes the agent and everything under it, with their conversations,
+  // files and workspaces.
+  async delete(id: string): Promise<void> {
+    const res = await this.#call(`/agents/${id}`, { method: "DELETE" });
+    await res.body?.cancel();
+  }
   async post(id: string, text: string): Promise<void> {
     const res = await this.#call(`/agents/${id}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
     await res.body?.cancel();

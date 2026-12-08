@@ -177,7 +177,7 @@ export function createDocker(runner: Runner = runProcess, machine?: Machine): Do
       let output = await version();
       if (output.code === -1) {
         if (!start) return false;
-        throw new EngineError(`jen needs Docker, and there's no docker command. Install Docker Engine: https://docs.docker.com/engine/install/. jen needs Docker Engine ${MIN_ENGINE.join(".")} or later.`);
+        throw new EngineError(`jen needs Docker Engine ${MIN_ENGINE.join(".")} or later, and there's no docker command. Install it from https://docs.docker.com/engine/install/.`);
       }
       if (output.code !== 0) {
         if (!start) return false;
@@ -198,7 +198,7 @@ export function createDocker(runner: Runner = runProcess, machine?: Machine): Do
       if (major === undefined || Number(major) < MIN_ENGINE[0] || (Number(major) === MIN_ENGINE[0] && Number(minor) < MIN_ENGINE[1])) {
         throw new EngineError(
           `jen needs Docker Engine ${MIN_ENGINE.join(".")} or later, and this engine is ${major === undefined ? `${JSON.stringify(found)}, which isn't Docker's` : found}. ` +
-            "Update Docker Engine: https://docs.docker.com/engine/install/.",
+            "Update it from https://docs.docker.com/engine/install/.",
         );
       }
       return true;

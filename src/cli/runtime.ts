@@ -10,12 +10,14 @@ import {
   alive,
   askSettings,
   IMAGE_KEYS,
+  mask,
   MissingImage,
   pulls,
   readSettings,
   Refusal,
   REGISTRY,
   registryRepository,
+  settingsVolume,
   runningRuntime,
   runtimeContainer,
   TARGETS,
@@ -45,56 +47,62 @@ export interface Context {
 export const READY_MS = 15_000;
 const POLL_MS = 200;
 
-type Images = Record<ImageKey, string>;
-
-// An image's current ID, pulling an installed jen's own when it's missing,
-// and failing for any other that's missing. pulled is set when it pulled.
-async function image(ctx: Context, key: ImageKey, pulled?: { any: boolean }): Promise<string> {
-  const name = ctx.names[key];
-  const id = await ctx.docker.imageId(name);
-  if (id !== undefined) return id;
-  const host = ctx.machine?.docker().env.DOCKER_HOST;
-  if (!pulls(ctx.names, key)) throw new MissingImage(name, TARGETS[key], host);
-  ctx.say(`pulling ${name}...`);
-  await ctx.docker.pull(name);
-  if (pulled) pulled.any = true;
-  const fetched = await ctx.docker.imageId(name);
-  if (fetched === undefined) throw new MissingImage(name, TARGETS[key], host);
-  return fetched;
+// The current IDs of the images keys name. An installed jen's own that are
+// missing are pulled, under one line naming each by its target, once every
+// missing one it doesn't pull has failed, naming how to build it. pulled says
+// whether it pulled any.
+async function imageIds<K extends ImageKey>(ctx: Context, keys: readonly K[]): Promise<{ ids: Record<K, string>; pulled: boolean }> {
+  const { docker, names } = ctx;
+  const missingImage = (key: K) => new MissingImage(names[key], TARGETS[key], ctx.machine?.docker().env.DOCKER_HOST);
+  const ids = {} as Record<K, string>;
+  const missing: K[] = [];
+  for (const key of keys) {
+    const id = await docker.imageId(names[key]);
+    if (id !== undefined) ids[key] = id;
+    else if (pulls(names, key)) missing.push(key);
+    else throw missingImage(key);
+  }
+  if (missing.length === 0) return { ids, pulled: false };
+  ctx.say(`pulling images: ${missing.map((key) => TARGETS[key]).join(", ")}...`);
+  for (const key of missing) {
+    await docker.pull(names[key]);
+    const id = await docker.imageId(names[key]);
+    if (id === undefined) throw missingImage(key);
+    ids[key] = id;
+  }
+  return { ids, pulled: true };
 }
 
 // Fails naming the runtime's image when it's missing and isn't pulled, since
 // the settings are read and written with it.
 export async function requireRuntimeImage(ctx: Context) {
-  await image(ctx, "runtimeImage");
+  await imageIds(ctx, ["runtimeImage"]);
 }
 
 // A client of the running runtime, once it's up.
 export async function ensureRuntime(ctx: Context): Promise<Api> {
   const { docker, names } = ctx;
-  const pulled = { any: false };
-  const ids = {} as Images;
-  for (const key of IMAGE_KEYS) ids[key] = await image(ctx, key, pulled);
+  const { ids, pulled } = await imageIds(ctx, IMAGE_KEYS);
   const runtime = await docker.inspect(runtimeContainer(names.name));
   const running = runtime !== undefined && alive(runtime.state);
   const theirs = (await docker.containers([`jen.runtime=${names.name}`])).filter((c) => alive(c.state));
-  const stale = staleImages(ids, names, running ? runtime : undefined, theirs);
-  if (stale.length === 0) {
+  if (!stale(ids, running ? runtime : undefined, theirs)) {
     const api = running ? await connect(ctx) : await start(ctx);
-    if (pulled.any) await removeOtherVersions(ctx);
+    if (pulled) await removeOtherVersions(ctx);
     return api;
   }
 
   // Agents started from an image that has since changed are stopped, through
   // the runtime, since the tree is its to change. Each starts on the current
-  // image at its next message.
+  // image at its next message, whichever image changed, so that's all jen
+  // says, and only when a root was running.
   let api = running ? await connect(ctx) : await start(ctx);
-  await stopRoots(api);
+  const stopped = await stopRoots(api);
   if (running && runtime.image !== ids.runtimeImage) {
     await docker.remove(runtimeContainer(names.name));
     api = await start(ctx);
   }
-  ctx.say(`${stale.join(" and ")} changed, so jen stopped every agent${running && runtime.image !== ids.runtimeImage ? " and restarted the runtime" : ""}. Each agent starts on the new image at its next message.`);
+  if (stopped > 0) ctx.say(stoppedRoots(stopped));
   await removeOtherVersions(ctx);
   return api;
 }
@@ -116,15 +124,10 @@ async function removeOtherVersions(ctx: Context) {
   } catch {}
 }
 
-// The names of the images a running container of jen's isn't on any more.
-function staleImages(ids: Images, names: Names, runtime: ContainerInfo | undefined, theirs: ContainerInfo[]): string[] {
-  const stale = new Set<string>();
-  if (runtime && runtime.image !== ids.runtimeImage) stale.add(names.runtimeImage);
-  for (const c of theirs) {
-    if ("jen.agent" in c.labels && c.image !== ids.agentImage) stale.add(names.agentImage);
-    if ("jen.workspace" in c.labels && c.image !== ids.workspaceImage) stale.add(names.workspaceImage);
-  }
-  return [...stale];
+// Whether a running container of jen's isn't on its image any more.
+function stale(ids: Record<ImageKey, string>, runtime: ContainerInfo | undefined, theirs: ContainerInfo[]): boolean {
+  if (runtime && runtime.image !== ids.runtimeImage) return true;
+  return theirs.some((c) => ("jen.agent" in c.labels && c.image !== ids.agentImage) || ("jen.workspace" in c.labels && c.image !== ids.workspaceImage));
 }
 
 // Stops every root, which stops everything under it, and answers how many
@@ -174,7 +177,7 @@ async function answers(ctx: Context, api: Api): Promise<boolean> {
 async function settingsOrAsk(ctx: Context): Promise<Settings> {
   const settings = await readSettings(ctx.docker, ctx.names);
   if (settings && settings.baseURL !== "") return settings;
-  if (!ctx.terminal.interactive) throw new Refusal(settings ? "jen's settings have no base URL. Run jen config to set it." : "jen has no settings yet. Run jen config to set the model, its base URL and its key.");
+  if (!ctx.terminal.interactive) throw new Refusal(settings ? "jen's settings have no base URL. Run jen config set to set it." : "jen has no settings yet. Run jen config set to set the model, its base URL and its key.");
   ctx.say(settings ? "jen needs the model's base URL before it can start." : "jen needs a model, its base URL and its key before it can start.");
   const asked = await askSettings(ctx.terminal, settings);
   // A blank line between the answers and what follows.
@@ -238,11 +241,30 @@ export async function start(ctx: Context): Promise<Api> {
   return api;
 }
 
-// jen config: asks for the settings and saves them, then replaces a running
-// runtime with one that has them. Agents keep running through that, since the
-// runtime sets the model on every call itself.
-export async function config(ctx: Context): Promise<void> {
-  if (!ctx.terminal.interactive) throw new Refusal("jen config asks for the settings, so it needs a terminal.");
+// jen config: prints the settings, with the key masked, and jen's version.
+// It asks nothing, so a script can read them.
+export async function showConfig(ctx: Context): Promise<void> {
+  // With no settings volume there's nothing to read, so no image is needed.
+  let settings: Settings | undefined;
+  if (await ctx.docker.volumeExists(settingsVolume(ctx.names.name))) {
+    await requireRuntimeImage(ctx);
+    settings = await readSettings(ctx.docker, ctx.names);
+  }
+  if (!settings) return ctx.print("jen has no settings yet. Set them with: jen config set");
+  const rows: [string, string][] = [
+    ["model", settings.model],
+    ["base URL", settings.baseURL],
+    ["model key", mask(settings.apiKey)],
+    ["version", ctx.names.version ?? "from a checkout"],
+  ];
+  for (const [label, value] of rows) ctx.print(`${label.padEnd(9)}  ${value}`);
+}
+
+// jen config set: asks for the settings and saves them, then replaces a
+// running runtime with one that has them. Agents keep running through that,
+// since the runtime sets the model on every call itself.
+export async function setConfig(ctx: Context): Promise<void> {
+  if (!ctx.terminal.interactive) throw new Refusal("jen config set asks for the settings, so it needs a terminal.");
   await requireRuntimeImage(ctx);
   const current = await readSettings(ctx.docker, ctx.names);
   const settings = await askSettings(ctx.terminal, current);
@@ -256,30 +278,38 @@ export async function config(ctx: Context): Promise<void> {
   }
 }
 
-// Stops every agent through the runtime, starting it first when agents run
-// without it, then removes the runtime. Every volume is kept. Answers how many
-// roots it stopped, or undefined when nothing of jen's was running.
+// Stops every agent through the runtime, then removes the runtime. Every
+// volume is kept. A running runtime is used as it is, whatever its image,
+// since it's removed right after: stopping needs only its list and stop. Only
+// agents running without one need a runtime started first. Answers how many
+// roots it stopped, or undefined when nothing of jen's was running. Once the
+// runtime is removed, nothing of jen's runs on another version's images, so
+// they're removed too: the runtime stopped here may have been an earlier
+// version's, which no later command would find stale.
 async function stopEverything(ctx: Context): Promise<number | undefined> {
   const { docker, names } = ctx;
   const runtime = await docker.inspect(runtimeContainer(names.name));
+  const running = runtime !== undefined && alive(runtime.state);
   const agents = (await docker.containers([`jen.runtime=${names.name}`, "jen.agent"])).filter((c) => alive(c.state));
-  if (!(runtime && alive(runtime.state)) && agents.length === 0) {
+  if (!running && agents.length === 0) {
     if (runtime) await docker.remove(runtimeContainer(names.name));
     return undefined;
   }
-  const api = await ensureRuntime(ctx);
+  const api = running ? await connect(ctx) : await ensureRuntime(ctx);
   const stopped = await stopRoots(api);
   await docker.remove(runtimeContainer(names.name));
+  await removeOtherVersions(ctx);
   return stopped;
 }
 
 const rootsUnder = (stopped: number) => (stopped === 1 ? "1 root agent and everything under it" : `${stopped} root agents and everything under them`);
+const stoppedRoots = (stopped: number) => `stopped ${rootsUnder(stopped)}. Each starts again at its next message.`;
 
 // jen stop all: stops every agent and the runtime, and on macOS then jen's
 // machine.
 export async function stopAll(ctx: Context, machine?: Machine): Promise<void> {
   const stopped = await stopEverything(ctx);
-  ctx.print(stopped === undefined ? "nothing of jen's is running." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
+  ctx.print(stopped === undefined ? "nothing of jen's is running." : stopped === 0 ? "stopped the runtime. Every conversation and file is kept." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
   if (machine && (await machine.stop(ctx))) ctx.print("stopped jen's machine.");
 }
 
@@ -288,9 +318,9 @@ export async function stopAll(ctx: Context, machine?: Machine): Promise<void> {
 // machine's data is kept.
 export async function upgradeMachine(ctx: Context, machine: Machine): Promise<void> {
   if (!(await machine.outdated())) return;
-  ctx.say("jen's machine has a new version, so jen is restarting it on that.");
+  ctx.say("updating jen's machine...");
   const stopped = await stopEverything(ctx);
-  if (stopped) ctx.say(`stopped ${rootsUnder(stopped)}. Each starts again at its next message.`);
+  if (stopped) ctx.say(stoppedRoots(stopped));
   await machine.stop(ctx);
   await machine.ensure({ start: true, say: ctx.say, sleep: ctx.sleep, now: ctx.now });
 }

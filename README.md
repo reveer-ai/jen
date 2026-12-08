@@ -16,7 +16,7 @@ jen runs on Linux, and on Macs with Apple silicon. Its model calls ignore a prox
 npm install -g jen-ai
 ```
 
-The command is `jen`. In zsh, a `?` or `*` in a query is a pattern, so add this to `~/.zshrc` to pass them to jen as typed:
+The command is `jen`. In zsh, a `?` or `*` in a message is a pattern, so add this to `~/.zshrc` to pass them to jen as typed:
 
 ```sh
 alias jen='noglob jen'
@@ -30,9 +30,9 @@ jen @home Remember the word heron.
 jen @home open
 ```
 
-`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, its base URL, such as `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`, and your key, which `jen config` changes later. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <query>` sends `home` a query, shows its progress and prints its reply. `jen @home open` opens its UI in your browser.
+`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, its base URL, such as `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`, and your key. `jen config` shows them, and `jen config set` changes them. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <message>` sends `home` a message, shows its progress and prints its reply. `jen @home open` opens its UI in your browser.
 
-Agents keep running until you stop them, and keep their conversations and files when stopped. `jen stop all` stops every agent, and on a Mac jen's machine. `jen help` lists every command.
+Agents keep running until you stop them, and keep their conversations and files when stopped. `jen stop all` stops every agent, and on a Mac jen's machine. `jen delete @home` deletes `home` and everything under it, with their conversations and files. `jen help` lists every command.
 
 ## Update
 

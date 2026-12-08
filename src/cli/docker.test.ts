@@ -42,7 +42,7 @@ test("on Linux, a missing docker command is named with what to install", async (
   const { docker, calls } = stub(() => ({ code: -1, stderr: "spawn docker ENOENT" }));
   const error = await docker.ensureEngine(engine().options).catch((e) => e);
   expect(error).toBeInstanceOf(EngineError);
-  expect(error.message).toBe("jen needs Docker, and there's no docker command. Install Docker Engine: https://docs.docker.com/engine/install/. jen needs Docker Engine 28.0 or later.");
+  expect(error.message).toBe("jen needs Docker Engine 28.0 or later, and there's no docker command. Install it from https://docs.docker.com/engine/install/.");
   expect(calls).toHaveLength(1);
 });
 
@@ -79,9 +79,9 @@ test("an engine of a context that isn't Docker's own is named by its context", a
 });
 
 test.each([
-  ["27.5.1", "this engine is 27.5.1. Update Docker Engine: https://docs.docker.com/engine/install/."],
-  ["4.9.4-podman", "this engine is 4.9.4-podman. Update Docker Engine"],
-  ["28", 'this engine is "28", which isn\'t Docker\'s.'],
+  ["27.5.1", "this engine is 27.5.1. Update it from https://docs.docker.com/engine/install/."],
+  ["4.9.4-podman", "this engine is 4.9.4-podman. Update it from"],
+  ["28", 'this engine is "28", which isn\'t Docker\'s. Update it from'],
   ["unknown", 'this engine is "unknown", which isn\'t Docker\'s.'],
 ] as const)("on Linux, engine %s is refused", async (found, message) => {
   const { docker } = stub(() => ({ stdout: `${found}\n` }));

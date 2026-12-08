@@ -9,19 +9,21 @@ test.each([
   [["list"], { kind: "list" }],
   [["stop", "@home"], { kind: "stop", name: "home" }],
   [["stop", "all"], { kind: "stop-all" }],
+  [["delete", "@home"], { kind: "delete", name: "home" }],
   [["config"], { kind: "config" }],
+  [["config", "set"], { kind: "config-set" }],
   [["uninstall"], { kind: "uninstall" }],
   [["update"], { kind: "update" }],
   [["help"], { kind: "help" }],
   [["@home", "open"], { kind: "open", name: "home" }],
-  [["@home", "what", "is", "up?"], { kind: "query", name: "home", text: "what is up?" }],
-  [["@home", "open", "the", "notes"], { kind: "query", name: "home", text: "open the notes" }],
-  [["@home", "Reply with just the word heron."], { kind: "query", name: "home", text: "Reply with just the word heron." }],
+  [["@home", "what", "is", "up?"], { kind: "message", name: "home", text: "what is up?" }],
+  [["@home", "open", "the", "notes"], { kind: "message", name: "home", text: "open the notes" }],
+  [["@home", "Reply with just the word heron."], { kind: "message", name: "home", text: "Reply with just the word heron." }],
 ])("%j parses as %j", (args, command) => {
   expect(parse(args)).toEqual(command);
 });
 
-test.each([[[]], [["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@home"]], [["@"]], [["help", "me"]], [["update", "x"]]])("%j prints the usage", (args) => {
+test.each([[[]], [["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@home"]], [["@"]], [["help", "me"]], [["update", "x"]], [["config", "x"]], [["config", "set", "x"]], [["delete"]], [["delete", "home"]], [["delete", "@"]], [["delete", "@home", "now"]]])("%j prints the usage", (args) => {
   expect(parse(args)).toEqual({ kind: "usage" });
 });
 
@@ -58,13 +60,27 @@ async function deps(): Promise<{ deps: Deps; out: string[]; err: string[]; h: Aw
   };
 }
 
-test("jen help prints the usage, pointing to jen uninstall, and exits 0 without Docker", async () => {
+test("jen help prints the usage in its groups, and exits 0 without Docker", async () => {
   const { deps: d, out, h } = await deps();
   h.docker.reachable = false;
   expect(await run({ kind: "help" }, d)).toBe(0);
-  expect(out.join("")).toBe(`${USAGE}\n`);
-  expect(USAGE).toMatch(/to remove jen, run jen uninstall/);
-  expect(USAGE).toMatch(/^  jen update {14}update jen to its latest release$/m);
+  expect(out.join("")).toBe(`\
+  jen new <name>            create a root agent named <name>
+  jen @<name> <message>     send <message> to that root, show its progress and print its reply
+  jen @<name> open          open that root's UI in the browser
+
+  jen list                  list the roots and whether each is running
+  jen stop @<name>          stop that root and everything under it
+  jen stop all              stop every agent and the runtime, and on a Mac jen's machine
+  jen delete @<name>        delete that root and everything under it, with their conversations and files
+
+  jen config                show jen's settings
+  jen config set            set the model, the base URL and the model key
+  jen update                update jen to its latest release
+  jen uninstall             delete every agent, setting and image of jen's, then jen itself
+
+  jen help                  show this
+`);
 });
 
 test("jen start prints the usage to stderr and exits 2", async () => {
@@ -123,7 +139,7 @@ test("a command's result goes to stdout", async () => {
   const { deps: d, out } = await deps();
   expect(await run(parse(["new", "home"]), d)).toBe(0);
   expect(await run(parse(["list"]), d)).toBe(0);
-  expect(out.join("")).toBe("created @home. Talk to it with: jen @home <query>\n@home  running\n");
+  expect(out.join("")).toBe("created @home. Message it with: jen @home <message>\n@home  running\n");
 });
 
 test("the runtime's refusal is shown and exits 1", async () => {

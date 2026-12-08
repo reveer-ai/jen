@@ -175,7 +175,7 @@ export class Machine {
   // Node runs on Apple silicon through Rosetta.
   async check(): Promise<void> {
     const arm64 = await this.host.run("sysctl", ["-n", "hw.optional.arm64"]);
-    if (arm64.stdout.trim() !== "1") throw new EngineError("jen needs a Mac with Apple silicon, and this one has an Intel processor.");
+    if (arm64.stdout.trim() !== "1") throw new EngineError("jen runs only on Macs with Apple silicon, not Intel.");
   }
 
   // Whether the engine answers. Without the machine's files, it can't be

@@ -1,9 +1,9 @@
-// jen @<name> <query>: sends the query to a root and follows its work on the
-// root's event stream until the reply. Everything the stream sends before its
-// first synced is history, and isn't shown. Progress goes to stderr, one line
-// for each tool call, each message from a sub-agent or job and each error,
-// and the reply to stdout: the text of the first turn end after the query's
-// own message, a model response with no tool call, read once a synced says
+// jen @<name> <message>: sends the message to a root and follows its work on
+// the root's event stream until the reply. Everything the stream sends before
+// its first synced is history, and isn't shown. Progress goes to stderr, one
+// line for each tool call, each message from a sub-agent or job and each
+// error, and the reply to stdout: the text of the first turn end after the
+// message itself, a model response with no tool call, read once a synced says
 // every item saved with it has arrived. A reply with no text ends it too,
 // saying so on stderr. When that synced says the root is still working,
 // stderr says so, since more replies may follow. A root that gives up on its
@@ -16,7 +16,7 @@ import { Refusal } from "./settings.ts";
 export interface FollowOptions {
   api: Api;
   root: Agent & { name: string };
-  query: string;
+  message: string;
   // Writes a line to stderr.
   say: (line: string) => void;
   // Writes the reply to stdout.
@@ -34,8 +34,8 @@ const RETRY_MS = 250;
 // The exit code: 0 with the reply, 1 when the root stopped or gave up first,
 // 130 on Ctrl-C.
 export async function follow(o: FollowOptions): Promise<number> {
-  const { api, root, query } = o;
-  // Whether the query may have reached the root.
+  const { api, root, message } = o;
+  // Whether the message may have reached the root.
   let posted = false;
   const interrupted = () => {
     o.say(posted ? `@${root.name} is still working. To see it, run: jen @${root.name} open` : `nothing was sent to @${root.name}.`);
@@ -62,7 +62,7 @@ export async function follow(o: FollowOptions): Promise<number> {
   const line = (text: string) => o.say(cut(text, o.columns));
   const onItem = (item: Item) => {
     if (!found) {
-      found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === query;
+      found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === message;
       return;
     }
     if (item.type === "message" && item.role === "assistant") {
@@ -98,7 +98,7 @@ export async function follow(o: FollowOptions): Promise<number> {
     const stream = await open(o, last);
     if (stream === "interrupted") return interrupted();
     if (stream === "stopped") {
-      o.say(`@${root.name} stopped before it replied. Its conversation is kept: send it another query to start it again.`);
+      o.say(`@${root.name} stopped before it replied. Its conversation is kept: send it another message to start it again.`);
       return 1;
     }
     for await (const event of stream) {
@@ -106,7 +106,7 @@ export async function follow(o: FollowOptions): Promise<number> {
       if (event.type === "synced" && history) {
         history = false;
         posted = true;
-        await api.post(root.id, query);
+        await api.post(root.id, message);
       }
       if (reply !== undefined) {
         if (reply === "") o.say(`@${root.name} answered with no text.`);
