@@ -282,9 +282,10 @@ export async function setConfig(ctx: Context): Promise<void> {
 // volume is kept. A running runtime is used as it is, whatever its image,
 // since it's removed right after: stopping needs only its list and stop. Only
 // agents running without one need a runtime started first. Answers how many
-// roots it stopped, or undefined when nothing of jen's was running. With
-// nothing left on them, an earlier version's images are removed, which a
-// runtime replaced here, rather than by a new image, would otherwise leave.
+// roots it stopped, or undefined when nothing of jen's was running. Once the
+// runtime is removed, nothing of jen's runs on another version's images, so
+// they're removed too: the runtime stopped here may have been an earlier
+// version's, which no later command would find stale.
 async function stopEverything(ctx: Context): Promise<number | undefined> {
   const { docker, names } = ctx;
   const runtime = await docker.inspect(runtimeContainer(names.name));

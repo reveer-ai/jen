@@ -458,7 +458,6 @@ describe("jen stop all", () => {
     for (const key of IMAGE_KEYS) old.docker.registry.add(ctx.names[key]);
     for (const key of IMAGE_KEYS) await old.docker.pull(ctx.names[key]);
     await stopAll(ctx);
-    await ensureRuntime(ctx);
     expect([...old.docker.images.keys()].filter((i) => i.endsWith(":0.0.9"))).toEqual([]);
   });
 

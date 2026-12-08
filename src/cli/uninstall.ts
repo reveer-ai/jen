@@ -54,7 +54,7 @@ export async function uninstall(ctx: Context, { mainPath, npm, machine }: { main
     ctx.print(
       ctx.names.version === undefined
         ? "the jen command itself runs from a checkout, which is left as it is. If it's linked with npm link, remove the link with: npm unlink -g jen"
-        : "the jen command itself wasn't installed with npm install -g, so remove it the way it was installed. If it ran through npx, only npm's cache holds it.",
+        : "the jen command itself wasn't installed with npm install -g, most likely because it ran through npx, which leaves it only in npm's cache. Installed any other way, remove it the way it was installed.",
     );
   }
   return 0;

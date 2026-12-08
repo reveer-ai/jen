@@ -38,7 +38,7 @@ export async function update(ctx: Context, deps: UpdateDeps): Promise<number> {
   const { version } = ctx.names;
   if (version === undefined) throw new Refusal("jen runs from a checkout here, so update it there: git pull, then rebuild the images.");
   if (!(await installedWithNpm(deps.mainPath, deps.npm))) {
-    throw new Refusal("the jen command wasn't installed with npm install -g, so jen update can't update it. If it runs through npx, get the latest with: npx jen-ai@latest");
+    throw new Refusal("the jen command wasn't installed with npm install -g, most likely because it runs through npx, so jen update can't update it. Get the latest with: npx jen-ai@latest");
   }
   const latest = await npm(deps.npm, ["view", PACKAGE, "version"]);
   if (latest === version) {
