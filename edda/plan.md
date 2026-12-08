@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 2026-12-07.
+Last updated 2026-12-08.
 
 ## Current project: Agent harness & UI engine
 
@@ -29,6 +29,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-08 | [JEN-33](https://linear.app/reveer/issue/JEN-33) | [#38](https://github.com/reveer-ai/jen/pull/38) | `jen delete @<name>` deletes a root and everything under it, `jen config` shows the settings and `jen config set` asks for them, "message" replaces "query", the help is grouped, and an upgrade says each step once, stopping agents through the runtime as it runs and pulling only after a Mac's machine restarts. |
 | 2026-12-07 | [JEN-37](https://linear.app/reveer/issue/JEN-37) | [#37](https://github.com/reveer-ai/jen/pull/37) | `jen update` takes an installed jen to npm's latest release before it exits: it asks first only when a root is working, installs with npm, and the new version moves jen onto its images and machine and starts the roots that were running again. |
 | 2026-12-07 | [JEN-32](https://linear.app/reveer/issue/JEN-32) | [#31](https://github.com/reveer-ai/jen/pull/31) | Agents, sub-agents and their workspaces work together without losing an answer or waiting for good: commands run as jobs a message can move to the background, every final text is a reply marked working while something is outstanding, parents view sub-agents' conversations, and a parent hears at once when a sub-agent stops, reading a stopped one leaving it stopped. Folded in JEN-13. |
 | 2026-12-04 | [JEN-36](https://linear.app/reveer/issue/JEN-36) | [#32](https://github.com/reveer-ai/jen/pull/32) | On a Mac, every connection in a burst to a port published in jen's machine reaches it: the machine's relays listened with socat's queue of 5, and a burst of 32 lost half. The machine's live check sends a burst of 64. |
