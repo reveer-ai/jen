@@ -75,6 +75,8 @@ deleted @notes and everything under it.
 
 `stopEverything` connects to the running runtime as it is. Only when agents run without one does it go through `ensureRuntime`, as today. Stopping needs only the runtime's list and stop, which every version since JEN-25 serves alike, and the runtime is removed right after. So neither an upgrade on a Mac nor `jen stop all` pulls an image or replaces the runtime on the way to removing it. Pulls then happen once, after the machine starts, at the first `ensureRuntime`.
 
+Once it removes the runtime, `stopEverything` removes the registry's images of other versions, as `ensureRuntime` does after an upgrade. Nothing of jen's runs on them then, and the runtime it stopped may have been an earlier version's, which no later command would find stale, so nothing else would remove them. With no root running, `jen stop all` says only that it stopped the runtime.
+
 *Alternative rejected:* passing `ensureRuntime` a flag to skip the image check when it's about to stop everything. It keeps one entry point but adds a mode to the function every command goes through, for a case that needs none of what it does.
 
 ### 2. Missing images are found first, then pulled under one line
@@ -87,13 +89,13 @@ When containers run on an older image, `ensureRuntime` still stops every root an
 
 ### 4. `jen config` shows, `jen config set` asks
 
-`jen config` reads the settings as `readSettings` does, and prints the model, the base URL, the key masked as the questions already mask it, and jen's version, or `from a checkout` when it has none. With no settings saved it says so and how to set them. It needs no terminal. `jen config set` is today's `jen config`, unchanged, and every message that sent the user to `jen config` to change a setting now names `jen config set`.
+`jen config` reads the settings as `readSettings` does, and prints the model, the base URL, the key masked as the questions already mask it, and jen's version, or `from a checkout` when it has none. With no settings saved it says so and how to set them. It needs no terminal, and with no settings volume it reads no image, so it pulls nothing and works offline. `jen config set` is today's `jen config`, unchanged, and every message that sent the user to `jen config` to change a setting now names `jen config set`.
 
 *Alternative rejected:* `jen config` printing the settings and then asking whether to change them. Every look would end in a question, and a script couldn't read them.
 
 ### 5. `jen delete @<name>` asks, then deletes through the runtime
 
-It finds the root by name as `stop` does, so a missing name fails before any question. It then asks, naming the root, and on `y` calls `DELETE /agents/<id>` through a new `Api.delete`, printing what it deleted. Any other answer deletes nothing and exits 1, as `jen uninstall` does, and without a terminal it refuses before asking. A running root is deleted as it is: the runtime stops what runs under it.
+It finds the root by name as `stop` does, so a missing name fails before any question. It then asks, naming the root, and on `y` calls `DELETE /agents/<id>` through a new `Api.delete`, printing what it deleted. Any other answer deletes nothing and exits 1, as `jen uninstall` does, and without a terminal it refuses, after the root is found, before asking. A running root is deleted as it is: the runtime stops what runs under it.
 
 ### 6. Roots without a name are left out, not handled
 
@@ -102,6 +104,10 @@ It finds the root by name as `stop` does, so a missing name fails before any que
 ### 7. "message" in the code
 
 The command's `query` kind becomes `message`, the function in `src/cli/roots.ts` that sends and follows becomes `send`, and `follow`'s `query` option becomes `message`, with their comments and tests. The spec's requirements are renamed to match (see [specs/jen-command/spec.md](specs/jen-command/spec.md)). A URL's query string elsewhere in `src/` keeps its name.
+
+### 8. `jen uninstall` ends by how the command was run
+
+A checkout, which has no version, says the checkout is left and how to remove an `npm link`. An installed `jen` not installed with `npm install -g` names `npx` as the likely case, which leaves the package only in npm's cache. The two had shared one line naming `npm link` to every user.
 
 ## Risks / Trade-offs
 
