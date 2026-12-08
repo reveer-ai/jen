@@ -182,9 +182,11 @@ describe("finishing, on the latest release", () => {
     await m.machine.ensure(m.options);
     const machine = m.withoutFiles();
     docker.machine = machine;
-    const error = await update(ctx, { ...deps, machine }).catch((e) => e);
+    // On the Mac's clock, so a wait on the machine shows as time, not as a hung test.
+    const error = await update(ctx, { ...deps, machine, engine: (start) => docker.ensureEngine({ ...m.options, start }) }).catch((e) => e);
     expect(error).toEqual(new EngineError(MISSING));
     expect(calls.map((c) => c[0])).toEqual(["root", "view"]);
+    expect(m.elapsed()).toBe(0);
     expect(m.signals).toEqual([]);
     expect(await m.machine.launcher()).toBe(m.launcher!.pid);
   });
@@ -197,7 +199,8 @@ describe("installing, on an older release", () => {
     await m.machine.ensure(m.options);
     const machine = m.withoutFiles();
     docker.machine = machine;
-    const error = await update(ctx, { ...deps, machine }).catch((e) => e);
+    // On the Mac's clock, so a wait on the machine shows as time, not as a hung test.
+    const error = await update(ctx, { ...deps, machine, engine: (start) => docker.ensureEngine({ ...m.options, start }) }).catch((e) => e);
     expect(error).toEqual(new EngineError(MISSING));
     expect(calls.map((c) => c[0])).toEqual(["root", "view"]);
     expect(handedOff).toEqual([]);

@@ -7,7 +7,8 @@ import { FakeRuntime } from "./fake-runtime.ts";
 import type { Context } from "./runtime.ts";
 import { IMAGE_KEYS, namesFrom, type Settings, type Terminal } from "./settings.ts";
 
-// A terminal that gives answers in order, recording each question.
+// A terminal that gives answers in order, recording each question. Nothing
+// but the hand check in edda/environment.md runs jen at a real terminal.
 export function fakeTerminal(answers: string[] = [], interactive = true) {
   const asked: { question: string; hidden: boolean }[] = [];
   const next = async (question: string, hidden: boolean) => {

@@ -117,7 +117,9 @@ async function simulate(seed: number): Promise<Sim> {
     if (generation.get(id) !== born) await halt(id, born);
   };
 
-  // The runtime's API, as this process of the agent with this ID calls it.
+  // The runtime's API, as this process of the agent with this ID calls it. It
+  // runs no container: the runtime's live check (runtime.live.test.ts) and
+  // npm run eval run real agents.
   const runtimeFor = (id: string, born: number): RuntimeClient =>
     ({
       async request(method: string, path: string, body?: Json, signal?: AbortSignal) {

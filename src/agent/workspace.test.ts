@@ -13,7 +13,8 @@ import { MAX_COMMAND_BODY, workspaceTools, type Jobs } from "./workspace.ts";
 
 // A runtime that records each request, with its body's size as sent, and
 // answers from answer, which may wait. closed records each request whose
-// caller hung up before the answer.
+// caller hung up before the answer. It runs no command: the boundary check
+// (workspace.live.test.ts) runs them in a real workspace.
 let runtime: http.Server;
 let requests: { method: string; path: string; auth?: string; bytes: number; body: unknown }[];
 let closed: string[];
@@ -339,7 +340,9 @@ describe("the job tools' descriptions say how the workspace works", () => {
 describe("the file tools", () => {
   // A RuntimeClient over an in-memory workspace: files by path, refusing a
   // read of a missing file with 404, as the runtime does. Each call is
-  // recorded with the signal it was given.
+  // recorded with the signal it was given. It has no workspace container:
+  // the boundary check (workspace.live.test.ts) reads and writes through the
+  // real file route.
   function fake(initial: Record<string, string | Buffer> = {}) {
     const files = new Map(Object.entries(initial).map(([path, content]) => [path, Buffer.from(content)]));
     const calls: { op: "read" | "write"; path: string; signal?: AbortSignal }[] = [];

@@ -53,7 +53,8 @@ describe("the agent knows who it is", () => {
 
 // A runtime that records each request and answers from answer, except that
 // it answers a lookup of one agent from lookup. By default every agent looked
-// up is the root's sub-agent.
+// up is the root's sub-agent. It runs no sub-agent: the runtime's live check
+// (runtime.live.test.ts) and npm run eval delegate to real ones.
 let runtime: http.Server;
 let requests: { method: string; path: string; auth?: string; body: unknown }[];
 let answer: (method: string, path: string) => { status: number; body?: unknown } | undefined;

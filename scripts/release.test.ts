@@ -37,6 +37,7 @@ function merge(subject: string, files: string[], prLabels: string[] = []) {
   if (pr) labels.set(Number(pr), prLabels);
 }
 
+// The labels stand in for GitHub's API, which only a release's plan reads.
 const deps: Deps = {
   git: async (args) => git(...args),
   labels: async (pr) => (asked.push(pr), labels.get(pr) ?? []),
