@@ -63,7 +63,7 @@ export async function plan({ git, labels }: Deps): Promise<Plan> {
   const lastName = last && last.join(".");
   if (commits.length === 0) return { release: false, ...(lastName ? { last: lastName } : {}) };
   const notes = commits.map((subject) => `- ${subject}`).join("\n");
-  if (!last) return { release: true, version: FIRST, notes };
+  if (!last) return { release: true, version: await untaken(git, FIRST), notes };
 
   let bump: Bump = "patch";
   for (const subject of commits) {
@@ -74,7 +74,16 @@ export async function plan({ git, labels }: Deps): Promise<Plan> {
     if (found.includes("major")) bump = "major";
     else if (found.includes("minor") && bump === "patch") bump = "minor";
   }
-  return { release: true, last: lastName!, version: bumped(last, bump), bump, notes };
+  return { release: true, last: lastName!, version: await untaken(git, bumped(last, bump)), bump, notes };
+}
+
+// The version, unless a release on a commit HEAD doesn't reach has it, as
+// when an older failed run is rerun after a later one released its changes:
+// releasing it again would push its images over that release's.
+async function untaken(git: Deps["git"], version: string): Promise<string> {
+  const tagged = (await git(["rev-list", "-n", "1", `refs/tags/v${version}`]).catch(() => "")).trim();
+  if (tagged !== "") throw new Error(`v${version} is already released, from ${tagged}, which holds this commit's changes, so there's nothing to release`);
+  return version;
 }
 
 // The plan as GitHub Actions outputs, the notes in its multiline form.

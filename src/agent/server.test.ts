@@ -58,7 +58,8 @@ function post(text: unknown, init: RequestInit = {}) {
   return fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text }), ...init });
 }
 
-// A model whose next call waits until the test releases it.
+// A model whose next call waits until the test releases it, answering only
+// as the test writes: the live checks run real models.
 function heldModel(reply: Item[]) {
   let started!: () => void;
   let release!: () => void;

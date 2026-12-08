@@ -79,7 +79,9 @@ describe("a prompt task", () => {
 
 describe("the harder tasks' checks", () => {
   // A stand-in workspace: a temporary folder as /home/agent, with commands
-  // run on this machine, as the agent would run them.
+  // run on this machine, as the agent would run them. The real one is a
+  // container with no network, as an unprivileged user: npm run eval checks
+  // the tasks there.
   let home: string;
   beforeEach(() => (home = mkdtempSync(join(tmpdir(), "jen-eval-task-"))));
   afterEach(() => rmSync(home, { recursive: true, force: true }));

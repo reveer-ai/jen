@@ -27,7 +27,8 @@ function deferred<T = void>() {
 }
 
 // A model whose every call waits until the test answers it, and that fails
-// with the signal's reason once its call is cancelled.
+// with the signal's reason once its call is cancelled. It answers only as the
+// test writes: the live checks run real models.
 class HeldModel implements Model {
   readonly calls: { items: Item[]; tools: ToolSpec[]; instructions: string; answer: (items: Item[]) => void; fail: (error: Error) => void }[] = [];
   #waiting = deferred();

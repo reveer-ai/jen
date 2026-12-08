@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A tag means a complete release
-A release SHALL publish its images, then the platform package, then `jen-ai` once npm installs the platform package at the release's version, and only once the release installs from npm SHALL it tag its commit `v<version>` and create a GitHub release with its notes. A release SHALL wait up to two hours for npm to serve each package it published, and fail when npm doesn't. Running a failed release again SHALL finish it: what's already published from the same commit SHALL be kept, not published again. A version npm already has from a different commit SHALL fail the release.
+A release SHALL publish its images, then the platform package, then `jen-ai` once npm installs the platform package at the release's version, and only once the release installs from npm SHALL it tag its commit `v<version>` and create a GitHub release with its notes. A release SHALL wait up to two hours for npm to serve each package it published, and fail when npm doesn't. Running a failed release again SHALL finish it: what's already published from the same commit SHALL be kept, not published again. A version npm already has from a different commit SHALL fail the release. A release SHALL NOT push anything at a version a release of a later commit has tagged.
 
 #### Scenario: npm publishing fails
 - **WHEN** a release pushes its images and npm refuses the package
@@ -22,6 +22,10 @@ A release SHALL publish its images, then the platform package, then `jen-ai` onc
 #### Scenario: Running a failed release again
 - **WHEN** a release that published to npm but failed to tag is run again
 - **THEN** it tags the commit and creates the GitHub release without publishing to npm again
+
+#### Scenario: Running a failed release again after a later one
+- **WHEN** a release of commit A fails, a release of a later commit B tags `0.2.6`, and A's release is run again planning `0.2.6`
+- **THEN** it fails at its plan, and `0.2.6`'s images stay B's
 
 ## ADDED Requirements
 

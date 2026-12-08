@@ -133,6 +133,18 @@ test("the last release is the highest v<x.y.z> tag reachable from HEAD", async (
   expect(await plan(deps)).toMatchObject({ last: "0.10.0", version: "0.10.1" });
 });
 
+test("an older commit whose version a later commit released plans nothing, pushing nothing", async () => {
+  merge("JEN-1: Start (#1)", ["src/cli/main.ts"]);
+  git("tag", "v0.1.0");
+  merge("JEN-2: A (#2)", ["src/cli/a.ts"]);
+  const older = git("rev-parse", "HEAD").trim();
+  merge("JEN-3: B (#3)", ["src/cli/b.ts"]);
+  git("tag", "v0.1.1");
+  const later = git("rev-parse", "HEAD").trim();
+  git("checkout", "-q", older);
+  await expect(plan(deps)).rejects.toThrow(`v0.1.1 is already released, from ${later}, which holds this commit's changes, so there's nothing to release`);
+});
+
 test("the plan's outputs say when nothing is released", () => {
   expect(outputs({ release: false, last: "0.1.0" })).toBe("release=false\n");
 });

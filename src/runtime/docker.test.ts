@@ -16,7 +16,8 @@ let replies: Reply[];
 let docker: Docker;
 
 // A stub engine on a Unix socket: records each request and answers with the
-// next queued reply, or 204 when none is queued.
+// next queued reply, or 204 when none is queued. It runs no container: the
+// runtime's live check (runtime.live.test.ts) runs the real engine.
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "jen-docker-"));
   seen = [];
