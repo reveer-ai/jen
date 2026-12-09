@@ -20,7 +20,6 @@ A bug fix, so there's no design. The mechanism is here, and what happened is in 
 - [x] 3.3 Test a machine another `jen` started, still running, met by a `jen` without its files. In `src/cli/machine.test.ts`: `ensure` with and without `start` fails at once naming them, waiting and signalling nothing; `jen list` and `jen stop all` through `createDocker` exit 1 with that error, and the machine keeps running. In `src/cli/update.test.ts`: `jen update` on the latest version and on an older one fails naming them, installing nothing and signalling nothing. All six fail against `main`'s `machine.ts` on an assertion, the `jen update` ones on the stand-in Mac's clock. `update.test.ts`'s outdated machine is the stand-in Mac, not an object of its own.
 - [x] 3.4 Say beside each stand-in that tests share, in a module or a test file, what the real thing does that it doesn't, and which check runs the real thing: both `FakeDocker`s, `FakeRuntime`, the stand-in Mac, `ScriptedModel`, `fakeTerminal`, the npm stand-ins in `update.test.ts` and `uninstall.test.ts`, `docker.test.ts`'s runner, the stand-in providers and agents in `src/runtime/server.test.ts` and `openai-responses.test.ts`, the runtimes in `ui.test.ts`, `delegation.test.ts`, `workspace.test.ts`, `simulation.test.ts` and `scripts/eval/run.test.ts`, the engine in `src/runtime/docker.test.ts`, the held models in `loop.test.ts` and `server.test.ts`, the eval tasks' workspace, the container check's model route, GitHub's labels and the registry in `scripts/release.test.ts`, and `jen update`'s registry in `src/cli/jen.live.test.ts`.
 - [x] 3.5 By hand on 2026-12-08 against npm: `node scripts/release.ts served <prefix> 0.2.5 jen-ai @jen-ai/darwin-arm64` installed both and its `jen help` ran, and for `9.9.9` it said `npm error notarget No matching version found for jen-ai@9.9.9.` and waited. Run `npm run check` and `npm test`.
-- [ ] 3.6 After merging, check the release it starts: the log shows `served` installing the platform package before `jen-ai` is published and `jen-ai` with it before the tag, and `npm install -g jen-ai@latest` on a Mac then installs both.
 
 ## 4. Record
 
@@ -28,3 +27,7 @@ A bug fix, so there's no design. The mechanism is here, and what happened is in 
 - [x] 4.2 Add a dated entry to `edda/decisions.md` for each of: the release's waits, and `answers()` not swallowing a missing machine.
 - [x] 4.3 In `edda/environment.md`'s Releases, say a release publishes `jen-ai` once npm serves the platform package and tags once `jen-ai` installs from npm, that a release npm didn't serve within two hours is run again later, and that a newer run failing on the older's version is sorted by rerunning all jobs of the older first.
 - [x] 4.4 In `docs/architecture.html`, say a missing machine is named, leaving a running one alone, and that a release publishes `jen-ai` once npm serves the platform package.
+
+## Workflow follow-up
+
+- After merging, check the release it starts: the log shows `served` installing the platform package before `jen-ai` is published and `jen-ai` with it before the tag, and `npm install -g jen-ai@latest` on a Mac then installs both.
