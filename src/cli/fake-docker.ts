@@ -1,10 +1,15 @@
 // An in-memory engine for the command's tests, behind the same interface as
 // docker.ts. It runs the few containers jen runs: the short-lived ones that
 // read and write the settings volume, and the runtime's, which a test serves
-// with a stand-in of the runtime's API on a port of its own.
+// with a stand-in of the runtime's API on a port of its own. Given jen's
+// machine, it reaches the engine through it, as docker.ts does on a Mac, so a
+// Mac's tests start, wait on and fail with the machine as jen does. It runs
+// whatever it's asked whether the machine answers or not, and runs no
+// container: the command's live check (jen.live.test.ts) runs the real engine.
 
 import { randomBytes } from "node:crypto";
 import { DockerError, EngineError, type ContainerInfo, type Docker, type EngineOptions, type Output, type RunOptions } from "./docker.ts";
+import type { Machine } from "./machine.ts";
 
 export interface FakeContainer extends ContainerInfo {
   // The host port its 8080 is published on, once it's started.
@@ -23,9 +28,12 @@ export interface RuntimeRun {
 }
 
 export class FakeDocker implements Docker {
-  // Whether the engine answers, and whether jen can start it when it doesn't.
+  // Whether the engine answers, and whether jen can start it when it doesn't,
+  // without a machine.
   reachable = true;
   startable = false;
+  // jen's machine on a Mac, through which the engine is reached.
+  machine?: Machine;
   // Image names to IDs.
   readonly images = new Map<string, string>();
   // The images a pull finds, by name.
@@ -85,8 +93,10 @@ export class FakeDocker implements Docker {
     this.calls.push(call);
   }
 
-  async ensureEngine({ start, say }: EngineOptions) {
+  async ensureEngine(options: EngineOptions) {
+    const { start, say } = options;
     this.#log(start ? "ensureEngine" : "checkEngine");
+    if (this.machine) return this.machine.ensure(options);
     if (this.reachable) return true;
     if (!start) return false;
     say("starting docker...");

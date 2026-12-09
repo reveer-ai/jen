@@ -9,7 +9,9 @@ import { ENTRY, MAX_UI, uiTools } from "./ui.ts";
 const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true } };
 const signal = new AbortController().signal;
 
-// A runtime whose workspace holds files, and that records each path read.
+// A runtime whose workspace holds files, and that records each path read. It
+// has no workspace container: the boundary and UI live checks
+// (workspace.live.test.ts, ui.live.test.ts) read through the real file route.
 function fakeRuntime(files: Record<string, Buffer | RuntimeRefusal>) {
   const reads: string[] = [];
   const runtime = {

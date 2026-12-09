@@ -41,6 +41,9 @@ interface Provided {
 }
 let provided: Provided[];
 let provider: (call: Provided) => Response | Promise<Response>;
+// The model provider the runtime proxies to, which records each call and
+// answers as a test writes: the live checks reach real providers through the
+// runtime.
 const stubFetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const raw = String(init?.body);
   const call = { url: String(url), headers: new Headers(init?.headers), raw, body: JSON.parse(raw), signal: init!.signal! };
@@ -113,7 +116,8 @@ async function spawn(grant: unknown, headers: Record<string, string> = owner, na
 }
 
 // Serves the agent's protocol in-process, with the token the runtime gave it,
-// and a scripted model.
+// and a scripted model. It runs in no container: the runtime's live check
+// (runtime.live.test.ts) runs real agents.
 async function serveAgent(id: string, turns: Item[][], wake?: string) {
   const store = openStore(join(dir, `${id}.db`));
   stores.push(store);

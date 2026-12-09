@@ -1,9 +1,10 @@
 # Releases jen on every push to main that changes what ships: the images to
-# GHCR, then the platform package and jen-ai to npm, then the tag and the
-# GitHub release, so a published package never names images or a platform
-# package that don't exist, and a tag always means a complete release. A
-# failed run is rerun from GitHub, and finishes what it started. How releases
-# work is in edda/environment.md.
+# GHCR, then the platform package to npm, then jen-ai once npm serves the
+# platform package, then the tag and the GitHub release once jen-ai installs
+# from npm with it and runs, so a published package never names images or a
+# platform package users can't get, and a tag always means a complete
+# release. A failed run is rerun from GitHub, and finishes what it started.
+# How releases work is in edda/environment.md.
 name: Release
 
 on:
@@ -139,9 +140,14 @@ jobs:
           npm pack ./dist/platform --pack-destination "$RUNNER_TEMP"
           npm install -g --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP/jen-ai-$VERSION.tgz" "$RUNNER_TEMP/jen-ai-darwin-arm64-$VERSION.tgz"
           "$RUNNER_TEMP/prefix/bin/jen" help
-      # The platform package first, so jen-ai never names one npm lacks. A
-      # version npm has from this commit is an earlier run's, and is kept. One
-      # from another commit stops the release, to be sorted by hand.
+      # The platform package first, and jen-ai only once npm installs it, so
+      # jen-ai never names one npm lacks: npm takes a publish at once and
+      # serves it later, the platform package up to an hour later. Then 5
+      # minutes more, since npm's registry lets its CDN and npm's own cache
+      # keep a package's document that long (Cache-Control: max-age=300), so
+      # a user's npm may not see the platform package yet. A version npm has
+      # from this commit is an earlier run's, and is kept. One from another
+      # commit stops the release, to be sorted by hand.
       - name: Publish to npm
         run: |
           npm --version
@@ -158,7 +164,15 @@ jobs:
             fi
           }
           publish @jen-ai/darwin-arm64 ./dist/platform
+          node scripts/release.ts served "$RUNNER_TEMP/served" "$VERSION" @jen-ai/darwin-arm64
+          sleep 300
           publish jen-ai ./dist
+      # What a user gets: jen-ai from npm, with its platform package, running,
+      # or no tag.
+      - name: Install the release from npm and run it
+        run: |
+          node scripts/release.ts served "$RUNNER_TEMP/served" "$VERSION" jen-ai @jen-ai/darwin-arm64
+          "$RUNNER_TEMP/served/bin/jen" help
       - name: Tag the merge and create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

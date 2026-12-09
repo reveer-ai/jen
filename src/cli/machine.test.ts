@@ -3,9 +3,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { EngineError, type Runner } from "./docker.ts";
+import { createDocker, EngineError } from "./docker.ts";
+import { fakeMac, MISSING } from "./fake-machine.ts";
 import { harness, SETTINGS } from "./harness.ts";
-import { DOCKER_CONFIG_JSON, Machine, machineFiles, PLATFORM_PACKAGE, START_MS, type MachineHost } from "./machine.ts";
+import { DOCKER_CONFIG_JSON, Machine, machineFiles, PLATFORM_PACKAGE, START_MS } from "./machine.ts";
 import { parse, run, type Deps } from "./main.ts";
 import { ensureRuntime, upgradeMachine } from "./runtime.ts";
 import { IMAGE_KEYS, namesFrom } from "./settings.ts";
@@ -17,75 +18,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-// The machine's files as a package holds them, at system version.
-function files(version = "a1") {
-  const system = join(dir, "pkg", "machine");
-  mkdirSync(system, { recursive: true });
-  writeFileSync(join(system, "version"), `${version}\n`);
-  return { system, launcher: join(dir, "pkg", "bin", "jen-machine"), docker: join(dir, "pkg", "bin", "docker") };
-}
-
-// A Mac with a stand-in launcher: launching it records the process and the
-// system it boots, and its engine answers bootPolls checks later. A clock that
-// sleep moves on.
-function mac({ bootPolls = 3, arm64 = true, version = "a1" } = {}) {
-  const pkg = files(version);
-  const launches: string[][] = [];
-  const signals: [number, string | 0][] = [];
-  const said: string[] = [];
-  let clock = 0;
-  let nextPid = 4000;
-  // The running launcher's process and how many more checks until its engine
-  // answers, or undefined.
-  let launcher: { pid: number; polls: number; exited: boolean } | undefined;
-  // Other running processes, such as a jen holding the start lock.
-  const others = new Set<number>();
-  const run: Runner = async (program, args, options) => {
-    if (program === "sysctl") return { code: 0, stdout: arm64 ? "1\n" : "0\n", stderr: "" };
-    expect(program).toBe(pkg.docker);
-    expect(options?.env?.DOCKER_HOST).toBe(`unix://${machine.folder}/engine.sock`);
-    if (launcher && !launcher.exited && launcher.polls-- <= 0) return { code: 0, stdout: "29.9.3\n", stderr: "" };
-    return { code: 1, stdout: "", stderr: "Cannot connect to the Docker daemon" };
-  };
-  const host: Partial<MachineHost> = {
-    home: join(dir, "home"),
-    files: () => pkg,
-    run,
-    launch: (program, args) => {
-      launches.push([program, ...args]);
-      launcher = { pid: nextPid++, polls: bootPolls, exited: false };
-      writeFileSync(join(args[0]!, "launcher.pid"), `${launcher.pid}\n`);
-      writeFileSync(join(args[0]!, "version"), readFileSync(join(args[1]!, "version")));
-      const started = launcher;
-      return { exitCode: () => (started.exited ? 1 : null) };
-    },
-    lookup: async (pid) => (launcher && !launcher.exited && launcher.pid === pid ? "jen-machine" : others.has(pid) || pid === process.pid ? "node" : undefined),
-    kill: (pid, signal) => {
-      signals.push([pid, signal]);
-      if (signal === 0) return others.has(pid) || pid === process.pid || launcher?.pid === pid;
-      if (launcher?.pid !== pid || launcher.exited) return false;
-      launcher.exited = true;
-      return true;
-    },
-  };
-  const machine = new Machine("jen", host);
-  const options = { start: true, say: (line: string) => said.push(line), sleep: async (ms: number) => void (clock += ms), now: () => clock };
-  return {
-    machine,
-    host,
-    pkg,
-    options,
-    launches,
-    signals,
-    said,
-    others,
-    elapsed: () => clock,
-    get launcher() {
-      return launcher;
-    },
-    crash: () => launcher && (launcher.exited = true),
-  };
-}
+// A Mac in this test's folder.
+const mac = (options: Parameters<typeof fakeMac>[1] = {}) => fakeMac(dir, options);
 
 describe("starting", () => {
   test("a stopped machine is started, said, and waited for", async () => {
@@ -194,6 +128,18 @@ describe("starting", () => {
     const error = await new Machine("jen", m.host).ensure(m.options).catch((e) => e);
     expect(error.message).toBe(`jen's machine stopped as it started. Its console is in ${m.machine.folder}/console.log`);
     expect(m.elapsed()).toBeLessThan(START_MS);
+  });
+
+  test.each([true, false])("without this jen's files, a machine another jen started fails at once naming them, waiting for and stopping nothing (start %s)", async (start) => {
+    const m = mac({ bootPolls: 0 });
+    await m.machine.ensure(m.options);
+    const error = await m.withoutFiles().ensure({ ...m.options, start }).catch((e) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect(error.message).toBe(MISSING);
+    expect(m.elapsed()).toBe(0);
+    expect(m.signals).toEqual([]);
+    expect(await m.machine.launcher()).toBe(m.launcher!.pid);
+    expect(existsSync(join(m.machine.folder, "start.lock"))).toBe(false);
   });
 
   test("without start, a machine that doesn't answer answers false, starting nothing", async () => {
@@ -321,6 +267,7 @@ describe("the machine's files", () => {
 async function onMac(options: Parameters<typeof mac>[0] = {}, given: Parameters<typeof harness>[0] = {}) {
   const m = mac(options);
   const h = await harness(given);
+  h.docker.machine = m.machine;
   const out: string[] = [];
   const err: string[] = [];
   const d: Deps = {
@@ -360,8 +307,6 @@ describe("jen on a Mac", () => {
   test.each([[["stop", "all"]], [["stop", "@home"]]])("jen %j with the machine stopped starts nothing and says nothing of jen's is running", async (args) => {
     const { d, out, h, m } = await onMac();
     close = () => h.api.close();
-    // The stand-in machine is the engine: it answers only once launched.
-    h.docker.reachable = false;
     expect(await run(parse(args), d)).toBe(0);
     expect(out.join("")).toBe("jen's machine isn't running, so nothing of jen's is.\n");
     expect(m.launches).toEqual([]);
@@ -447,6 +392,18 @@ describe("jen on a Mac", () => {
     close = () => h.api.close();
     expect(await run(parse(["list"]), d)).toBe(0);
     expect(h.docker.runs.flatMap((r) => r.args.filter((arg) => arg.endsWith(":8080")))).toEqual([`127.0.0.1:${free}:8080`]);
+  });
+
+  test.each([[["list"]], [["stop", "all"]]])("jen %j without this jen's files for the machine names them, and a machine another jen started keeps running", async (args) => {
+    const { d, err, h, m } = await onMac({ bootPolls: 0 });
+    close = () => h.api.close();
+    await m.machine.ensure(m.options);
+    d.machine = m.withoutFiles();
+    d.docker = createDocker(m.host.run!, d.machine);
+    expect(await run(parse(args), d)).toBe(1);
+    expect(err).toEqual([`jen: ${MISSING}\n`]);
+    expect(m.signals).toEqual([]);
+    expect(await m.machine.launcher()).toBe(m.launcher!.pid);
   });
 
   test("a missing image is named with the command that builds it into the machine", async () => {

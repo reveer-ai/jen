@@ -30,6 +30,9 @@ function folders() {
   return { root, installed, linked: join(root, "jen", "src", "cli", "main.ts"), checkout };
 }
 
+// An npm whose global folder is root, answering every other call with
+// success. It removes nothing: the command's live check (jen.live.test.ts)
+// runs jen uninstall with the real npm.
 function stubNpm(root: string) {
   const calls: string[][] = [];
   const npm: Runner = async (_, args) => {

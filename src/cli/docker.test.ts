@@ -6,7 +6,9 @@ import { createDocker, DockerError, EngineError, runProcess, START_MS, type Engi
 import { Machine } from "./machine.ts";
 
 // A runner that answers each call with answer, and records it. With
-// machine, it's macOS's engine, which runs on the same runner.
+// machine, it's macOS's engine, which runs on the same runner. It answers
+// what a test writes as docker's: the command's and machine's live checks
+// (jen.live.test.ts, machine.live.test.ts) run the real docker.
 function stub(answer: (args: string[], program: string) => Partial<Output> = () => ({}), machine?: (run: Runner) => Machine) {
   const calls: { program: string; args: string[]; env?: Record<string, string | undefined>; input?: string }[] = [];
   const runner: Runner = async (program, args, options = {}) => {

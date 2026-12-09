@@ -2,7 +2,9 @@
 // runtime depends on: names are unique, a volume in use can't be removed,
 // removal of something absent succeeds, a container's network must exist
 // unless it's "none", an exec runs only in a running container, and removing
-// a container ends its execs' streams.
+// a container ends its execs' streams. It runs no container and enforces no
+// network, mount or limit: the runtime's and boundary live checks
+// (runtime.live.test.ts, workspace.live.test.ts) run the real engine.
 
 import { randomBytes } from "node:crypto";
 import { DockerError, type Container, type ContainerDetails, type ContainerSpec, type Docker, type ExecEnd, type ExecRead, type ExecSpec, type Volume } from "./docker.ts";

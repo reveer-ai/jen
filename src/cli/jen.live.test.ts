@@ -266,7 +266,10 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
 });
 
 // A stand-in npm registry on 127.0.0.1 serving each version's packages, with
-// latest as npm's latest tag: each package's document, and its tarballs.
+// latest as npm's latest tag: each package's document, and its tarballs. It
+// serves every package at once, where npm serves a publish once it has
+// processed it, the platform package up to an hour after jen-ai: the
+// release's install from npm (scripts/release.ts served) covers that.
 async function serveRegistry(versions: Record<string, Record<string, string>>, latest: string) {
   const documents = new Map<string, unknown>();
   const tarballs = new Map<string, string>();

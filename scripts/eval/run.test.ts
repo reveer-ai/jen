@@ -179,6 +179,8 @@ describe("a run's metrics", () => {
 describe("running a task against a runtime", () => {
   const servers: http.Server[] = [];
   afterEach(() => servers.splice(0).forEach((s) => (s.closeAllConnections(), s.close())));
+  // A runtime that answers as handle writes: npm run eval runs tasks against
+  // the real one.
   async function stub(handle: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
     const server = http.createServer(handle);
     servers.push(server);

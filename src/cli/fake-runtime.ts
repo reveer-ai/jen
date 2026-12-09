@@ -1,7 +1,9 @@
 // A stand-in of the runtime's API for the command's tests, served in-process.
 // It keeps a tree of agents and each one's conversation, and streams events as
 // an agent does: the saved items after Last-Event-ID, then synced, then each
-// later step's items followed by synced.
+// later step's items followed by synced. It runs no agent and no model, and
+// answers only what a test scripts: the command's live check
+// (jen.live.test.ts) runs the real runtime.
 
 import { randomBytes } from "node:crypto";
 import http from "node:http";
