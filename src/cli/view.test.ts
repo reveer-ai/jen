@@ -85,6 +85,18 @@ test("a tree taller than the terminal ends with how many lines are left out", ()
   expect(plain(lines[5]!)).toBe("  ○ s4");
 });
 
+test("a terminal too short for the view loses the blank lines, then the tree's last lines", () => {
+  const t = tree([agent({ id: "h", name: "home" }), [agent({ id: "s1" }), agent({ id: "s2" })]]);
+  const at = (rows: number, line?: Line) => frame(t, { ...size, rows, line }).map(plain);
+  expect(at(4, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
+  expect(at(5, emptyLine())).toEqual(["○ @home", "… 2 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
+  expect(at(6, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "", "›  @name and a message", "", "esc leave"]);
+  expect(at(3)).toEqual(["… 3 more lines. Make the terminal taller to see them.", "q leave"]);
+  expect(at(1)).toEqual(["q leave"]);
+  // A frame ends without a line break, so it takes only its own rows.
+  for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows, emptyLine()).length, String(rows)).toBeLessThanOrEqual(rows);
+});
+
 test("the message line: its placeholder for one root, what's typed, a note, and its end when it's long", () => {
   const t = tree([agent({ id: "h", name: "home" })]);
   const at = (line: Partial<Line>, single?: string, columns = 100) => frame(t, { ...size, columns, line: { ...emptyLine(), ...line }, single }).slice(-3).map(plain);
@@ -131,6 +143,23 @@ test("a paste is taken whole, its line breaks as spaces, and nothing in it is a 
   const first = type("\x1b[200~a\r", { input: "" });
   expect(first.line.pasting).toBe(true);
   expect(keys("b\x1b\x03\x1b[201~", first.line, roots).line).toMatchObject({ input: "a b", pasting: false });
+});
+
+test("a paste's markers split between chunks are still seen", () => {
+  // The end marker split: the paste ends, and Enter is a key again.
+  const a = type("\x1b[200~fix the\ntests\x1b[20", { input: "@home " });
+  expect(a.line).toMatchObject({ input: "@home fix the tests", pasting: true, pending: "\x1b[20" });
+  const b = keys("1~\r", a.line, roots);
+  expect(b).toMatchObject({ line: { pasting: false }, action: { kind: "send", to: "home", text: "fix the tests" } });
+  expect(b.line.pending).toBeUndefined();
+  // The start marker split: the paste's line breaks are spaces, not Enter.
+  const c = type("\x1b[20", { input: "@home " });
+  expect(c.action).toEqual({ kind: "none" });
+  expect(keys("0~first line\nsecond line\x1b[201~", c.line, roots).line).toMatchObject({ input: "@home first line second line", pasting: false });
+  // An arrow split the same way does nothing.
+  expect(keys("A", type("\x1b[", { input: "hi" }).line, roots).line).toMatchObject({ input: "hi" });
+  // Esc alone at a chunk's end is still Esc.
+  expect(type("\x1b").action).toEqual({ kind: "leave" });
 });
 
 test("arrows and other sequences do nothing", () => {
@@ -270,6 +299,31 @@ test("a message is sent from the line and cleared once accepted, or kept with th
   refuse = true;
   t.key("@home again\r");
   await vi.waitFor(() => expect(plain(t.written.at(-1)!)).toContain("› @home again \n\nNot sent: agent h is being deleted"));
+  view.close();
+});
+
+test("Enter while a message is being sent doesn't send it again, and the hint says it's sending", async () => {
+  const t = fakeTerminal();
+  const sent: string[] = [];
+  let accept!: () => void;
+  const view = openView({
+    terminal: t.terminal,
+    tree: tree([agent({ id: "h", name: "home" })]),
+    now: Date.now,
+    onLeave: () => {},
+    send: (_to, text) => {
+      sent.push(text);
+      return new Promise<void>((resolve) => (accept = resolve));
+    },
+  });
+  t.key("@home hi\r");
+  t.key("\r");
+  expect(sent).toEqual(["hi"]);
+  expect(plain(t.written.at(-1)!)).toContain("› @home hi \n\nsending…");
+  accept();
+  await vi.waitFor(() => expect(plain(t.written.at(-1)!)).toContain("›  @name and a message\n\nesc leave"));
+  t.key("@home again\r");
+  expect(sent).toEqual(["hi", "again"]);
   view.close();
 });
 

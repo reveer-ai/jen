@@ -100,7 +100,7 @@ With every root shown, a message that doesn't start with `@<name>`, names no roo
 ## MODIFIED Requirements
 
 ### Requirement: A message shows the root's progress and its reply
-`jen @<name> <message>` SHALL send the remaining arguments, joined with spaces, to the root named `<name>` as the owner. While the root works, when stderr is a terminal, it SHALL show the view of that root on stderr, without a line for messages, ending with a hint that q leaves; otherwise it SHALL write to stderr one line for each tool call, each message from a sub-agent or job and each error event that follows the message, and nothing saved before it. It SHALL write the root's reply to the message to stdout, once any view is cleared, and exit 0. When the stream says the root is still working once the reply has arrived, it SHALL say on stderr that the root is still working and may reply again, and how to open it.
+`jen @<name> <message>` SHALL send the remaining arguments, joined with spaces, to the root named `<name>` as the owner. While the root works, when stderr is a terminal and the command is the terminal's foreground job, it SHALL show the view of that root on stderr, without a line for messages, ending with a hint that q leaves; otherwise it SHALL write to stderr one line for each tool call, each message from a sub-agent or job and each error event that follows the message, and nothing saved before it. It SHALL write the root's reply to the message to stdout, once any view is cleared, and exit 0. When the stream says the root is still working once the reply has arrived, it SHALL say on stderr that the root is still working and may reply again, and how to open it.
 
 #### Scenario: A reply
 - **WHEN** the user runs `jen @home Reply with just the word heron.`
@@ -113,6 +113,10 @@ With every root shown, a message that doesn't start with `@<name>`, names no roo
 #### Scenario: The view
 - **WHEN** the root runs a command before replying, in a terminal
 - **THEN** stderr shows the root's line with `→ run_command` while it runs, the view is gone once the reply is written, and stdout holds only the reply
+
+#### Scenario: In the background
+- **WHEN** the user runs `jen @home run the tests &` in a terminal
+- **THEN** stderr gets the progress lines, the command isn't stopped by the terminal, and the reply reaches stdout
 
 #### Scenario: A reply while work runs
 - **WHEN** the root replies "Running the tests." while a job runs

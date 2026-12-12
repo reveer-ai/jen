@@ -23,6 +23,11 @@ export interface Line {
   note: string;
   // Inside a bracketed paste.
   pasting: boolean;
+  // The start of an escape sequence the last chunk ended in, read with the
+  // next, so a paste's marker split between reads is still seen.
+  pending?: string;
+  // A message is being sent, so Enter waits.
+  sending?: boolean;
 }
 
 export const emptyLine = (): Line => ({ input: "", note: "", pasting: false });
@@ -62,8 +67,11 @@ const width = (text: string) => [...text].length;
 // line and a blank line, then the hint.
 export function frame(tree: Tree, o: FrameOptions): string[] {
   const cols = Math.max(20, o.columns - 1);
-  // The lines after the tree, and one to spare.
-  const max = Math.max(2, o.rows - (o.line ? 5 : 3));
+  // The lines after the tree, and one row to spare. A terminal too short for
+  // them loses the blank lines, then the tree's last lines.
+  const chrome = o.line ? 4 : 2;
+  const compact = o.rows - chrome - 1 < 1;
+  const max = Math.max(1, o.rows - (compact ? chrome / 2 : chrome) - 1);
   const rows: Seg[][] = [];
   tree.roots().forEach((root, i) => {
     if (i > 0) rows.push([]);
@@ -72,12 +80,15 @@ export function frame(tree: Tree, o: FrameOptions): string[] {
   let lines = rows;
   if (lines.length > max) lines = [...lines.slice(0, max - 1), [seg(`… ${lines.length - max + 1} more lines. Make the terminal taller to see them.`, DIM)]];
   const out = lines.map((l) => fit(l, cols));
-  if (!o.line) return [...out, "", fit([seg("q leave", DIM)], cols)];
-  const { input, note } = o.line;
+  const gap = compact ? [] : [""];
+  // Only a terminal of a row or two is too short for one line of the tree.
+  const fits = (all: string[]) => all.slice(-Math.max(1, o.rows));
+  if (!o.line) return fits([...out, ...gap, fit([seg("q leave", DIM)], cols)]);
+  const { input, note, sending } = o.line;
   const placeholder = o.single ? `Message @${o.single}` : "@name and a message";
   const prompt = input ? [seg("› "), seg(input), seg(" ", REVERSE)] : [seg("› "), seg(" ", REVERSE), seg(placeholder, DIM)];
-  const hint = note ? seg(note, YELLOW) : seg(input ? "enter send  esc clear" : "esc leave", DIM);
-  return [...out, "", fitEnd(prompt, cols), "", fit([hint], cols)];
+  const hint = note ? seg(note, YELLOW) : seg(sending ? "sending…" : input ? "enter send  esc clear" : "esc leave", DIM);
+  return fits([...out, ...gap, fitEnd(prompt, cols), ...gap, fit([hint], cols)]);
 }
 
 // An agent's line, then each running agent under it the same way, indented.
@@ -173,11 +184,19 @@ const PASTE_END = "\x1b[201~";
 // What a chunk of raw input does to the message line. A chunk may hold many
 // keys, a paste or part of one; a send or leave ends it, and the rest of the
 // chunk is dropped.
-export function keys(data: string, line: Line, o: KeyOptions): { line: Line; action: KeyAction } {
+export function keys(chunk: string, line: Line, o: KeyOptions): { line: Line; action: KeyAction } {
   let { input, pasting } = line;
   let note = "";
-  const done = (action: KeyAction) => ({ line: { input, note, pasting }, action });
+  let pending: string | undefined;
+  const data = (line.pending ?? "") + chunk;
+  const done = (action: KeyAction) => ({ line: { input, note, pasting, ...(pending === undefined ? {} : { pending }), ...(line.sending ? { sending: true } : {}) }, action });
   for (let i = 0; i < data.length; ) {
+    // An escape sequence cut off by the chunk's end waits for the next. Esc
+    // alone can't wait: it's a key.
+    if (data[i] === "\x1b" && i + 1 < data.length && incomplete(data.slice(i))) {
+      pending = data.slice(i);
+      break;
+    }
     if (data.startsWith(PASTE_START, i)) {
       pasting = true;
       i += PASTE_START.length;
@@ -217,6 +236,7 @@ export function keys(data: string, line: Line, o: KeyOptions): { line: Line; act
       continue;
     }
     if (ch === "\r" || ch === "\n") {
+      if (line.sending) continue;
       const sent = submit(input, o);
       if ("note" in sent) note = sent.note;
       else return done({ kind: "send", ...sent });
@@ -228,6 +248,13 @@ export function keys(data: string, line: Line, o: KeyOptions): { line: Line; act
     else if (ch >= " ") input += ch;
   }
   return done({ kind: "none" });
+}
+
+// Whether rest, from an ESC, is the start of a paste's marker or of a CSI
+// sequence, cut off before its end.
+function incomplete(rest: string): boolean {
+  if ((PASTE_START.startsWith(rest) || PASTE_END.startsWith(rest)) && rest.length < PASTE_START.length) return true;
+  return /^\x1b\[[\x20-\x3f]*$/.test(rest);
 }
 
 // The length of the escape sequence after an ESC at i, or 0 for Esc alone:
@@ -422,12 +449,15 @@ export function openView(o: ViewOptions): View {
   // still holds the message, or keeping it with the runtime's reason.
   const send = async (to: string, text: string) => {
     const typed = line!.input;
+    line = { ...line!, sending: true };
+    draw();
     try {
       await o.send!(to, text);
-      if (line && line.input === typed) line = { ...line, input: "" };
+      line = { ...line, sending: false, ...(line.input === typed ? { input: "" } : {}) };
     } catch (error) {
+      line = { ...line, sending: false };
       if (!(error instanceof ApiError || error instanceof Unanswered)) throw error;
-      if (line) line = { ...line, note: `Not sent: ${error.message}` };
+      line = { ...line, note: `Not sent: ${error.message}` };
     }
     draw();
   };
