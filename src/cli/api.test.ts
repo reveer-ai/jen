@@ -69,6 +69,24 @@ test("opens the event stream, resuming after Last-Event-ID", async () => {
   expect(runtime.opened).toEqual([undefined, "1"]);
 });
 
+test("reads the latest items of a conversation with their positions, and a working agent's synced says for how long", async () => {
+  await serve();
+  const root = runtime.add({ name: "home" });
+  runtime.save(root.id, [user("a"), assistant("b"), user("c")]);
+  expect(await api.conversation(root.id, 2)).toEqual([
+    { seq: 2, item: assistant("b") },
+    { seq: 3, item: user("c") },
+  ]);
+  runtime.working.add(root.id);
+  runtime.since.set(root.id, Date.now() - 30_000);
+  for await (const event of await api.events(root.id, { lastEventId: 3 })) {
+    expect(event).toMatchObject({ type: "synced", seq: 3, working: true });
+    expect((event as { workingFor: number }).workingFor).toBeGreaterThanOrEqual(30_000);
+    expect((event as { workingFor: number }).workingFor).toBeLessThan(31_000);
+    break;
+  }
+});
+
 test("a stopped agent's stream is refused with 409", async () => {
   await serve();
   const root = runtime.add({ name: "home", state: "stopped" });
@@ -76,7 +94,7 @@ test("a stopped agent's stream is refused with 409", async () => {
 });
 
 test("events are parsed across chunks, with comments, errors, a give-up notice and unknown types, and a cut-off event is dropped", async () => {
-  const chunks = [": keepalive\n\nid: 1\nevent: it", 'em\ndata: {"type":"message","role":"assistant","text":"hi"}\n\n', 'event: error\ndata: {"message":"boom"}\n\n', 'event: error\ndata: {"message":"gone","gaveUp":true}\n\n', "event: new\ndata: {}\n\n", "id: 2\nevent: item\ndata: {"];
+  const chunks = [": keepalive\n\nid: 1\nevent: it", 'em\ndata: {"type":"message","role":"assistant","text":"hi"}\n\n', 'event: error\ndata: {"message":"boom"}\n\n', 'event: error\ndata: {"message":"gone","gaveUp":true}\n\n', 'event: synced\ndata: {"seq":1,"working":true,"workingFor":1500}\n\n', 'event: synced\ndata: {"seq":1,"working":false}\n\n', "event: new\ndata: {}\n\n", "id: 2\nevent: item\ndata: {"];
   const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
@@ -85,5 +103,5 @@ test("events are parsed across chunks, with comments, errors, a give-up notice a
   });
   const out: StreamEvent[] = [];
   for await (const event of parseEvents(body)) out.push(event);
-  expect(out).toEqual([{ type: "item", seq: 1, item: assistant("hi") }, { type: "error", message: "boom", gaveUp: false }, { type: "error", message: "gone", gaveUp: true }, { type: "other", event: "new" }]);
+  expect(out).toEqual([{ type: "item", seq: 1, item: assistant("hi") }, { type: "error", message: "boom", gaveUp: false }, { type: "error", message: "gone", gaveUp: true }, { type: "synced", seq: 1, working: true, workingFor: 1500 }, { type: "synced", seq: 1, working: false }, { type: "other", event: "new" }]);
 });

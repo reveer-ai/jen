@@ -2,6 +2,18 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-12
+
+Set by the maintainer over a prototype of [JEN-38](https://linear.app/reveer/issue/JEN-38)'s view on 2026-12-11 and 12 (`show-agents-working-live`'s proposal).
+
+- **`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own.** *Why:* it leaves the terminal's scrollback as it was. *Rejected:* a full-screen view, as in `less` or `htop`, the issue's first idea.
+- **Each agent's line shows only its latest action, for now.** *Why:* the maintainer stripped the first prototype down to seeing agents and sub-agents work. *Rejected for now:* each agent's past actions, and a root's reply kept above the view.
+- **An agent's state is a symbol alone: a spinner working, `○` idle, `·` stopped.** *Why:* each symbol means one state, and the maintainer preferred them without words. *Rejected:* status words beside them, and a key to them, dropped for now. Latest actions aren't lined up in a column either: the maintainer didn't like it shifting as names, times and depths change.
+- **Only roots take messages in the view, named by `@<name>` at the start of the line.** *Why:* `@<name>` is how a root is named on the command line. *Rejected:* choosing the root with the arrow keys.
+- **`jen @<name> <message>` shows the view without a message line while it waits, and still ends with the reply.** *Why:* scripts get the reply as before. *Rejected:* opening the interactive view.
+- **The view of `jen @<name> <message>` says `ctrl-c leave` in place of `q leave` when stdin isn't a terminal.** Set by the maintainer in [#40](https://github.com/reveer-ai/jen/pull/40)'s review, on 2026-12-12. *Why:* only Ctrl-C reaches the command then, so q would be typed into the shell afterwards.
+- **The view is drawn on stderr, and the reply goes to stdout; without a terminal, `jen @<name> <message>` keeps its progress lines.** *Why:* `reply=$(jen @home …)` captures only the reply while the terminal shows the view, and scripts reading the progress lines see no change.
+
 ## 2026-12-08
 
 - **A release publishes `jen-ai` only once npm installs the platform package at its version and the registry's 5-minute cache time has passed, and tags only once `jen-ai` installs from npm with it and runs, waiting up to two hours for each.** Made in [JEN-39](https://linear.app/reveer/issue/JEN-39). *Why:* npm takes a publish at once and serves it later. The platform package became installable 23 to 54 minutes after `jen-ai` in every release from 0.2.0 to 0.2.5, and npm installs a missing optional dependency as nothing, so a Mac install in that window got no machine. Its registry answers with `Cache-Control: max-age=300`, so one install's success doesn't mean every user's npm sees it yet. The delay had been recorded as an idea on 2026-11-25, after 0.2.1, and set aside until jen had Mac users, though the maintainer already ran jen on a Mac. *Rejected:* a required dependency, which npm would refuse everywhere but on an Apple silicon Mac; polling `npm view`, which shows the registry knows a version, not that an install gets it.

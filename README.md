@@ -27,10 +27,11 @@ alias jen='noglob jen'
 ```sh
 jen new home
 jen @home Remember the word heron.
+jen
 jen @home open
 ```
 
-`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, its base URL, such as `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`, and your key. `jen config` shows them, and `jen config set` changes them. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <message>` sends `home` a message, shows its progress and prints its reply. `jen @home open` opens its UI in your browser.
+`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, its base URL, such as `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`, and your key. `jen config` shows them, and `jen config set` changes them. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <message>` sends `home` a message, shows it working and prints its reply. `jen` shows every agent and its sub-agents working, live, and takes messages to them: start one with `@home`. `jen @home` does the same for `home` alone. Esc leaves, and the agents keep working. `jen @home open` opens its UI in your browser.
 
 Agents keep running until you stop them, and keep their conversations and files when stopped. `jen stop all` stops every agent, and on a Mac jen's machine. `jen delete @home` deletes `home` and everything under it, with their conversations and files. `jen help` lists every command.
 

@@ -7,23 +7,27 @@
 // imported here, at startup, so jen uninstall can remove the command's own
 // files while it finishes.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { ApiError, Unanswered } from "./api.ts";
 import { createDocker, DockerError, EngineError, runProcess, type Docker, type Runner } from "./docker.ts";
 import { Machine } from "./machine.ts";
-import { deleteRoot, listRoots, newRoot, openRoot, send, stopRoot } from "./roots.ts";
+import { deleteRoot, listRoots, newRoot, openRoot, send, stopRoot, watchRoots } from "./roots.ts";
 import { setConfig, showConfig, stopAll, upgradeMachine, type Context } from "./runtime.ts";
 import { MissingImage, namesFrom, Refusal, type Terminal } from "./settings.ts";
 import { uninstall } from "./uninstall.ts";
 import { update } from "./update.ts";
+import type { Terminal as Screen } from "./view.ts";
 
-export const USAGE = `  jen new <name>            create a root agent named <name>
+export const USAGE = `  jen                       watch every root and its sub-agents work, and message them
+  jen @<name>               watch that root and its sub-agents work, and message it
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
+  jen new <name>            create a root agent named <name>
   jen list                  list the roots and whether each is running
   jen stop @<name>          stop that root and everything under it
   jen stop all              stop every agent and the runtime, and on a Mac jen's machine
@@ -39,6 +43,8 @@ export const USAGE = `  jen new <name>            create a root agent named <nam
 export type Command =
   | { kind: "help" }
   | { kind: "usage" }
+  // jen, or jen @<name>: the live view of every root, or of that one.
+  | { kind: "watch"; name?: string }
   | { kind: "new"; name: string }
   | { kind: "list" }
   | { kind: "stop"; name: string }
@@ -54,6 +60,8 @@ export type Command =
 export function parse(args: string[]): Command {
   const [first, ...rest] = args;
   const only = (command: Command) => (rest.length === 0 ? command : { kind: "usage" as const });
+  if (first === undefined) return { kind: "watch" };
+  if (first.startsWith("@") && first.length > 1 && rest.length === 0) return { kind: "watch", name: first.slice(1) };
   if (first === "help") return only({ kind: "help" });
   if (first === "list") return only({ kind: "list" });
   if (first === "config" && rest.length === 0) return { kind: "config" };
@@ -86,6 +94,9 @@ export interface Deps {
   columns: number;
   // Ctrl-C, while a message is followed.
   interrupt: AbortSignal;
+  // stderr when it's a terminal, for the live view, with stdin's keys when
+  // stdin is one too.
+  screen?: Screen;
   mainPath: string;
   npm: Runner;
   // Runs the installed command's entry as jen update, with this process's
@@ -98,6 +109,8 @@ export interface Deps {
 
 // Runs the command and answers its exit code.
 export async function run(command: Command, deps: Deps): Promise<number> {
+  // The live view needs a terminal to draw on and one to type in.
+  if (command.kind === "watch" && !deps.screen?.keys) command = { kind: "usage" };
   if (command.kind === "help" || command.kind === "usage") {
     (command.kind === "help" ? deps.stdout : deps.stderr)(`${USAGE}\n`);
     return command.kind === "help" ? 0 : 2;
@@ -165,7 +178,9 @@ export async function run(command: Command, deps: Deps): Promise<number> {
         await openRoot(ctx, command.name, deps.open);
         return 0;
       case "message":
-        return await send(ctx, command.name, command.text, { interrupt: deps.interrupt, columns: deps.columns, write: deps.stdout });
+        return await send(ctx, command.name, command.text, { interrupt: deps.interrupt, columns: deps.columns, write: deps.stdout, screen: deps.screen });
+      case "watch":
+        return await watchRoots(ctx, command.name, deps.screen!);
     }
   } catch (error) {
     if ([Refusal, MissingImage, EngineError, ApiError, DockerError, Unanswered].some((type) => error instanceof type)) {
@@ -225,6 +240,92 @@ function terminal(lead: () => void): Terminal {
   return { interactive: process.stdin.isTTY === true, ask, askHidden };
 }
 
+// Whether jen is the terminal's foreground job, from its process group and
+// its terminal's foreground group, or from Linux's /proc/self/stat, which
+// holds both. When it can't tell, it counts as foreground.
+export function foreground(stat?: string): boolean {
+  let tpgid: string | undefined;
+  let pgid: string | undefined;
+  if (stat !== undefined) {
+    // After the command's name, which may hold spaces and parentheses:
+    // state, ppid, pgrp, session, tty_nr, tpgid.
+    [, , pgid, , , tpgid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  } else if (process.platform === "linux") {
+    try {
+      return foreground(readFileSync("/proc/self/stat", "utf8"));
+    } catch {
+      return true;
+    }
+  } else {
+    const ps = spawnSync("ps", ["-o", "tpgid=", "-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 2000 });
+    if (ps.status === 0) [tpgid, pgid] = ps.stdout.trim().split(/\s+/);
+  }
+  return tpgid === undefined || tpgid === "-1" || tpgid === pgid;
+}
+
+// Whether the command may draw the view on stderr. A background job that
+// puts the terminal in raw mode is stopped by it, and one that draws would
+// draw over the shell, so a message sent in the background writes progress
+// lines. jen and jen @<name> are stopped, as any program that reads keys is,
+// until fg. The foreground is checked last: on a Mac it runs ps.
+export function drawsView(command: Command, terminal: boolean, foreground: () => boolean): boolean {
+  return terminal && (command.kind !== "message" || foreground());
+}
+
+// stderr as the live view's terminal, when it is one, with stdin's keys in
+// raw mode when stdin is one too. lead() runs before the first frame.
+function screen(lead: () => void): Screen | undefined {
+  const err = process.stderr;
+  if (!err.isTTY) return undefined;
+  const stdin = process.stdin;
+  return {
+    out: {
+      write: (text) => (lead(), err.write(text)),
+      get columns() {
+        return err.columns || 80;
+      },
+      get rows() {
+        return err.rows || 24;
+      },
+    },
+    onResize: (listener) => {
+      err.on("resize", listener);
+      return () => err.off("resize", listener);
+    },
+    keys: stdin.isTTY
+      ? (listener) => {
+          stdin.setRawMode(true);
+          stdin.setEncoding("utf8");
+          stdin.on("data", listener);
+          stdin.resume();
+          return () => {
+            stdin.off("data", listener);
+            stdin.setRawMode(false);
+            stdin.pause();
+          };
+        }
+      : undefined,
+    onExit: onExit,
+  };
+}
+
+// Calls listener as the process exits, however it ends, until the returned
+// function is called. A signal that would end the process without its exit
+// event ends it through exit: SIGINT too, sent from outside while raw mode
+// takes Ctrl-C as a key, unless the command handles it. The listener runs
+// before the closing blank line's, which would move the cursor off the view.
+export function onExit(listener: () => void): () => void {
+  const signals: Record<string, number> = { SIGTERM: 143, SIGHUP: 129 };
+  if (process.listenerCount("SIGINT") === 0) signals.SIGINT = 130;
+  const handlers = Object.entries(signals).map(([signal, code]) => [signal, () => process.exit(code)] as const);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  process.prependListener("exit", listener);
+  return () => {
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    process.off("exit", listener);
+  };
+}
+
 // Runs the command in process.argv, as jen.ts does once Node's version passes.
 export async function start(): Promise<void> {
   // In a terminal, a blank line sets jen's output apart from the command
@@ -256,6 +357,7 @@ export async function start(): Promise<void> {
     now: Date.now,
     columns: process.stderr.columns || 80,
     interrupt: interrupt.signal,
+    screen: drawsView(command, process.stderr.isTTY === true, foreground) ? screen(lead) : undefined,
     mainPath: fileURLToPath(import.meta.url),
     npm: runProcess,
     handOff: (entry) =>

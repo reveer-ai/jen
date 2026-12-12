@@ -28,7 +28,9 @@ export class Unanswered extends Error {
 // event, or one jen doesn't know.
 export type StreamEvent =
   | { type: "item"; seq: number; item: Item }
-  | { type: "synced"; seq: number; working?: boolean }
+  // workingFor is how long the agent has been working, in milliseconds, when
+  // it is.
+  | { type: "synced"; seq: number; working?: boolean; workingFor?: number }
   // gaveUp marks a root's notice that it stopped trying after its model kept
   // failing.
   | { type: "error"; message: string; gaveUp: boolean }
@@ -92,6 +94,12 @@ export class Api {
     await res.body?.cancel();
   }
 
+  // The latest limit items of the agent's conversation, oldest first, each
+  // with its position. For a stopped agent the runtime starts a reader.
+  async conversation(id: string, limit: number): Promise<{ seq: number; item: Item }[]> {
+    return (await this.#json<{ items: { seq: number; item: Item }[] }>(`/agents/${id}/conversation?limit=${limit}`)).items;
+  }
+
   // The agent's event stream, after lastEventId when given, until it ends or
   // signal fires.
   async events(id: string, { lastEventId, signal }: { lastEventId?: number; signal?: AbortSignal } = {}): Promise<AsyncIterable<StreamEvent>> {
@@ -151,7 +159,10 @@ function toEvent(event: string, id: string | undefined, data: string): StreamEve
     const parsed = JSON.parse(data);
     if (event === "item" && id !== undefined) return { type: "item", seq: Number(id), item: parsed };
     if (event === "synced" && Number.isSafeInteger(parsed?.seq)) {
-      return typeof parsed.working === "boolean" ? { type: "synced", seq: parsed.seq, working: parsed.working } : { type: "synced", seq: parsed.seq };
+      const synced: StreamEvent & { type: "synced" } = { type: "synced", seq: parsed.seq };
+      if (typeof parsed.working === "boolean") synced.working = parsed.working;
+      if (Number.isFinite(parsed.workingFor) && parsed.workingFor >= 0) synced.workingFor = parsed.workingFor;
+      return synced;
     }
     if (event === "error") return { type: "error", message: String(parsed?.message ?? data), gaveUp: parsed?.gaveUp === true };
   } catch {}

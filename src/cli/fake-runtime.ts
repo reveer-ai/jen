@@ -1,8 +1,9 @@
 // A stand-in of the runtime's API for the command's tests, served in-process.
 // It keeps a tree of agents and each one's conversation, and streams events as
 // an agent does: the saved items after Last-Event-ID, then synced, then each
-// later step's items followed by synced. It runs no agent and no model, and
-// answers only what a test scripts: the command's live check
+// later step's items followed by synced. It pages a conversation as an agent
+// does, for any agent: the real runtime starts a reader for a stopped one. It
+// runs no agent and no model, and answers only what a test scripts: the command's live check
 // (jen.live.test.ts) runs the real runtime.
 
 import { randomBytes } from "node:crypto";
@@ -19,6 +20,10 @@ export class FakeRuntime {
   readonly conversations = new Map<string, Item[]>();
   // The agents whose synced events say they're working.
   readonly working = new Set<string>();
+  // When each working agent started, for its synced events' workingFor. A real
+  // agent notes it as it starts working; here a test sets it, and an agent
+  // without one has just started.
+  readonly since = new Map<string, number>();
   // The agents whose streams, once open, send nothing.
   readonly silent = new Set<string>();
   // Every request, as "<method> <path>", in order.
@@ -91,7 +96,12 @@ export class FakeRuntime {
   #deliver(res: http.ServerResponse, stream: { id: string; seq: number }, upTo?: number) {
     const items = this.conversations.get(stream.id)!;
     for (; stream.seq < (upTo ?? items.length); stream.seq++) res.write(`id: ${stream.seq + 1}\nevent: item\ndata: ${JSON.stringify(items[stream.seq])}\n\n`);
-    if (upTo === undefined) res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working: this.working.has(stream.id) })}\n\n`);
+    if (upTo === undefined) res.write(this.#synced(stream));
+  }
+
+  #synced({ id, seq }: { id: string; seq: number }): string {
+    const data = this.working.has(id) ? { seq, working: true, workingFor: Date.now() - (this.since.get(id) ?? Date.now()) } : { seq, working: false };
+    return `event: synced\ndata: ${JSON.stringify(data)}\n\n`;
   }
 
   async #route(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -159,8 +169,14 @@ export class FakeRuntime {
       if (notice === undefined) return this.#deliver(res, stream);
       this.#deliver(res, stream, this.conversations.get(agent.id)!.length);
       res.write(errorEvent(notice, true));
-      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working: this.working.has(agent.id) })}\n\n`);
+      res.write(this.#synced(stream));
       return;
+    }
+    if (action === "conversation" && method === "GET") {
+      // The latest items, oldest first, each with its position.
+      const limit = Number(new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("limit") ?? 50);
+      const items = this.conversations.get(agent.id)!.map((item, i) => ({ seq: i + 1, item }));
+      return json(200, { items: items.slice(Math.max(0, items.length - limit)) });
     }
     json(404, { error: `no route for ${method} ${path}` });
   }
