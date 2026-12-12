@@ -10,6 +10,7 @@ This project builds the first working jen, end to end. Agents run in containers,
 
 | # | Milestone | Done when | Opening issue | Blocked by | Cycle |
 |---|---|---|---|---|---|
+| 2026-12-12 | [JEN-38](https://linear.app/reveer/issue/JEN-38) | [#40](https://github.com/reveer-ai/jen/pull/40) | `jen` and `jen @<name>` show the roots and their sub-agents working, live: each agent's state, working time and latest action, with a line to type messages; leaving stops nothing, and a message waiting in a terminal shows its root's view. Not yet checked on a Mac: the maintainer runs `jen` and the live check there after release. |
 | 1 | Agent container | A single jen agent runs in its own container and can be invoked | [JEN-1](https://linear.app/reveer/issue/JEN-1) Design and scope the jen agent | none | 1 (Oct 26 – Nov 1) |
 | 2 | Agent delegation | A jen agent spawns and works with sub-agents, each a jen agent in its own container | [JEN-2](https://linear.app/reveer/issue/JEN-2) Design and scope agent delegation | JEN-1 | 2 (Nov 2 – 8) |
 | 3 | Agent workspace | A jen agent has a workspace that survives its restarts, and runs commands and reads and writes files in it, without holding its owner's model key or reaching the internet | none: scoped on 2026-11-10 while aligning [JEN-18](https://linear.app/reveer/issue/JEN-18)'s proposal | JEN-1 | 3–4 (Nov 9 – 22) |

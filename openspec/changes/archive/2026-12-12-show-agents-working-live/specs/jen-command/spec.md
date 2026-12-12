@@ -97,18 +97,8 @@ With every root shown, a message that doesn't start with `@<name>`, names no roo
 - **WHEN** the user types `@work hi` and no root has that name
 - **THEN** nothing is sent, and the line below names the roots there are
 
-## MODIFIED Requirements
-
-### Requirement: A message shows the root's progress and its reply
-`jen @<name> <message>` SHALL send the remaining arguments, joined with spaces, to the root named `<name>` as the owner. While the root works, when stderr is a terminal and the command is the terminal's foreground job, it SHALL show the view of that root on stderr, without a line for messages, ending with a hint that q leaves, or Ctrl-C when stdin isn't a terminal; otherwise it SHALL write to stderr one line for each tool call, each message from a sub-agent or job and each error event that follows the message, and nothing saved before it. It SHALL write the root's reply to the message to stdout, once any view is cleared, and exit 0. When the stream says the root is still working once the reply has arrived, it SHALL say on stderr that the root is still working and may reply again, and how to open it.
-
-#### Scenario: A reply
-- **WHEN** the user runs `jen @home Reply with just the word heron.`
-- **THEN** stdout is `heron` and a newline, and it exits 0
-
-#### Scenario: Progress
-- **WHEN** the root runs a command before replying, with stderr redirected to a file
-- **THEN** stderr has a line naming `run_command` before the reply appears on stdout
+### Requirement: A message shows the root's view while it waits, in a terminal
+While the root works, when stderr is a terminal and the command is the terminal's foreground job, `jen @<name> <message>` SHALL show the view of that root on stderr in place of progress lines, without a line for messages, ending with a hint that q leaves, or Ctrl-C when stdin isn't a terminal. The view SHALL be cleared before the reply, or any other line, is written.
 
 #### Scenario: The view
 - **WHEN** the root runs a command before replying, in a terminal
@@ -121,6 +111,19 @@ With every root shown, a message that doesn't start with `@<name>`, names no roo
 #### Scenario: In the background
 - **WHEN** the user runs `jen @home run the tests &` in a terminal
 - **THEN** stderr gets the progress lines, the command isn't stopped by the terminal, and the reply reaches stdout
+
+## MODIFIED Requirements
+
+### Requirement: A message shows the root's progress and its reply
+`jen @<name> <message>` SHALL send the remaining arguments, joined with spaces, to the root named `<name>` as the owner. Unless it shows the root's view, it SHALL write to stderr one line for each tool call, each message from a sub-agent or job and each error event that follows the message, and nothing saved before it. It SHALL write the root's reply to the message to stdout, once any view is cleared, and exit 0. When the stream says the root is still working once the reply has arrived, it SHALL say on stderr that the root is still working and may reply again, and how to open it.
+
+#### Scenario: A reply
+- **WHEN** the user runs `jen @home Reply with just the word heron.`
+- **THEN** stdout is `heron` and a newline, and it exits 0
+
+#### Scenario: Progress
+- **WHEN** the root runs a command before replying, with stderr redirected to a file
+- **THEN** stderr has a line naming `run_command` before the reply appears on stdout
 
 #### Scenario: A reply while work runs
 - **WHEN** the root replies "Running the tests." while a job runs
@@ -137,7 +140,6 @@ With every root shown, a message that doesn't start with `@<name>`, names no roo
 #### Scenario: An unknown root
 - **WHEN** the user sends a message to `@work` and no root has that name
 - **THEN** it exits non-zero, suggesting `jen new work`, and sends nothing
-
 ### Requirement: Interrupting the wait for a reply leaves the root working
 On Ctrl-C, or on q or Esc while the view is shown with a terminal on stdin, `jen @<name> <message>` SHALL stop reading, clear any view, and exit 130. Once the message may have reached the root, it SHALL say the root is still working and how to open it. Before that, it SHALL say nothing was sent, and SHALL NOT send the message. It SHALL NOT stop the root or send it anything else.
 

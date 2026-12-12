@@ -200,6 +200,12 @@ Whenever `GET /events` has sent every item saved so far, it SHALL send an event 
 - **WHEN** a client watches an agent that has replied, and a message is accepted
 - **THEN** the client receives `synced` with the same `seq` and `working` true before any new item
 
+### Requirement: The event stream says how long the agent has been working
+While `working` is true, every `synced` event's `data` SHALL also hold `"workingFor": <ms>`, the milliseconds since the agent last started working, measured when the event is sent, so a client can show how long without its clock and the agent's agreeing. A `synced` with `working` false SHALL NOT hold it.
+
+#### Scenario: How long it has been working
+- **WHEN** a client opens the stream on an agent that started working on a message 30 seconds before
+- **THEN** its first `synced` has `working` true and a `workingFor` of about 30000, and a `synced` with `working` false has no `workingFor`
 ### Requirement: The runtime's nudge makes the agent check now
 Authenticated `POST /check` SHALL answer `202` and start the agent's check on the sub-agents that owe it a reply (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it"), or, while a check is under way, one more check once it ends.
 
