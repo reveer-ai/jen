@@ -94,6 +94,8 @@ test("a terminal too short for the view loses the blank lines, then the tree's l
   expect(at(6, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "", "›  @name and a message", "", "esc leave"]);
   expect(at(3)).toEqual(["… 3 more lines. Make the terminal taller to see them.", "q leave"]);
   expect(at(1)).toEqual(["q leave"]);
+  // Without keys, only Ctrl-C leaves.
+  expect(frame(t, { ...size, keys: false }).map(plain).at(-1)).toBe("ctrl-c leave");
   // A frame ends without a line break, so it takes only its own rows, and
   // one is always spared.
   for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows, emptyLine()).length, String(rows)).toBeLessThan(rows);

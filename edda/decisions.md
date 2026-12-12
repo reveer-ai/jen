@@ -11,6 +11,7 @@ Set by the maintainer over a prototype of [JEN-38](https://linear.app/reveer/iss
 - **An agent's state is a symbol alone: a spinner working, `○` idle, `·` stopped.** *Why:* each symbol means one state, and the maintainer preferred them without words. *Rejected:* status words beside them, and a key to them, dropped for now. Latest actions aren't lined up in a column either: the maintainer didn't like it shifting as names, times and depths change.
 - **Only roots take messages in the view, named by `@<name>` at the start of the line.** *Why:* `@<name>` is how a root is named on the command line. *Rejected:* choosing the root with the arrow keys.
 - **`jen @<name> <message>` shows the view without a message line while it waits, and still ends with the reply.** *Why:* scripts get the reply as before. *Rejected:* opening the interactive view.
+- **The view of `jen @<name> <message>` says `ctrl-c leave` in place of `q leave` when stdin isn't a terminal.** Set by the maintainer in [#40](https://github.com/reveer-ai/jen/pull/40)'s review, on 2026-12-12. *Why:* only Ctrl-C reaches the command then, so q would be typed into the shell afterwards.
 - **The view is drawn on stderr, and the reply goes to stdout; without a terminal, `jen @<name> <message>` keeps its progress lines.** *Why:* `reply=$(jen @home …)` captures only the reply while the terminal shows the view, and scripts reading the progress lines see no change.
 
 ## 2026-12-08

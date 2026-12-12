@@ -284,7 +284,7 @@ test("jen @<name> <message> without a terminal for keys still shows the view, an
   const s = screen({ keys: false });
   const interrupt = new AbortController();
   const exit = run(parse(["@home", "run", "the", "tests"]), { ...d, screen: s.screen, interrupt: interrupt.signal });
-  await vi.waitFor(() => expect(s.plain()).toContain("→ run_command npm test"));
+  await vi.waitFor(() => expect(s.plain()).toContain("→ run_command npm test\n\nctrl-c leave"));
   expect(h.api.messages).toHaveLength(1);
   interrupt.abort();
   expect(await exit).toBe(130);

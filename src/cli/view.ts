@@ -40,6 +40,8 @@ export interface FrameOptions {
   line?: Line;
   // The one root shown, by name, when only one is.
   single?: string;
+  // Whether keys reach the view. Without them, only Ctrl-C leaves it.
+  keys?: boolean;
 }
 
 const DIM = "2";
@@ -86,7 +88,7 @@ export function frame(tree: Tree, o: FrameOptions): string[] {
   // each time it's cleared. Only a terminal of three rows or fewer is too
   // short for one line of the tree.
   const fits = (all: string[]) => all.slice(-Math.max(1, o.rows - 1));
-  if (!o.line) return fits([...out, ...gap, fit([seg("q leave", DIM)], cols)]);
+  if (!o.line) return fits([...out, ...gap, fit([seg(o.keys === false ? "ctrl-c leave" : "q leave", DIM)], cols)]);
   const { input, note, sending } = o.line;
   const placeholder = o.single ? `Message @${o.single}` : "@name and a message";
   const prompt = input ? [seg("› "), seg(input), seg(" ", REVERSE)] : [seg("› "), seg(" ", REVERSE), seg(placeholder, DIM)];
@@ -445,7 +447,7 @@ export function openView(o: ViewOptions): View {
   };
   const draw = () => {
     if (closed) return;
-    display.draw(frame(tree, { columns: terminal.out.columns, rows: terminal.out.rows, now: o.now(), line, single: o.single }));
+    display.draw(frame(tree, { columns: terminal.out.columns, rows: terminal.out.rows, now: o.now(), line, single: o.single, keys: terminal.keys !== undefined }));
     dirty = false;
   };
   const tick = setInterval(() => (dirty || working()) && draw(), FRAME_MS);

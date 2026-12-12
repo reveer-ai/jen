@@ -57,7 +57,7 @@ The usage, with the first two lines new and `jen new` moved to the roots it mana
   …
 ```
 
-While a message is typed, the last line is `enter send  esc clear`, and after a refusal it's the reason, until the next key. `jen @home` is the same with @home alone and `Message @home` as the empty line's placeholder. `jen @home <message>` shows @home's block, a blank line and `q leave`. Leaving `jen` while a root works says, in place of the view, `@home is still working. Run jen to watch again.`; `jen @home` says `Run jen @home`.
+While a message is typed, the last line is `enter send  esc clear`, and after a refusal it's the reason, until the next key. `jen @home` is the same with @home alone and `Message @home` as the empty line's placeholder. `jen @home <message>` shows @home's block, a blank line and `q leave`, or `ctrl-c leave` when stdin isn't a terminal, since only Ctrl-C reaches it then. Leaving `jen` while a root works says, in place of the view, `@home is still working. Run jen to watch again.`; `jen @home` says `Run jen @home`.
 
 ## Decisions
 
