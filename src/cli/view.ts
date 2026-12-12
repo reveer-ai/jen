@@ -23,8 +23,8 @@ export interface Line {
   note: string;
   // Inside a bracketed paste.
   pasting: boolean;
-  // The start of an escape sequence the last chunk ended in, read with the
-  // next, so a paste's marker split between reads is still seen.
+  // The start of a paste's marker the last chunk ended in, read with the
+  // next, so a marker split between reads is still seen.
   pending?: string;
   // A message is being sent, so Enter waits.
   sending?: boolean;
@@ -191,13 +191,17 @@ export function keys(chunk: string, line: Line, o: KeyOptions): { line: Line; ac
   let { input, pasting } = line;
   let note = "";
   let pending: string | undefined;
-  const data = (line.pending ?? "") + chunk;
+  // A key's sequence comes in one write, so what was held is read with this
+  // chunk only if the two make a paste's marker, or its start; otherwise it
+  // was a key, such as Alt+[, and is dropped.
+  const joined = (line.pending ?? "") + chunk;
+  const data = line.pending === undefined || [PASTE_START, PASTE_END].some((m) => joined.startsWith(m) || m.startsWith(joined)) ? joined : chunk;
   const done = (action: KeyAction) => ({ line: { input, note, pasting, ...(pending === undefined ? {} : { pending }), ...(line.sending ? { sending: true } : {}) }, action });
   for (let i = 0; i < data.length; ) {
-    // An escape sequence cut off by the chunk's end waits for the next. Esc
+    // A paste's marker cut off by the chunk's end waits for the next. Esc
     // alone can't wait, being a key, except in a paste, where it can only
     // start the paste's end.
-    if (data[i] === "\x1b" && (i + 1 < data.length || pasting) && incomplete(data.slice(i))) {
+    if (data[i] === "\x1b" && (i + 1 < data.length || pasting) && marker(data.slice(i))) {
       pending = data.slice(i);
       break;
     }
@@ -254,11 +258,10 @@ export function keys(chunk: string, line: Line, o: KeyOptions): { line: Line; ac
   return done({ kind: "none" });
 }
 
-// Whether rest, from an ESC, is the start of a paste's marker or of a CSI
-// sequence, cut off before its end.
-function incomplete(rest: string): boolean {
-  if ((PASTE_START.startsWith(rest) || PASTE_END.startsWith(rest)) && rest.length < PASTE_START.length) return true;
-  return /^\x1b\[[\x20-\x3f]*$/.test(rest);
+// Whether rest, from an ESC, is the start of a paste's marker, cut off before
+// its end.
+function marker(rest: string): boolean {
+  return (PASTE_START.startsWith(rest) || PASTE_END.startsWith(rest)) && rest.length < PASTE_START.length;
 }
 
 // The length of the escape sequence after an ESC at i, or 0 for Esc alone:
@@ -356,10 +359,15 @@ export class Display {
     return this.#open;
   }
 
+  // The rows the last frame takes now, rewrapped if the terminal narrowed.
+  #height(): number {
+    const columns = Math.max(1, this.#out.columns);
+    return this.#widths.reduce((n, w) => n + (columns < this.#columns ? Math.max(1, Math.ceil(w / columns)) : 1), 0);
+  }
+
   // Back to the view's first line, clearing to the end of the screen.
   #toTop(): string {
-    const columns = Math.max(1, this.#out.columns);
-    const rows = this.#widths.reduce((n, w) => n + (columns < this.#columns ? Math.max(1, Math.ceil(w / columns)) : 1), 0);
+    const rows = this.#height();
     return `\r${rows > 1 ? `\x1b[${rows - 1}A` : ""}\x1b[J`;
   }
 
@@ -370,9 +378,9 @@ export class Display {
       this.#open = true;
       lead = `${HIDE_CURSOR}${WRAP_OFF}${this.#paste ? PASTE_ON : ""}`;
     }
-    // After the terminal gets shorter, a taller frame's move up may have
-    // stopped at the top row, so the frame starts a row down, sparing it.
-    const down = this.#widths.length > 0 && this.#out.rows < this.#rows ? "\n" : "";
+    // After the terminal gets shorter than the last frame, that frame's move
+    // up stopped at the top row, so this one starts a row down, sparing it.
+    const down = this.#out.rows < this.#rows && this.#height() >= this.#out.rows ? "\n" : "";
     this.#out.write(`${SYNC_START}${lead}${this.#toTop()}${down}${lines.join("\n")}${SYNC_END}`);
     this.#widths = lines.map((line) => width(line.replace(/\x1b\[[0-9;]*m/g, "")));
     this.#columns = this.#out.columns;

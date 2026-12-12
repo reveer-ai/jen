@@ -263,9 +263,18 @@ export function foreground(stat?: string): boolean {
   return tpgid === undefined || tpgid === "-1" || tpgid === pgid;
 }
 
+// Whether the command may draw the view on stderr. A background job that
+// puts the terminal in raw mode is stopped by it, and one that draws would
+// draw over the shell, so a message sent in the background writes progress
+// lines. jen and jen @<name> are stopped, as any program that reads keys is,
+// until fg. The foreground is checked last: on a Mac it runs ps.
+export function drawsView(command: Command, terminal: boolean, foreground: () => boolean): boolean {
+  return terminal && (command.kind !== "message" || foreground());
+}
+
 // stderr as the live view's terminal, when it is one, with stdin's keys in
 // raw mode when stdin is one too. lead() runs before the first frame.
-export function screen(lead: () => void): Screen | undefined {
+function screen(lead: () => void): Screen | undefined {
   const err = process.stderr;
   if (!err.isTTY) return undefined;
   const stdin = process.stdin;
@@ -348,11 +357,7 @@ export async function start(): Promise<void> {
     now: Date.now,
     columns: process.stderr.columns || 80,
     interrupt: interrupt.signal,
-    // A background job that puts the terminal in raw mode is stopped by it,
-    // and one that draws would draw over the shell, so a message sent in the
-    // background writes progress lines. jen and jen @<name> are stopped, as
-    // any program that reads keys is, until fg.
-    screen: command.kind === "message" && !foreground() ? undefined : screen(lead),
+    screen: drawsView(command, process.stderr.isTTY === true, foreground) ? screen(lead) : undefined,
     mainPath: fileURLToPath(import.meta.url),
     npm: runProcess,
     handOff: (entry) =>

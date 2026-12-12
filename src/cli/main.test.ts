@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "./harness.ts";
-import { foreground, onExit, parse, run, USAGE, type Deps } from "./main.ts";
+import { drawsView, foreground, onExit, parse, run, USAGE, type Deps } from "./main.ts";
 import type { Terminal as Screen } from "./view.ts";
 
 test.each([
@@ -312,10 +312,13 @@ test("jen is in the foreground when its process group is its terminal's", () => 
 });
 
 test("the view's exit listener runs before any other, and a signal ends the process through it", () => {
+  // Another listener first, as the closing blank line's may be.
+  const earlier = () => {};
+  process.on("exit", earlier);
   const before = { exit: process.listeners("exit"), SIGINT: process.listenerCount("SIGINT"), SIGTERM: process.listenerCount("SIGTERM") };
   const listener = () => {};
   const off = onExit(listener);
-  expect(process.listeners("exit")[0]).toBe(listener);
+  expect(process.listeners("exit").slice(0, 2)).toEqual([listener, earlier]);
   expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual([before.SIGINT + (before.SIGINT === 0 ? 1 : 0), before.SIGTERM + 1]);
   off();
   expect(process.listeners("exit")).toEqual(before.exit);
@@ -328,6 +331,21 @@ test("the view's exit listener runs before any other, and a signal ends the proc
   expect(process.listeners("SIGINT").at(-1)).toBe(own);
   off2();
   process.off("SIGINT", own);
+  process.off("exit", earlier);
+});
+
+test("only a message sent in the background skips the view; the foreground is checked only for one", () => {
+  let checked = 0;
+  const background = () => (checked++, false);
+  expect(drawsView(parse(["@home", "hi"]), true, background)).toBe(false);
+  expect(drawsView(parse(["@home", "hi"]), true, () => true)).toBe(true);
+  // jen and jen @<name> read keys, so the terminal stops them in the background.
+  expect(drawsView(parse([]), true, background)).toBe(true);
+  expect(drawsView(parse(["@home"]), true, background)).toBe(true);
+  expect(checked).toBe(1);
+  // Without a terminal on stderr, nothing is checked.
+  expect(drawsView(parse(["@home", "hi"]), false, background)).toBe(false);
+  expect(checked).toBe(1);
 });
 
 test("src/cli imports only types from src/runtime and src/agent", () => {

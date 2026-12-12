@@ -158,8 +158,7 @@ test("a paste's markers split between chunks are still seen", () => {
   const c = type("\x1b[20", { input: "@home " });
   expect(c.action).toEqual({ kind: "none" });
   expect(keys("0~first line\nsecond line\x1b[201~", c.line, roots).line).toMatchObject({ input: "@home first line second line", pasting: false });
-  // An arrow split the same way does nothing.
-  expect(keys("A", type("\x1b[", { input: "hi" }).line, roots).line).toMatchObject({ input: "hi" });
+
   // The end marker split right after its ESC: in a paste, ESC can only start it.
   const d = type("\x1b[200~fix the\ntests\x1b", { input: "@home " });
   expect(d.line).toMatchObject({ pasting: true, pending: "\x1b" });
@@ -168,9 +167,12 @@ test("a paste's markers split between chunks are still seen", () => {
   expect(type("\x1b").action).toEqual({ kind: "leave" });
 });
 
-test("a sequence ends at the first byte that can't belong to it, so Alt+[ doesn't swallow the next key", () => {
+test("Alt+[ at a read's end doesn't swallow the next key", () => {
   const altBracket = type("\x1b[", { input: "@home hi" });
   expect(keys("\r", altBracket.line, roots).action).toEqual({ kind: "send", to: "home", text: "hi" });
+  for (const next of ["h", "@", "12 tests"]) expect(keys(next, type("\x1b[", { input: "a" }).line, roots).line, next).toMatchObject({ input: `a${next}` });
+  // A key's sequence comes in one write: read whole, it does nothing.
+  expect(type("\x1b[A", { input: "a" }).line.input).toBe("a");
 });
 
 test("arrows and other sequences do nothing", () => {
@@ -249,7 +251,7 @@ test("after the window narrows, the next frame moves up past the lines the termi
   expect(written[2]).toBe("\x1b[?2026h\r\x1b[Jd\x1b[?2026l");
 });
 
-test("after the terminal gets shorter, the next frame starts a row down, off the top row a move up may have stopped at", () => {
+test("a terminal shorter than the last frame gets the next frame a row down, off the top row its move up stopped at", () => {
   const written: string[] = [];
   const out = { write: (t: string) => void written.push(t), columns: 80, rows: 24 };
   const display = new Display(out);
@@ -259,6 +261,11 @@ test("after the terminal gets shorter, the next frame starts a row down, off the
   expect(written[1]).toBe("\x1b[?2026h\r\x1b[4A\x1b[J\na\nb\nc\x1b[?2026l");
   display.draw(["a", "b", "c"]);
   expect(written[2]).toBe("\x1b[?2026h\r\x1b[2A\x1b[Ja\nb\nc\x1b[?2026l");
+  // A terminal still taller than the frame: it's off the top row, so no step down.
+  display.draw(["a", "b"]);
+  out.rows = 3;
+  display.draw(["a", "b"]);
+  expect(written[4]).toBe("\x1b[?2026h\r\x1b[1A\x1b[Ja\nb\x1b[?2026l");
 });
 
 // A terminal whose writes, resizes, keys and exit a test drives.
