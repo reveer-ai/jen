@@ -81,8 +81,11 @@ export function frame(tree: Tree, o: FrameOptions): string[] {
   if (lines.length > max) lines = [...lines.slice(0, max - 1), [seg(`… ${lines.length - max + 1} more lines. Make the terminal taller to see them.`, DIM)]];
   const out = lines.map((l) => fit(l, cols));
   const gap = compact ? [] : [""];
-  // Only a terminal of a row or two is too short for one line of the tree.
-  const fits = (all: string[]) => all.slice(-Math.max(1, o.rows));
+  // A row is always spared: a frame from the terminal's top row would make
+  // some terminals, tmux among them, save the screen to their scrollback
+  // each time it's cleared. Only a terminal of three rows or fewer is too
+  // short for one line of the tree.
+  const fits = (all: string[]) => all.slice(-Math.max(1, o.rows - 1));
   if (!o.line) return fits([...out, ...gap, fit([seg("q leave", DIM)], cols)]);
   const { input, note, sending } = o.line;
   const placeholder = o.single ? `Message @${o.single}` : "@name and a message";
@@ -192,8 +195,9 @@ export function keys(chunk: string, line: Line, o: KeyOptions): { line: Line; ac
   const done = (action: KeyAction) => ({ line: { input, note, pasting, ...(pending === undefined ? {} : { pending }), ...(line.sending ? { sending: true } : {}) }, action });
   for (let i = 0; i < data.length; ) {
     // An escape sequence cut off by the chunk's end waits for the next. Esc
-    // alone can't wait: it's a key.
-    if (data[i] === "\x1b" && i + 1 < data.length && incomplete(data.slice(i))) {
+    // alone can't wait, being a key, except in a paste, where it can only
+    // start the paste's end.
+    if (data[i] === "\x1b" && (i + 1 < data.length || pasting) && incomplete(data.slice(i))) {
       pending = data.slice(i);
       break;
     }
@@ -262,9 +266,10 @@ function incomplete(rest: string): boolean {
 function escapeLength(data: string, i: number): number {
   if (i >= data.length) return 0;
   if (data[i] === "[") {
+    // Parameters and intermediates, then a final byte, if the next is one.
     let j = i + 1;
-    while (j < data.length && !/[\x40-\x7e]/.test(data[j]!)) j++;
-    return Math.min(j + 1, data.length) - i;
+    while (j < data.length && /[\x20-\x3f]/.test(data[j]!)) j++;
+    return (j < data.length && /[\x40-\x7e]/.test(data[j]!) ? j + 1 : j) - i;
   }
   if (data[i] === "O") return Math.min(2, data.length - i);
   if (data[i] === "\x1b") return 0;
@@ -335,9 +340,10 @@ const PASTE_OFF = "\x1b[?2004l";
 export class Display {
   readonly #out: Out;
   readonly #paste: boolean;
-  // The last frame's lines, by width in columns, and the width it was drawn at.
+  // The last frame's lines, by width in columns, and the size it was drawn at.
   #widths: number[] = [];
   #columns = 0;
+  #rows = 0;
   #open = false;
   #closed = false;
 
@@ -364,9 +370,13 @@ export class Display {
       this.#open = true;
       lead = `${HIDE_CURSOR}${WRAP_OFF}${this.#paste ? PASTE_ON : ""}`;
     }
-    this.#out.write(`${SYNC_START}${lead}${this.#toTop()}${lines.join("\n")}${SYNC_END}`);
+    // After the terminal gets shorter, a taller frame's move up may have
+    // stopped at the top row, so the frame starts a row down, sparing it.
+    const down = this.#widths.length > 0 && this.#out.rows < this.#rows ? "\n" : "";
+    this.#out.write(`${SYNC_START}${lead}${this.#toTop()}${down}${lines.join("\n")}${SYNC_END}`);
     this.#widths = lines.map((line) => width(line.replace(/\x1b\[[0-9;]*m/g, "")));
     this.#columns = this.#out.columns;
+    this.#rows = this.#out.rows;
   }
 
   // Clears the view, writes what's left to say, if anything, and restores

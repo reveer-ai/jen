@@ -240,17 +240,22 @@ function terminal(lead: () => void): Terminal {
   return { interactive: process.stdin.isTTY === true, ask, askHidden };
 }
 
-// Whether jen is the terminal's foreground job. A background job that puts
-// the terminal in raw mode is stopped by it, and one that draws would draw
-// over the shell. When it can't tell, it counts as foreground.
-function foreground(): boolean {
+// Whether jen is the terminal's foreground job, from its process group and
+// its terminal's foreground group, or from Linux's /proc/self/stat, which
+// holds both. When it can't tell, it counts as foreground.
+export function foreground(stat?: string): boolean {
   let tpgid: string | undefined;
   let pgid: string | undefined;
-  if (process.platform === "linux") {
-    // After the command's name, which may hold spaces: state, ppid, pgrp,
-    // session, tty_nr, tpgid.
-    const stat = readFileSync("/proc/self/stat", "utf8");
+  if (stat !== undefined) {
+    // After the command's name, which may hold spaces and parentheses:
+    // state, ppid, pgrp, session, tty_nr, tpgid.
     [, , pgid, , , tpgid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  } else if (process.platform === "linux") {
+    try {
+      return foreground(readFileSync("/proc/self/stat", "utf8"));
+    } catch {
+      return true;
+    }
   } else {
     const ps = spawnSync("ps", ["-o", "tpgid=", "-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 2000 });
     if (ps.status === 0) [tpgid, pgid] = ps.stdout.trim().split(/\s+/);
@@ -258,12 +263,11 @@ function foreground(): boolean {
   return tpgid === undefined || tpgid === "-1" || tpgid === pgid;
 }
 
-// stderr as the live view's terminal, when it is one and jen is in the
-// foreground, with stdin's keys in raw mode when stdin is one too. lead()
-// runs before the first frame.
-function screen(lead: () => void): Screen | undefined {
+// stderr as the live view's terminal, when it is one, with stdin's keys in
+// raw mode when stdin is one too. lead() runs before the first frame.
+export function screen(lead: () => void): Screen | undefined {
   const err = process.stderr;
-  if (!err.isTTY || !foreground()) return undefined;
+  if (!err.isTTY) return undefined;
   const stdin = process.stdin;
   return {
     out: {
@@ -292,21 +296,24 @@ function screen(lead: () => void): Screen | undefined {
           };
         }
       : undefined,
-    // A signal that would end the process without its exit event ends it
-    // through exit, so the listener restores the terminal: SIGINT too, sent
-    // from outside, unless the command handles it. The listener runs before
-    // the closing blank line's, which would move the cursor off the view.
-    onExit: (listener) => {
-      const signals: Record<string, number> = { SIGTERM: 143, SIGHUP: 129 };
-      if (process.listenerCount("SIGINT") === 0) signals.SIGINT = 130;
-      const handlers = Object.entries(signals).map(([signal, code]) => [signal, () => process.exit(code)] as const);
-      for (const [signal, handler] of handlers) process.on(signal, handler);
-      process.prependListener("exit", listener);
-      return () => {
-        for (const [signal, handler] of handlers) process.off(signal, handler);
-        process.off("exit", listener);
-      };
-    },
+    onExit: onExit,
+  };
+}
+
+// Calls listener as the process exits, however it ends, until the returned
+// function is called. A signal that would end the process without its exit
+// event ends it through exit: SIGINT too, sent from outside while raw mode
+// takes Ctrl-C as a key, unless the command handles it. The listener runs
+// before the closing blank line's, which would move the cursor off the view.
+export function onExit(listener: () => void): () => void {
+  const signals: Record<string, number> = { SIGTERM: 143, SIGHUP: 129 };
+  if (process.listenerCount("SIGINT") === 0) signals.SIGINT = 130;
+  const handlers = Object.entries(signals).map(([signal, code]) => [signal, () => process.exit(code)] as const);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  process.prependListener("exit", listener);
+  return () => {
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    process.off("exit", listener);
   };
 }
 
@@ -341,7 +348,11 @@ export async function start(): Promise<void> {
     now: Date.now,
     columns: process.stderr.columns || 80,
     interrupt: interrupt.signal,
-    screen: screen(lead),
+    // A background job that puts the terminal in raw mode is stopped by it,
+    // and one that draws would draw over the shell, so a message sent in the
+    // background writes progress lines. jen and jen @<name> are stopped, as
+    // any program that reads keys is, until fg.
+    screen: command.kind === "message" && !foreground() ? undefined : screen(lead),
     mainPath: fileURLToPath(import.meta.url),
     npm: runProcess,
     handOff: (entry) =>

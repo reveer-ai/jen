@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "./harness.ts";
-import { parse, run, USAGE, type Deps } from "./main.ts";
+import { foreground, onExit, parse, run, USAGE, type Deps } from "./main.ts";
 import type { Terminal as Screen } from "./view.ts";
 
 test.each([
@@ -299,6 +299,35 @@ test("jen @<name> <message> without a terminal writes today's progress lines", a
   reply();
   expect(await exit).toBe(0);
   expect(out.at(-1)).toBe("the tests pass\n");
+});
+
+test("jen is in the foreground when its process group is its terminal's", () => {
+  // pid (comm) state ppid pgrp session tty_nr tpgid …, the command's name
+  // holding a space and parentheses.
+  const stat = (pgrp: number, tpgid: number) => `4242 (node (jen) x) S 4000 ${pgrp} 4000 34817 ${tpgid} 4194560 0 0`;
+  expect(foreground(stat(4242, 4242))).toBe(true);
+  expect(foreground(stat(4242, 4100))).toBe(false);
+  // No terminal: nothing to be in the background of.
+  expect(foreground(stat(4242, -1))).toBe(true);
+});
+
+test("the view's exit listener runs before any other, and a signal ends the process through it", () => {
+  const before = { exit: process.listeners("exit"), SIGINT: process.listenerCount("SIGINT"), SIGTERM: process.listenerCount("SIGTERM") };
+  const listener = () => {};
+  const off = onExit(listener);
+  expect(process.listeners("exit")[0]).toBe(listener);
+  expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual([before.SIGINT + (before.SIGINT === 0 ? 1 : 0), before.SIGTERM + 1]);
+  off();
+  expect(process.listeners("exit")).toEqual(before.exit);
+  expect([process.listenerCount("SIGINT"), process.listenerCount("SIGTERM")]).toEqual([before.SIGINT, before.SIGTERM]);
+  // A command that handles SIGINT itself keeps it.
+  const own = () => {};
+  process.on("SIGINT", own);
+  const off2 = onExit(listener);
+  expect(process.listenerCount("SIGINT")).toBe(before.SIGINT + 1);
+  expect(process.listeners("SIGINT").at(-1)).toBe(own);
+  off2();
+  process.off("SIGINT", own);
 });
 
 test("src/cli imports only types from src/runtime and src/agent", () => {

@@ -89,12 +89,14 @@ test("a terminal too short for the view loses the blank lines, then the tree's l
   const t = tree([agent({ id: "h", name: "home" }), [agent({ id: "s1" }), agent({ id: "s2" })]]);
   const at = (rows: number, line?: Line) => frame(t, { ...size, rows, line }).map(plain);
   expect(at(4, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
+  expect(at(3, emptyLine())).toEqual(["›  @name and a message", "esc leave"]);
   expect(at(5, emptyLine())).toEqual(["○ @home", "… 2 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
   expect(at(6, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "", "›  @name and a message", "", "esc leave"]);
   expect(at(3)).toEqual(["… 3 more lines. Make the terminal taller to see them.", "q leave"]);
   expect(at(1)).toEqual(["q leave"]);
-  // A frame ends without a line break, so it takes only its own rows.
-  for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows, emptyLine()).length, String(rows)).toBeLessThanOrEqual(rows);
+  // A frame ends without a line break, so it takes only its own rows, and
+  // one is always spared.
+  for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows, emptyLine()).length, String(rows)).toBeLessThan(rows);
 });
 
 test("the message line: its placeholder for one root, what's typed, a note, and its end when it's long", () => {
@@ -158,8 +160,17 @@ test("a paste's markers split between chunks are still seen", () => {
   expect(keys("0~first line\nsecond line\x1b[201~", c.line, roots).line).toMatchObject({ input: "@home first line second line", pasting: false });
   // An arrow split the same way does nothing.
   expect(keys("A", type("\x1b[", { input: "hi" }).line, roots).line).toMatchObject({ input: "hi" });
-  // Esc alone at a chunk's end is still Esc.
+  // The end marker split right after its ESC: in a paste, ESC can only start it.
+  const d = type("\x1b[200~fix the\ntests\x1b", { input: "@home " });
+  expect(d.line).toMatchObject({ pasting: true, pending: "\x1b" });
+  expect(keys("[201~\r", d.line, roots).action).toEqual({ kind: "send", to: "home", text: "fix the tests" });
+  // Outside a paste, Esc alone at a chunk's end is still Esc.
   expect(type("\x1b").action).toEqual({ kind: "leave" });
+});
+
+test("a sequence ends at the first byte that can't belong to it, so Alt+[ doesn't swallow the next key", () => {
+  const altBracket = type("\x1b[", { input: "@home hi" });
+  expect(keys("\r", altBracket.line, roots).action).toEqual({ kind: "send", to: "home", text: "hi" });
 });
 
 test("arrows and other sequences do nothing", () => {
@@ -236,6 +247,18 @@ test("after the window narrows, the next frame moves up past the lines the termi
   out.columns = 100;
   display.draw(["d"]);
   expect(written[2]).toBe("\x1b[?2026h\r\x1b[Jd\x1b[?2026l");
+});
+
+test("after the terminal gets shorter, the next frame starts a row down, off the top row a move up may have stopped at", () => {
+  const written: string[] = [];
+  const out = { write: (t: string) => void written.push(t), columns: 80, rows: 24 };
+  const display = new Display(out);
+  display.draw(["a", "b", "c", "d", "e"]);
+  out.rows = 4;
+  display.draw(["a", "b", "c"]);
+  expect(written[1]).toBe("\x1b[?2026h\r\x1b[4A\x1b[J\na\nb\nc\x1b[?2026l");
+  display.draw(["a", "b", "c"]);
+  expect(written[2]).toBe("\x1b[?2026h\r\x1b[2A\x1b[Ja\nb\nc\x1b[?2026l");
 });
 
 // A terminal whose writes, resizes, keys and exit a test drives.
