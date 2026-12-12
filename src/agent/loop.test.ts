@@ -811,7 +811,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime"), waitCall("w1")]);
     expect(store.load().slice(3)).toEqual([result("w1", ALL_REPLIED), user("Herons wait in reeds", "a1"), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
@@ -832,7 +832,7 @@ describe("a wait is answered from the inbox", () => {
     a.start();
     a.accept(fromParent("stop and report"));
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user(`Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.`, "runtime")]);
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user(`Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.`, "runtime")]);
   });
 
   test("a message delivered while a job runs says to answer it now", async () => {
@@ -844,7 +844,7 @@ describe("a wait is answered from the inbox", () => {
     await a.idle();
     expect(store.load().slice(2, 4)).toEqual([
       user("17 times 23?"),
-      user(`Still running: ${job} (sleep 90). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
+      user(`Still running: ${job} (sleep 90). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
     ]);
   });
 
@@ -872,7 +872,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().slice(2, 5)).toEqual([
       result("w1", ARRIVED),
       user("first", "a1"),
-      user("Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends.", "runtime"),
+      user("Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a2, which still wakes you when it ends.", "runtime"),
     ]);
   });
 
@@ -965,7 +965,7 @@ describe("a command in the foreground holds its call open", () => {
       run1("c1", "sleep 30"),
       result("c1", MOVED("job-1")),
       user("17 times 23?"),
-      user("Still running: job-1 (sleep 30). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, which still wakes you when it ends.", "runtime"),
+      user("Still running: job-1 (sleep 30). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, which still wakes you when it ends.", "runtime"),
       assistant("391"),
     ]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30" }]);
@@ -1002,7 +1002,7 @@ describe("a command in the foreground holds its call open", () => {
     store.accept(plain("a done", "job-1"));
     a.accept(plain("status?"));
     await a.idle();
-    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-2, which still wakes you when it ends.", "runtime")]);
+    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-2, which still wakes you when it ends.", "runtime")]);
   });
 
   test("a message that arrives before either ends moves both, and is delivered after their results", async () => {
@@ -1017,7 +1017,7 @@ describe("a command in the foreground holds its call open", () => {
       result("c1", MOVED("job-1")),
       result("c2", MOVED("job-2")),
       user("status?"),
-      user("Still running: job-1 (a), job-2 (b). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, job-2, which still wake you as each ends.", "runtime"),
+      user("Still running: job-1 (a), job-2 (b). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, job-2, which still wake you as each ends.", "runtime"),
     ]);
     expect(store.owed()).toEqual([{ id: "job-1", label: "a" }, { id: "job-2", label: "b" }]);
     expect(store.inbox()).toEqual([]);
@@ -1073,7 +1073,7 @@ describe("a sub-agent's reply while it still works keeps its parent waiting", ()
     a.start();
     a.accept({ from: "a1", text: "391, still building", working: true });
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime")]);
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime")]);
     // The second wait stays open: a1 is still working.
     expect(store.load().at(-1)).toEqual(waitCall("w2"));
     expect(a.working).toBe(true);
@@ -1111,7 +1111,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     expect(store.load().slice(2, 5)).toEqual([
       result("w1", ARRIVED),
       user("done", "a1"),
-      user(`Still running: ${job} (npm test). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
+      user(`Still running: ${job} (npm test). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${job}, which still wakes you when it ends.`, "runtime"),
     ]);
   });
 
@@ -1283,7 +1283,7 @@ describe("every delivery ends with what's outstanding", () => {
     store.owe("a2");
     a.accept(plain("what are you running?"));
     await a.idle();
-    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${job}, a2, which still wake you as each ends.`, "runtime"));
+    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${job}, a2, which still wake you as each ends.`, "runtime"));
   });
 
   test("with nothing outstanding, nothing follows the message", async () => {

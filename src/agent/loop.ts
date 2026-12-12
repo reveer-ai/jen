@@ -69,7 +69,7 @@ export function outstanding(owed: readonly Owed[]): string {
 export function answerNow(owed: readonly Owed[]): string {
   const ids = owed.map((o) => o.id);
   const wakes = ids.length === 1 ? `${ids[0]}, which still wakes you when it ends` : `${ids.join(", ")}, which still wake you as each ends`;
-  return `If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop ${wakes}.`;
+  return `If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${wakes}.`;
 }
 
 // How long to wait before each retry of a failed model call.
