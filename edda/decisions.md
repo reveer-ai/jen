@@ -4,6 +4,9 @@ Newest first. Each entry gives the decision and why. When an entry is superseded
 
 ## 2026-12-12
 
+- **[JEN-34](https://linear.app/reveer/issue/JEN-34) is an investigation, without an OpenSpec change.** Set by the maintainer. Work on the issue branch, holding experiments to the standard of a change that could ship. The baseline on `main` at `5e74bb9` is `evals/2026-12-12T0334-13f4ad`. Compare on Luna at 30 runs a side, with larger follow-ups for small differences, and check the whole suite before keeping a gain.
+- **Asking for the shortest unique text in the system instructions didn't establish a gain on `project`.** `evals/2026-12-12T0359-d5cfd4`, 22/30 against 21/30. Six edits still failed: the model usually guessed the text before reading the file. Both sides also rejected valid separators in two runs each. The same candidate's direction to write literal text with `write_file` needs more runs: `files` passed 30/30 on both sides.
+
 Set by the maintainer over a prototype of [JEN-38](https://linear.app/reveer/issue/JEN-38)'s view on 2026-12-11 and 12 (`show-agents-working-live`'s proposal).
 
 - **`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own.** *Why:* it leaves the terminal's scrollback as it was. *Rejected:* a full-screen view, as in `less` or `htop`, the issue's first idea.
