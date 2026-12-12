@@ -1,0 +1,211 @@
+{
+ "id": "9a3520",
+ "command": "npm run eval -- --against main --tasks project,recover,delegated-build --runs 30 --parallel 8",
+ "started": "2026-12-12T04:29:51.676Z",
+ "ended": "2026-12-12T04:59:51.355Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "9a6ade6dc6d2fa494118fcf7b7cae77476fb9657",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "1aeda901aec8936927cac6ae6b4a5846fca0de93",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  },
+  {
+   "name": "recover",
+   "hash": "aca2c2441b28171d"
+  },
+  {
+   "name": "delegated-build",
+   "hash": "a9e54e6ce2f5906f"
+  }
+ ],
+ "results": [
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 30,
+   "passes": 22,
+   "errored": 0,
+   "interval": [
+    0.555520383048111,
+    0.8581733668040368
+   ],
+   "faults": {
+    "tool_error": 8
+   },
+   "median": {
+    "durationMs": 22627,
+    "calls": 9,
+    "tokens": 38985
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "tool_error": 6,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 19505.5,
+    "calls": 6,
+    "tokens": 22949.5
+   }
+  },
+  {
+   "task": "recover",
+   "side": "a",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 10782,
+    "calls": 7,
+    "tokens": 17539
+   }
+  },
+  {
+   "task": "recover",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 8831,
+    "calls": 7,
+    "tokens": 15284.5
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 75873.5,
+    "calls": 11,
+    "tokens": 26511.5
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 74946.5,
+    "calls": 10,
+    "tokens": 23920.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "project",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 2648
+   },
+   "duration": {
+    "p": 0.030317426004049856,
+    "direction": "higher",
+    "ratio": 1.1600317859065392
+   },
+   "tokens": {
+    "p": 0.005084221708183022,
+    "direction": "higher",
+    "ratio": 1.6987298198217826
+   }
+  },
+  {
+   "task": "recover",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 231
+   },
+   "duration": {
+    "p": 0.0005561110233788667,
+    "direction": "higher",
+    "ratio": 1.2209262824142226
+   },
+   "tokens": {
+    "p": 0.005828168374435935,
+    "direction": "higher",
+    "ratio": 1.1475023716837318
+   }
+  },
+  {
+   "task": "delegated-build",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.28377806546910567,
+    "direction": "unclear",
+    "ratio": 1.0123688230938068
+   },
+   "tokens": {
+    "p": 0.0004217508825295599,
+    "direction": "higher",
+    "ratio": 1.1083171338391755
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}

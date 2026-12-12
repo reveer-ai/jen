@@ -37,6 +37,9 @@ export const MAX_FILE = 16 * 2 ** 20;
 export const MAX_LINES = 2000;
 export const MAX_READ = 32 * 1024;
 export const MAX_LINE = 2000;
+// Show what was written for later exact edits, without repeating large files.
+const WRITE_PREVIEW_BYTES = 4 * 1024;
+const WRITE_PREVIEW_LINES = 100;
 // The lines an edit's result shows either side of the edited ones, and the
 // most it shows in all.
 const CONTEXT = 4;
@@ -216,7 +219,11 @@ function writeFile(runtime: RuntimeClient): Tool {
       const bytes = Buffer.from(content, "utf8");
       if (bytes.length > MAX_FILE) throw new Error(`the content is ${bytes.length} bytes, over the 16 MB limit`);
       await runtime.writeFile(path, bytes, signal);
-      return `Wrote ${bytes.length} bytes to ${path}.`;
+      const result = `Wrote ${bytes.length} bytes to ${path}.`;
+      if (bytes.length === 0 || bytes.length > WRITE_PREVIEW_BYTES) return result;
+      const lines = splitLines(bytes.toString("utf8"));
+      if (lines.length > WRITE_PREVIEW_LINES) return result;
+      return [result, ...lines.map((line, i) => numbered(i + 1, line))].join("\n");
     },
   };
 }

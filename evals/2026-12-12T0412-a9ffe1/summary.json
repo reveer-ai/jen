@@ -1,0 +1,154 @@
+{
+ "id": "a9ffe1",
+ "command": "npm run eval -- --against main --tasks project,files --runs 30 --parallel 6",
+ "started": "2026-12-12T04:12:44.349Z",
+ "ended": "2026-12-12T04:29:16.767Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "97ec628e3068c1657024b4f095c27510714e887a",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "1aeda901aec8936927cac6ae6b4a5846fca0de93",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  },
+  {
+   "name": "files",
+   "hash": "2de6eb54f3ab0511"
+  }
+ ],
+ "results": [
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 30,
+   "passes": 27,
+   "errored": 0,
+   "interval": [
+    0.7437891742081593,
+    0.9654001112526658
+   ],
+   "faults": {
+    "tool_error": 3
+   },
+   "median": {
+    "durationMs": 17432,
+    "calls": 7,
+    "tokens": 26667.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 30,
+   "passes": 24,
+   "errored": 0,
+   "interval": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "faults": {
+    "tool_error": 5,
+    "model_error": 1,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 19008,
+    "calls": 6.5,
+    "tokens": 24290.5
+   }
+  },
+  {
+   "task": "files",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 4896.5,
+    "calls": 4,
+    "tokens": 8506.5
+   }
+  },
+  {
+   "task": "files",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 5032,
+    "calls": 4,
+    "tokens": 8484.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "project",
+   "passes": {
+    "p": 0.47164455896551033,
+    "verdict": "unclear",
+    "runsPerSide": 199
+   },
+   "duration": {
+    "p": 0.11198687047132064,
+    "direction": "unclear",
+    "ratio": 0.9170875420875421
+   },
+   "tokens": {
+    "p": 0.569220115953923,
+    "direction": "unclear",
+    "ratio": 1.0978571869660978
+   }
+  },
+  {
+   "task": "files",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.19073034409297143,
+    "direction": "unclear",
+    "ratio": 0.9730723370429253
+   },
+   "tokens": {
+    "p": 0.09187961043680525,
+    "direction": "unclear",
+    "ratio": 1.002592963639578
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}

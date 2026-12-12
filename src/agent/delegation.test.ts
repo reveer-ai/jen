@@ -117,7 +117,7 @@ describe("an agent messages only its own sub-agents", () => {
   test("a task is posted with the agent's own token, and is delivered", async () => {
     const output = await toolOf(root, "message_sub_agent").run({ to: "d1d1d1d1d1d1", text: "write a haiku" }, signal);
     expect(output).toBe(DELIVERED);
-    expect(output).toBe("delivered. The reply will come to you. Call wait when you have nothing else to do.");
+    expect(output).toBe("Delivered. Call wait now to receive the reply, unless you have independent work to do. The reply may be a question for you to pass on.");
     expect(requests).toEqual([
       { method: "GET", path: "/agents/d1d1d1d1d1d1", auth: "Bearer agent-token", body: undefined },
       { method: "POST", path: "/agents/d1d1d1d1d1d1/messages", auth: "Bearer agent-token", body: { text: "write a haiku" } },

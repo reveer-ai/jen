@@ -322,15 +322,15 @@ When the agent starts with outstanding tool calls, other than a lone `wait`, it 
 - **THEN** the call gets the interrupted error and the send's recovery clears nothing; jobs are settled as usual
 
 ### Requirement: A wait's messages follow its result
-A `wait` call's result SHALL NOT hold the messages that answer it. When messages answer it, its result SHALL be `Messages arrived. They follow.` while anything is still outstanding after them, and otherwise `Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get `Nothing to wait for: no sub-agent or job is outstanding.` In the transaction that saves the result, every inbox message, empty ones too, SHALL be delivered after it in arrival order, as a step delivers them, followed by the message from `runtime` when anything is still outstanding (see "Every delivery ends with what's outstanding").
+A `wait` call's result SHALL NOT hold the messages that answer it. When messages answer it, its result SHALL be `Messages arrived. They follow.` while anything is still outstanding after them, and otherwise `Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get `Nothing to wait for: no sub-agent or job is outstanding.` In the transaction that saves the result, every inbox message, empty ones too, SHALL be delivered after it in arrival order, as a step delivers them, followed by the message from `runtime` when anything is still outstanding (see "Every delivery ends with what's outstanding").
 
 #### Scenario: One reply of two
 - **WHEN** the agent waits on `a1` and `a2`, and `a1` replies "first"
-- **THEN** the call's result is `Messages arrived. They follow.`, followed by `first` from `a1`, then `Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop a2, which still wakes you when it ends.` from `runtime`
+- **THEN** the call's result is `Messages arrived. They follow.`, followed by `first` from `a1`, then `Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a2, which still wakes you when it ends.` from `runtime`
 
 #### Scenario: The last reply
 - **WHEN** the agent waits on `a1` only, and `a1` replies "done"
-- **THEN** the call's result is `Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.`, followed by `done` from `a1`, and nothing from `runtime`
+- **THEN** the call's result is `Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.`, followed by `done` from `a1`, and nothing from `runtime`
 
 #### Scenario: An empty reply
 - **WHEN** the agent waits on `a1` only, and `a1` sends an empty message
@@ -357,7 +357,7 @@ A `run_command` call in the foreground SHALL stay open until its job's message a
 
 #### Scenario: A message arrives first
 - **WHEN** the model calls `run_command` with `sleep 30` in the foreground, and the owner sends "17 times 23?" before it ends
-- **THEN** the call's result is `This command is still running, as job-1, now in the background, since a message arrived. Don't run it again.`, followed by the owner's message and then `Still running: job-1 (sleep 30). If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, which still wakes you when it ends.` from `runtime`
+- **THEN** the call's result is `This command is still running, as job-1, now in the background, since a message arrived. Don't run it again.`, followed by the owner's message and then `Still running: job-1 (sleep 30). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, which still wakes you when it ends.` from `runtime`
 
 #### Scenario: One of two has ended
 - **WHEN** two commands are held, the first has ended, and a message arrives
@@ -394,7 +394,7 @@ When a model response with no tool calls holds no assistant message, such as rea
 - **THEN** its event stream holds an assistant message with empty text, and the model isn't called again until a message arrives
 
 ### Requirement: Every delivery ends with what's outstanding
-When a step or a `wait` delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. When the delivered messages hold a non-empty one from an agent, not a job or `runtime`, it SHALL go on: `If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
+When a step or a `wait` delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. When the delivered messages hold a non-empty one from an agent, not a job or `runtime`, it SHALL go on: `If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
 
 #### Scenario: One job reports, another runs
 - **WHEN** `job-1` and `job-2`, running `npm run lint`, are outstanding, and `job-1`'s message is delivered
@@ -402,7 +402,7 @@ When a step or a `wait` delivers the inbox and anything is outstanding after the
 
 #### Scenario: A job and a sub-agent
 - **WHEN** the owner's message is delivered while `job-1`, running `npm test`, and `a2` are outstanding
-- **THEN** the message from `runtime` is `Still running: job-1 (npm test). Still working: a2. If a message needs an answer, reply as soon as you have it, rather than holding it for your result: ending your turn doesn't stop job-1, a2, which still wake you as each ends.`
+- **THEN** the message from `runtime` is `Still running: job-1 (npm test). Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, a2, which still wake you as each ends.`
 
 #### Scenario: Nothing outstanding
 - **WHEN** a message is delivered while nothing is outstanding

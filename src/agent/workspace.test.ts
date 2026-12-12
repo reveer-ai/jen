@@ -503,8 +503,25 @@ describe("the file tools", () => {
     test("writes the content as given, with what would break a heredoc, and names the path and size", async () => {
       const ws = fake();
       const content = 'Home is $HOME, not `pwd`.\nShe said "it\'s fine".\nEOF\nends with a backslash \\';
-      expect(await ws.write({ path: "notes/release.md", content })).toBe(`Wrote ${Buffer.byteLength(content)} bytes to notes/release.md.`);
+      const result = await ws.write({ path: "notes/release.md", content });
+      const preview = await ws.read({ path: "notes/release.md" });
+      expect(result).toBe(`Wrote ${Buffer.byteLength(content)} bytes to notes/release.md.\n${preview}`);
       expect(ws.text("notes/release.md")).toBe(content);
+    });
+
+    test("the write preview includes the last line at both limits", async () => {
+      const ws = fake();
+      const content = "x\n".repeat(98) + ("é".repeat(974) + "!\n").repeat(2);
+      const result = await ws.write({ path: "exact", content });
+      expect(result).toBe(`Wrote 4096 bytes to exact.\n${await ws.read({ path: "exact" })}`);
+    });
+
+    test("the write result omits large files by byte or line count without shortening the write", async () => {
+      const ws = fake();
+      for (const content of ["é".repeat(2049), "a\n".repeat(101)]) {
+        expect(await ws.write({ path: "large", content })).toBe(`Wrote ${Buffer.byteLength(content)} bytes to large.`);
+        expect(ws.text("large")).toBe(content);
+      }
     });
 
     test("writes UTF-8, and an empty file", async () => {

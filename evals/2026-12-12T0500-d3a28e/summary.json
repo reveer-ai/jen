@@ -1,0 +1,212 @@
+{
+ "id": "d3a28e",
+ "command": "npm run eval -- --against main --tasks project,files,delegated-build --runs 30 --parallel 10",
+ "started": "2026-12-12T05:00:30.760Z",
+ "ended": "2026-12-12T05:25:05.591Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "5927927e81a3080f52ed6ded2b96f22f716b32a5",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "1aeda901aec8936927cac6ae6b4a5846fca0de93",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  },
+  {
+   "name": "files",
+   "hash": "2de6eb54f3ab0511"
+  },
+  {
+   "name": "delegated-build",
+   "hash": "a9e54e6ce2f5906f"
+  }
+ ],
+ "results": [
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "tool_error": 5,
+    "model_error": 1,
+    "check": 2
+   },
+   "median": {
+    "durationMs": 19094,
+    "calls": 6,
+    "tokens": 22979.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 30,
+   "passes": 24,
+   "errored": 0,
+   "interval": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "faults": {
+    "tool_error": 6
+   },
+   "median": {
+    "durationMs": 24373.5,
+    "calls": 8,
+    "tokens": 33532.5
+   }
+  },
+  {
+   "task": "files",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 6045,
+    "calls": 4,
+    "tokens": 8608.5
+   }
+  },
+  {
+   "task": "files",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 6759.5,
+    "calls": 4,
+    "tokens": 8519
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 77366,
+    "calls": 10,
+    "tokens": 24181
+   }
+  },
+  {
+   "task": "delegated-build",
+   "side": "b",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 77065.5,
+    "calls": 10,
+    "tokens": 23864
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "project",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 2397
+   },
+   "duration": {
+    "p": 0.002052333961115003,
+    "direction": "lower",
+    "ratio": 0.7833917984696495
+   },
+   "tokens": {
+    "p": 0.023243445048212106,
+    "direction": "lower",
+    "ratio": 0.6852903899202266
+   }
+  },
+  {
+   "task": "files",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.08499969337098831,
+    "direction": "unclear",
+    "ratio": 0.8942969154523264
+   },
+   "tokens": {
+    "p": 0.012204725500768218,
+    "direction": "higher",
+    "ratio": 1.0105059279258128
+   }
+  },
+  {
+   "task": "delegated-build",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 231
+   },
+   "duration": {
+    "p": 0.3790363132329479,
+    "direction": "unclear",
+    "ratio": 1.0038992804821871
+   },
+   "tokens": {
+    "p": 0.05367527322607853,
+    "direction": "unclear",
+    "ratio": 1.0132836071069393
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}

@@ -47,7 +47,7 @@ function isGrant(value: unknown): value is Partial<Grant> {
   return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace") && typeof granted === "boolean");
 }
 
-export const DELIVERED = "delivered. The reply will come to you. Call wait when you have nothing else to do.";
+export const DELIVERED = "Delivered. Call wait now to receive the reply, unless you have independent work to do. The reply may be a question for you to pass on.";
 export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
 // What a sub-agent that owes a reply says when its parent finds it can't reply.
