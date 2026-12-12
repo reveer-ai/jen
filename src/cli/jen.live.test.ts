@@ -5,7 +5,9 @@
 // builds and packs the package at a test version, with the platform package on
 // macOS, and installs it globally into a temporary npm prefix. It sets the
 // settings with jen config set and reads them with jen config, creates a root,
-// gets a reply and a tool call's progress line, opens the UI with no browser
+// gets a reply and a tool call's progress line, gets a reply with stderr on a
+// pseudo-terminal and sees the live view's line for a tool call there, opens
+// jen @<name> on one and sends a message through its line, opens the UI with no browser
 // and fetches its page, lists, deletes a second root with a sub-agent, updates
 // to a later test version from a stand-in npm registry of its own with the
 // root running, gets a reply on it, stops the root, stops everything and
@@ -97,6 +99,32 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
         resolve({ code, stdout, stderr });
       });
     });
+  // jen on a pseudo-terminal of 100 by 30, made by script, which takes
+  // different arguments on Linux and macOS, with stdout to stdoutFile when
+  // given. What the terminal shows is screen(), and type() types into it.
+  const onTerminal = (args: string[], stdoutFile?: string) => {
+    const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+    const line = `stty cols 100 rows 30; ${[bin, ...args].map(quote).join(" ")}${stdoutFile === undefined ? "" : ` > ${quote(stdoutFile)}`}`;
+    const child = spawn("script", mac ? ["-q", "/dev/null", "sh", "-c", line] : ["-qefc", line, "/dev/null"], { env: { ...env, TERM: "xterm-256color" }, stdio: ["pipe", "pipe", "pipe"] });
+    let screen = "";
+    child.stdout.setEncoding("utf8").on("data", (c: string) => (screen += c));
+    child.stderr.setEncoding("utf8").on("data", (c: string) => (screen += c));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 300_000);
+    const code = new Promise<number | null>((resolve) =>
+      child.on("close", (exit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      }),
+    );
+    return { screen: () => screen.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), raw: () => screen, type: (text: string) => child.stdin.write(text), code };
+  };
+  const until = async (what: string, check: () => boolean | Promise<boolean>, timeoutMs = 240_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!(await check())) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await sleep(250);
+    }
+  };
   // jen in-process, answering its questions from answers.
   const scripted = async (args: string[], answers: string[]) => {
     const out: string[] = [];
@@ -122,14 +150,14 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     return { code: await run(parse(args), deps), stdout: out.join(""), stderr: err.join("") };
   };
   // The runtime's API as the owner, with the token jen started it with.
-  const owner = async (path: string) => {
+  const owner = async <T = { id: string; parent: string | null; name: string | null }[]>(path: string): Promise<T> => {
     const port = docker(["port", `${name}-runtime`, "8080/tcp"]).trim().split(":").at(-1);
     const token = JSON.parse(docker(["inspect", "-f", "{{json .Config.Env}}", `${name}-runtime`]))
       .find((e: string) => e.startsWith("JEN_OWNER_TOKEN="))
       .slice("JEN_OWNER_TOKEN=".length);
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } });
     expect(res.status).toBe(200);
-    return (await res.json()) as { id: string; parent: string | null; name: string | null }[];
+    return (await res.json()) as T;
   };
   const left = () => ({
     containers: docker(["ps", "-aq", "--filter", `label=jen.runtime=${name}`]).trim() + docker(["ps", "-aq", "--filter", `name=^${name}-runtime$`]).trim(),
@@ -170,6 +198,29 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     expect(command.stdout).toMatch(/linux/i);
     // Nothing of the first message's turn is written again.
     expect(command.stdout).not.toMatch(/heron/i);
+
+    // With stderr a terminal, the view shows the tool call in place of a
+    // progress line, and stdout holds only the reply.
+    const replyFile = join(temp, "reply.txt");
+    const viewed = onTerminal(["@live", "Use run_command to run `uname -m` in your workspace, then reply with just its output."], replyFile);
+    expect(await viewed.code, viewed.screen()).toBe(0);
+    expect(viewed.screen()).toMatch(/@live \d+s {2}→ run_command uname -m/);
+    expect(viewed.screen()).not.toMatch(/^→ run_command/m);
+    expect(viewed.raw()).toMatch(/\x1b\[\?7h\x1b\[\?25h/);
+    expect(readFileSync(replyFile, "utf8")).toMatch(/^(x86_64|aarch64|arm64)\n$/);
+
+    // jen @live: a message typed into its line reaches the root as the owner.
+    const live = (await owner("/agents")).find((a) => a.parent === null && a.name === "live")!;
+    const watching = onTerminal(["@live"]);
+    await until("the view of @live", () => watching.screen().includes("Message @live"));
+    watching.type("Reply with just the word ibis.\r");
+    const messages = async () => (await owner<{ items: { item: { type: string; role?: string; from?: string; text?: string } }[] }>(`/agents/${live.id}/conversation?limit=20`)).items.map((e) => e.item);
+    await until("the message in @live's conversation", async () => (await messages()).some((i) => i.role === "user" && i.from === "owner" && i.text === "Reply with just the word ibis."));
+    await until("the view to show the message", () => watching.screen().includes("← you: Reply with just the word ibis."));
+    await until("the reply", async () => (await messages()).some((i) => i.role === "assistant" && /ibis/i.test(i.text ?? "")));
+    watching.type("\x1b");
+    expect(await watching.code, watching.screen()).toBe(0);
+    expect(watching.raw()).toMatch(/\x1b\[\?7h\x1b\[\?25h/);
 
     const opened = await jen(["@live", "open"]);
     expect(opened.code, opened.stderr).toBe(0);

@@ -23,6 +23,9 @@ export interface FollowOptions {
   write: (text: string) => void;
   // The terminal's width, which progress lines are cut to.
   columns: number;
+  // Takes each progress line in place of stderr: the live view shows the
+  // root's work instead.
+  progress?: (line: string) => void;
   // Ctrl-C.
   interrupt: AbortSignal;
   sleep: (ms: number) => Promise<void>;
@@ -59,7 +62,7 @@ export async function follow(o: FollowOptions): Promise<number> {
     if (found && response.open && !response.called) reply = response.text.trim();
     response = { open: false, text: "", called: false };
   };
-  const line = (text: string) => o.say(cut(text, o.columns));
+  const line = (text: string) => (o.progress ? o.progress(text) : o.say(cut(text, o.columns)));
   const onItem = (item: Item) => {
     if (!found) {
       found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === message;

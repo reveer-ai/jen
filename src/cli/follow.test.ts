@@ -57,6 +57,18 @@ test("a tool call's line is on stderr before the reply", async () => {
   expect(log).toEqual(["err → run_command ls -la 30", "out a and b\n"]);
 });
 
+test("with a progress sink, progress lines go to it uncut, and stderr gets none", async () => {
+  const { log, options } = await setup("list files", (id) => {
+    runtime.save(id, [call("c1", "run_command", { command: "ls -la with a command longer than the terminal is wide" })]);
+    runtime.save(id, [result("c1", "a b")]);
+    runtime.save(id, [assistant("a and b")]);
+  });
+  const progress: string[] = [];
+  expect(await follow({ ...options, progress: (line) => progress.push(line) })).toBe(0);
+  expect(progress).toEqual(["→ run_command ls -la with a command longer than the terminal is wide"]);
+  expect(log).toEqual(["out a and b\n"]);
+});
+
 test("a stopped root is started, and its reply still arrives", async () => {
   const { root, log, run } = await setup("hi", (id) => runtime.save(id, [assistant("hello")]), { state: "stopped" });
   expect(await run()).toBe(0);

@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "./harness.ts";
 import { parse, run, USAGE, type Deps } from "./main.ts";
+import type { Terminal as Screen } from "./view.ts";
 
 test.each([
+  [[], { kind: "watch" }],
+  [["@home"], { kind: "watch", name: "home" }],
   [["new", "home"], { kind: "new", name: "home" }],
   [["list"], { kind: "list" }],
   [["stop", "@home"], { kind: "stop", name: "home" }],
@@ -23,7 +26,7 @@ test.each([
   expect(parse(args)).toEqual(command);
 });
 
-test.each([[[]], [["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@home"]], [["@"]], [["help", "me"]], [["update", "x"]], [["config", "x"]], [["config", "set", "x"]], [["delete"]], [["delete", "home"]], [["delete", "@"]], [["delete", "@home", "now"]]])("%j prints the usage", (args) => {
+test.each([[["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@"]], [["help", "me"]], [["update", "x"]], [["config", "x"]], [["config", "set", "x"]], [["delete"]], [["delete", "home"]], [["delete", "@"]], [["delete", "@home", "now"]]])("%j prints the usage", (args) => {
   expect(parse(args)).toEqual({ kind: "usage" });
 });
 
@@ -65,10 +68,12 @@ test("jen help prints the usage in its groups, and exits 0 without Docker", asyn
   h.docker.reachable = false;
   expect(await run({ kind: "help" }, d)).toBe(0);
   expect(out.join("")).toBe(`\
-  jen new <name>            create a root agent named <name>
+  jen                       watch every root and its sub-agents work, and message them
+  jen @<name>               watch that root and its sub-agents work, and message it
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
+  jen new <name>            create a root agent named <name>
   jen list                  list the roots and whether each is running
   jen stop @<name>          stop that root and everything under it
   jen stop all              stop every agent and the runtime, and on a Mac jen's machine
@@ -147,6 +152,153 @@ test("the runtime's refusal is shown and exits 1", async () => {
   await run(parse(["new", "home"]), d);
   expect(await run(parse(["new", "home"]), d)).toBe(1);
   expect(err.join("")).toBe("jen: a root agent is already named home\n");
+});
+
+// stderr as a terminal, with stdin's keys unless keys is false, recording
+// what's drawn.
+function screen({ keys = true } = {}) {
+  const drawn: string[] = [];
+  let key: ((data: string) => void) | undefined;
+  const s: Screen = {
+    out: { write: (t) => void drawn.push(t), columns: 80, rows: 24 },
+    onResize: () => () => {},
+    keys: keys ? (l) => ((key = l), () => (key = undefined)) : undefined,
+    onExit: () => () => {},
+  };
+  const plain = () => drawn.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+  return { screen: s, drawn, plain, press: (data: string) => key!(data), listening: () => key !== undefined };
+}
+
+test.each([[[]], [["@home"]]])("jen %j without a terminal to draw on and type in prints the usage and exits 2", async (args) => {
+  const { deps: d, err, h } = await deps();
+  expect(await run(parse(args), d)).toBe(2);
+  expect(await run(parse(args), { ...d, screen: screen({ keys: false }).screen })).toBe(2);
+  expect(err.join("")).toBe(`${USAGE}\n${USAGE}\n`);
+  expect(h.docker.calls).toEqual([]);
+});
+
+test("jen with no roots says how to create one, and exits 0", async () => {
+  const { deps: d, err } = await deps();
+  const s = screen();
+  expect(await run(parse([]), { ...d, screen: s.screen })).toBe(0);
+  expect(err.join("")).toBe("no root agents yet. Create one with: jen new <name>\n");
+  expect(s.drawn).toEqual([]);
+});
+
+test("jen @<name> with no such root fails as a message does", async () => {
+  const { deps: d, err } = await deps();
+  await run(parse(["new", "home"]), d);
+  const s = screen();
+  expect(await run(parse(["@work"]), { ...d, screen: s.screen })).toBe(1);
+  expect(err.join("")).toBe("jen: no root agent is named work. Create it with: jen new work\n");
+  expect(s.drawn).toEqual([]);
+});
+
+test("jen shows the roots, sends a message from its line, and leaves saying which roots are still working", async () => {
+  const { deps: d, h } = await deps();
+  await run(parse(["new", "home"]), d);
+  await run(parse(["new", "notes"]), d);
+  const s = screen();
+  const exit = run(parse([]), { ...d, screen: s.screen });
+  await vi.waitFor(() => expect(s.listening()).toBe(true));
+  await vi.waitFor(() => expect(s.plain()).toContain("○ @home\n\n○ @notes\n\n›  @name and a message\n\nesc leave"));
+  const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
+  h.api.onMessage = (id, text) => {
+    h.api.working.add(id);
+    h.api.save(id, [{ type: "message", role: "user", from: "owner", text }]);
+  };
+  s.press("@home fix the tests\r");
+  await vi.waitFor(() => expect(h.api.messages).toEqual([{ id: home.id, text: "fix the tests" }]));
+  await vi.waitFor(() => expect(s.plain()).toMatch(/@home 0s {2}← you: fix the tests/));
+  s.press("\x1b");
+  expect(await exit).toBe(0);
+  expect(s.plain().endsWith("@home is still working. Run jen to watch again.\n")).toBe(true);
+  expect(s.drawn.at(-1)).toMatch(/\x1b\[\?7h\x1b\[\?25h$/);
+});
+
+test("jen @<name> shows that root alone, and sends the whole line to it", async () => {
+  const { deps: d, h } = await deps();
+  await run(parse(["new", "home"]), d);
+  await run(parse(["new", "notes"]), d);
+  const s = screen();
+  const exit = run(parse(["@home"]), { ...d, screen: s.screen });
+  await vi.waitFor(() => expect(s.plain()).toContain("○ @home\n\n›  Message @home"));
+  expect(s.plain()).not.toContain("@notes");
+  s.press("@notes hi\r");
+  const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
+  await vi.waitFor(() => expect(h.api.messages).toEqual([{ id: home.id, text: "@notes hi" }]));
+  s.press("\x03");
+  expect(await exit).toBe(0);
+});
+
+// A root named home that runs a command on each message, then replies when
+// reply is called.
+async function working() {
+  const { deps: d, out, err, h } = await deps();
+  await run(parse(["new", "home"]), d);
+  const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
+  h.api.onMessage = (id, text) => {
+    h.api.working.add(id);
+    h.api.save(id, [{ type: "message", role: "user", from: "owner", text }]);
+    setTimeout(() => h.api.save(id, [{ type: "tool_call", id: "c1", name: "run_command", input: { command: "npm test" } }]), 5);
+  };
+  const reply = () => {
+    h.api.working.delete(home.id);
+    h.api.save(home.id, [{ type: "tool_result", callId: "c1", output: "ok" }]);
+    h.api.save(home.id, [{ type: "message", role: "assistant", text: "the tests pass" }]);
+  };
+  return { d, out, err, h, home, reply };
+}
+
+test("jen @<name> <message> in a terminal shows the root working, then clears it and writes only the reply", async () => {
+  const { d, out, err, reply } = await working();
+  const s = screen();
+  const exit = run(parse(["@home", "run", "the", "tests"]), { ...d, screen: s.screen });
+  await vi.waitFor(() => expect(s.plain()).toMatch(/@home \d+s {2}→ run_command npm test\n\nq leave/));
+  reply();
+  expect(await exit).toBe(0);
+  expect(out).toEqual(["created @home. Message it with: jen @home <message>\n", "the tests pass\n"]);
+  // No progress lines: the view showed the work.
+  expect(err).toEqual([]);
+  expect(s.drawn.at(-1)).toMatch(/^\r(\x1b\[\d+A)?\x1b\[J\x1b\[\?7h\x1b\[\?25h$/);
+  // Nothing drawn after the view was cleared.
+  expect(s.listening()).toBe(false);
+});
+
+test.each([["q"], ["\x1b"], ["\x03"]])("jen @<name> <message>: %j leaves the root working, clearing the view, and exits 130", async (key) => {
+  const { d, err, h, home } = await working();
+  const s = screen();
+  const exit = run(parse(["@home", "run", "the", "tests"]), { ...d, screen: s.screen });
+  await vi.waitFor(() => expect(s.plain()).toContain("→ run_command npm test"));
+  s.press(key);
+  expect(await exit).toBe(130);
+  // The view is cleared, then the line goes to stderr as without one.
+  expect(s.drawn.at(-1)).toMatch(/\x1b\[J\x1b\[\?7h\x1b\[\?25h$/);
+  expect(err).toEqual(["@home is still working. To see it, run: jen @home open\n"]);
+  expect(h.api.messages).toEqual([{ id: home.id, text: "run the tests" }]);
+  expect(h.api.agents.get(home.id)!.state).toBe("running");
+});
+
+test("jen @<name> <message> without a terminal for keys still shows the view, and leaves on Ctrl-C's signal", async () => {
+  const { d, err, h } = await working();
+  const s = screen({ keys: false });
+  const interrupt = new AbortController();
+  const exit = run(parse(["@home", "run", "the", "tests"]), { ...d, screen: s.screen, interrupt: interrupt.signal });
+  await vi.waitFor(() => expect(s.plain()).toContain("→ run_command npm test"));
+  expect(h.api.messages).toHaveLength(1);
+  interrupt.abort();
+  expect(await exit).toBe(130);
+  expect(s.drawn.at(-1)).toMatch(/\x1b\[J\x1b\[\?7h\x1b\[\?25h$/);
+  expect(err).toEqual(["@home is still working. To see it, run: jen @home open\n"]);
+});
+
+test("jen @<name> <message> without a terminal writes today's progress lines", async () => {
+  const { d, out, err, reply } = await working();
+  const exit = run(parse(["@home", "run", "the", "tests"]), d);
+  await vi.waitFor(() => expect(err).toEqual(["→ run_command npm test\n"]));
+  reply();
+  expect(await exit).toBe(0);
+  expect(out.at(-1)).toBe("the tests pass\n");
 });
 
 test("src/cli imports only types from src/runtime and src/agent", () => {

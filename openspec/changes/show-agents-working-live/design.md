@@ -116,7 +116,7 @@ stdin is put in raw mode with bracketed paste on. Enter sends, Backspace deletes
 ## Risks / Trade-offs
 
 - **[A stream per running agent]** With the runtime's limit of 10 agents, the view holds at most 10 streams and polls one list a second, all on `127.0.0.1`. → Acceptable. A runtime started with a higher `JEN_MAX_AGENTS` gets more streams, one per agent it runs.
-- **[Terminals that reflow on resize]** Some terminals rewrap lines already drawn when the window narrows, so the first frame after a resize may leave a fragment above the view. → It's cleared on the next frame that starts above it, and lines are never wider than the terminal was.
+- **[Terminals that reflow on resize]** Most terminals rewrap lines already drawn when the window narrows, so a frame takes more rows than it drew, and the next frame would leave a fragment above the view, as a check in tmux showed. → After a narrowing, the display counts each line of the last frame at the rows it takes at the new width. A terminal that clips instead of rewrapping loses as many lines above the view.
 - **[Width counted in code points]** A wide character, such as CJK or most emoji, takes two columns, so a line holding one may be clipped a few characters early by the terminal. → Autowrap is off, so the frame stays intact, and only that line's end is lost.
 - **[Pseudo-terminals in the live check]** `script` takes different arguments on Linux and macOS. → The check picks them by platform.
 - **[An agent that crashes and restarts]** Its working time starts again from the restart. → Acceptable: its work did too.

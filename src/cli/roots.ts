@@ -1,5 +1,6 @@
 // The commands that act on root agents by name: new, list, stop @<name>,
-// delete @<name>, @<name> open and @<name> <message>. Each starts the runtime
+// delete @<name>, @<name> open and @<name> <message>, and the live view of
+// jen and jen @<name>. Each starts the runtime
 // first if it isn't running. A root is found by its name in the owner's list
 // of agents.
 
@@ -8,6 +9,8 @@ import { openURL } from "./browser.ts";
 import { follow } from "./follow.ts";
 import { ensureRuntime, type Context } from "./runtime.ts";
 import { Refusal } from "./settings.ts";
+import { leaving, openView, poster, type Terminal as Screen, type View } from "./view.ts";
+import { Watcher } from "./watch.ts";
 
 export type Root = Agent & { name: string };
 
@@ -78,9 +81,63 @@ export async function openRoot(ctx: Context, name: string, open: (url: string) =
   if (!(await open(url))) ctx.say("open that URL in a browser to see the UI.");
 }
 
-// Sends the message and follows the root's work until its reply.
-export async function send(ctx: Context, name: string, text: string, { interrupt, columns, write }: { interrupt: AbortSignal; columns: number; write: (text: string) => void }): Promise<number> {
+// Sends the message and follows the root's work until its reply. With stderr
+// a terminal, the live view of the root shows its work in place of progress
+// lines, and q, Esc and Ctrl-C leave it as Ctrl-C does; it's cleared before
+// anything follow writes.
+export async function send(
+  ctx: Context,
+  name: string,
+  text: string,
+  { interrupt, columns, write, screen }: { interrupt: AbortSignal; columns: number; write: (text: string) => void; screen?: Screen },
+): Promise<number> {
   const api = await ensureRuntime(ctx);
   const root = await findRoot(api, name);
-  return follow({ api, root, message: text, say: ctx.say, write, columns, interrupt, sleep: ctx.sleep, now: ctx.now });
+  const options = { api, root, message: text, say: ctx.say, write, columns, interrupt, sleep: ctx.sleep, now: ctx.now };
+  if (!screen) return follow(options);
+  const left = new AbortController();
+  let view: View | undefined;
+  const watcher = new Watcher({ api, root: root.id, onChange: () => view?.changed() });
+  try {
+    await watcher.start();
+    view = openView({ terminal: screen, tree: watcher, now: ctx.now, single: name, onLeave: () => left.abort() });
+    const cleared = <T extends unknown[]>(f: (...args: T) => void) => (...args: T) => (view!.close(), f(...args));
+    return await follow({ ...options, say: cleared(ctx.say), write: cleared(write), progress: () => {}, interrupt: AbortSignal.any([interrupt, left.signal]) });
+  } finally {
+    watcher.close();
+    view?.close();
+  }
+}
+
+// jen and jen @<name>: the live view of every root, or of that one, with a
+// line for messages to them, until the user leaves. The exit code is 0.
+export async function watchRoots(ctx: Context, name: string | undefined, screen: Screen): Promise<number> {
+  const api = await ensureRuntime(ctx);
+  const root = name === undefined ? undefined : await findRoot(api, name);
+  if (!root && roots(await api.list()).length === 0) {
+    ctx.say("no root agents yet. Create one with: jen new <name>");
+    return 0;
+  }
+  let view: View | undefined;
+  const watcher = new Watcher({ api, root: root?.id, onChange: () => view?.changed() });
+  try {
+    await watcher.start();
+    await new Promise<void>((resolve) => {
+      view = openView({
+        terminal: screen,
+        tree: watcher,
+        now: ctx.now,
+        single: name,
+        send: poster(api, watcher),
+        onLeave: () => {
+          view!.close(leaving(watcher.roots(), name));
+          resolve();
+        },
+      });
+    });
+    return 0;
+  } finally {
+    watcher.close();
+    view?.close();
+  }
 }
