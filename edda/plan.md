@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 2026-12-09.
+Last updated 2026-12-12.
 
 ## Current project: Agent harness & UI engine
 
@@ -30,6 +30,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-12 | [JEN-34](https://linear.app/reveer/issue/JEN-34) | [#41](https://github.com/reveer-ai/jen/pull/41) | Agents get clearer guidance on waiting, replying and answering interruptions, plus numbered previews after small writes. Luna passed 532/540 against 524/540 on `main`. `relay`, `project` and `parallel` still failed intermittently. |
 | 2026-12-09 | [JEN-39](https://linear.app/reveer/issue/JEN-39) | [#39](https://github.com/reveer-ai/jen/pull/39) | A release publishes `jen-ai` only once npm installs its platform package, and is tagged only once `jen-ai` installs from npm with it: `0.2.0` to `0.2.5` each left Mac installs without a machine for up to an hour. A `jen` without its machine's files names them at once instead of waiting on and stopping a running machine, and the tests check what users get, on one stand-in Mac. |
 | 2026-12-08 | [JEN-33](https://linear.app/reveer/issue/JEN-33) | [#38](https://github.com/reveer-ai/jen/pull/38) | `jen delete @<name>` deletes a root and everything under it, `jen config` shows the settings and `jen config set` asks for them, "message" replaces "query", the help is grouped, and an upgrade says each step once, stopping agents through the runtime as it runs and pulling only after a Mac's machine restarts. |
 | 2026-12-07 | [JEN-37](https://linear.app/reveer/issue/JEN-37) | [#37](https://github.com/reveer-ai/jen/pull/37) | `jen update` takes an installed jen to npm's latest release before it exits: it asks first only when a root is working, installs with npm, and the new version moves jen onto its images and machine and starts the roots that were running again. |

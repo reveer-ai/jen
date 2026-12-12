@@ -27,4 +27,4 @@ None.
 
 ## Impact
 
-The change affects model-visible text in `src/agent/`. It uses the existing tools, message routes and stored results. Small writes add context tokens. The evaluation tasks and scoring stay the same so the [comparisons](../../../edda/decisions.md#2026-12-12) remain comparable to `main`.
+The change affects model-visible text in `src/agent/`. It uses the existing tools, message routes and stored results. Small writes add context tokens. The evaluation tasks and scoring stay the same so the [comparisons](../../../../edda/decisions.md#2026-12-12) remain comparable to `main`.
