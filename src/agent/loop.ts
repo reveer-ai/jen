@@ -45,7 +45,7 @@ export const INTERRUPTED = "Error: interrupted before its result was saved, so w
 export const NOT_RUN_STOPPED = "Error: not run, because the agent was stopped first. Call it again if it's still wanted.";
 export const WAITED = "Error: you already waited in this batch.";
 export const STILL_WORKING = (ids: readonly string[]) => `Still working: ${ids.join(", ")}.`;
-export const ALL_REPLIED = "Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent.";
+export const ALL_REPLIED = "Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.";
 // A wait's result when messages ended it and something is still outstanding.
 export const ARRIVED = "Messages arrived. They follow.";
 export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is outstanding.";

@@ -1095,7 +1095,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     a.accept(plain("`sleep 30` exited with code 0.", job));
     await a.idle();
     expect(store.load().slice(4, 6)).toEqual([
-      result("w1", "Every sub-agent and job you started has reported back, in the messages that follow. Once you've read them, end your turn with your result for your parent."),
+      result("w1", "Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool."),
       user("`sleep 30` exited with code 0.", job),
     ]);
   });
