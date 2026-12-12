@@ -504,8 +504,16 @@ describe("the file tools", () => {
       const ws = fake();
       const content = 'Home is $HOME, not `pwd`.\nShe said "it\'s fine".\nEOF\nends with a backslash \\';
       const result = await ws.write({ path: "notes/release.md", content });
-      expect(result).toBe(`Wrote ${Buffer.byteLength(content)} bytes to notes/release.md.\n` + await ws.read({ path: "notes/release.md" }));
+      const preview = await ws.read({ path: "notes/release.md" });
+      expect(result).toBe(`Wrote ${Buffer.byteLength(content)} bytes to notes/release.md.\n${preview}`);
       expect(ws.text("notes/release.md")).toBe(content);
+    });
+
+    test("the write preview includes the last line at both limits", async () => {
+      const ws = fake();
+      const content = "x\n".repeat(98) + ("é".repeat(974) + "!\n").repeat(2);
+      const result = await ws.write({ path: "exact", content });
+      expect(result).toBe(`Wrote 4096 bytes to exact.\n${await ws.read({ path: "exact" })}`);
     });
 
     test("the write result omits large files by byte or line count without shortening the write", async () => {
