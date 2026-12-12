@@ -1,0 +1,99 @@
+{
+ "id": "54fdf9",
+ "command": "npm run eval -- --against main --tasks project --runs 100 --parallel 10",
+ "started": "2026-12-12T05:50:29.522Z",
+ "ended": "2026-12-12T06:10:05.584Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "6484611893f3e9f2d9f75c25dc97dceda580c84a",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "1aeda901aec8936927cac6ae6b4a5846fca0de93",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "project",
+   "hash": "e0b52e9de8872dee"
+  }
+ ],
+ "results": [
+  {
+   "task": "project",
+   "side": "a",
+   "runs": 100,
+   "passes": 87,
+   "errored": 0,
+   "interval": [
+    0.7901964855992357,
+    0.9224283257275948
+   ],
+   "faults": {
+    "tool_error": 11,
+    "check": 2
+   },
+   "median": {
+    "durationMs": 21614,
+    "calls": 7,
+    "tokens": 38159.5
+   }
+  },
+  {
+   "task": "project",
+   "side": "b",
+   "runs": 100,
+   "passes": 75,
+   "errored": 0,
+   "interval": [
+    0.656955364519384,
+    0.8245478863771232
+   ],
+   "faults": {
+    "tool_error": 20,
+    "model_error": 2,
+    "check": 3
+   },
+   "median": {
+    "durationMs": 20074.5,
+    "calls": 7,
+    "tokens": 29314
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "project",
+   "passes": {
+    "p": 0.04644665225683128,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 0.038265873107197396,
+    "direction": "higher",
+    "ratio": 1.0766893322374156
+   },
+   "tokens": {
+    "p": 0.0002472567561042674,
+    "direction": "higher",
+    "ratio": 1.3017500170566965
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}
