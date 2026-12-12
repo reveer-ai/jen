@@ -6,7 +6,10 @@
 // "working": <bool>}, each time it has sent every item saved so far: when it
 // opens, after each later step, and when whether the agent is working
 // changes. n is the position of the last item sent, or 0, and working is
-// whether the agent is in a turn or has work it started outstanding. GET /conversation answers a
+// whether the agent is in a turn or has work it started outstanding. While it
+// is, the event also says "workingFor": the milliseconds since the agent last
+// started working, so a watcher can show how long without the agent's clock
+// and its own agreeing. GET /conversation answers a
 // page of the saved items, read backwards from before or from the end, each
 // with its position. GET /page serves jen's fixed page, which runs
 // the agent's UI in a sandboxed frame (see ui/page.html), and GET /ui the
@@ -50,6 +53,19 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
   // position its last synced event named, if it has been sent one.
   const streams = new Map<http.ServerResponse, { seq: number; errors: Problem[]; synced?: number; working?: boolean }>();
 
+  // When the agent last started working, while it is. Each change in whether
+  // it's working comes with one of the agent's events, so it's checked on each
+  // of them, whether or not a stream is open, and as a stream reads it. An
+  // agent already working as its process starts counts from then.
+  let since: number | undefined;
+  const track = () => {
+    const working = agent.working;
+    since = working ? (since ?? Date.now()) : undefined;
+    return working;
+  };
+  track();
+  for (const event of ["saved", "failure", "notice", "gaveUp"]) agent.on(event, track);
+
   // Sends a stream the items saved since its last one, then its waiting error
   // events, then, once it has every item saved so far and has been sent any
   // since its last synced, a synced event naming the last. Called when a
@@ -75,11 +91,12 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     while (!res.writableNeedDrain && stream.errors.length > 0) {
       res.write(`event: error\ndata: ${JSON.stringify(stream.errors.shift())}\n\n`);
     }
-    const working = agent.working;
+    const working = track();
     if (caughtUp && !res.writableNeedDrain && (stream.synced !== stream.seq || stream.working !== working)) {
       stream.synced = stream.seq;
       stream.working = working;
-      res.write(`event: synced\ndata: ${JSON.stringify({ seq: stream.seq, working })}\n\n`);
+      const data = working ? { seq: stream.seq, working, workingFor: Date.now() - since! } : { seq: stream.seq, working };
+      res.write(`event: synced\ndata: ${JSON.stringify(data)}\n\n`);
     }
   }
 

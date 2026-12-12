@@ -82,7 +82,7 @@ When the watcher opens an agent, it reads `GET /agents/<id>/conversation?limit=5
 | assistant message | its text, dimmed |
 | `error` | `! <message>`, yellow, or red when `gaveUp` |
 
-A tool result and a message from the runtime don't show: they say nothing the call or its reply doesn't. A tool call's input is summarized by tool: the grant's words for `spawn_agent`, `<to> <text>` for `message_sub_agent`, the command for `run_command`, the path for the file tools, and `follow`'s `summary` for the rest, which `follow`'s progress lines also use. Text is flattened to one line and cut at the terminal's width.
+A tool result and a message from the runtime don't show: they say nothing the call or its reply doesn't. A tool call's input is summarized by tool: the grant's words for `spawn_agent`, `<to> <text>` for `message_sub_agent`, the command for `run_command`, the path for the file tools, and `follow`'s `summary` for the rest. `follow`'s progress lines without a terminal keep today's `summary` for every tool, so scripts reading them see no change. Text is flattened to one line and cut at the terminal's width.
 
 ### 4. The agent says how long it has been working
 

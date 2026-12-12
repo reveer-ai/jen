@@ -12,10 +12,14 @@ import { Agent, type AgentOptions, type Tool } from "./loop.ts";
 import { createReaderServer, createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
 import { PAGE, TEXTBOX } from "./ui.ts";
 
-// A synced event at seq, saying whether the agent is working.
-const syncedWith = (seq: number, working: boolean) => ({ event: "synced", data: JSON.stringify({ seq, working }) });
+// A synced event at seq, saying whether the agent is working, and for how long
+// when it is.
+const syncedWith = (seq: number, working: boolean) => ({
+  event: "synced",
+  data: working ? expect.stringMatching(new RegExp(`^\\{"seq":${seq},"working":true,"workingFor":\\d+\\}$`)) : JSON.stringify({ seq, working }),
+});
 // A synced event at seq, whether or not the agent is working.
-const syncedAt = (seq: number) => ({ event: "synced", data: expect.stringMatching(new RegExp(`^\\{"seq":${seq},"working":(true|false)\\}$`)) });
+const syncedAt = (seq: number) => ({ event: "synced", data: expect.stringMatching(new RegExp(`^\\{"seq":${seq},"working":(false|true,"workingFor":\\d+)\\}$`)) });
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
@@ -491,6 +495,28 @@ describe("the event stream says when it has caught up", () => {
     expect(await stream.next()).toEqual(syncedWith(5, false));
   });
 
+  test("while working, it says how long since the agent started, however long the stream has been open", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const held = heldModel([assistant("done")]);
+    await serve(held.model);
+    // No stream is open when the agent starts working.
+    await post("hello");
+    await held.started;
+    vi.setSystemTime(start + 30_000);
+    const stream = await openEvents();
+    await stream.items(1);
+    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 1, working: true, workingFor: 30_000 }) });
+    vi.setSystemTime(start + 45_000);
+    const late = await openEvents();
+    await late.items(1);
+    expect(await late.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 1, working: true, workingFor: 45_000 }) });
+    held.release();
+    await stream.items(1);
+    // Once it isn't working, no workingFor.
+    expect(await stream.next()).toEqual({ event: "synced", data: JSON.stringify({ seq: 2, working: false }) });
+  });
+
   test("resuming with Last-Event-ID: 2 on four items: items 3 and 4, then synced with seq 4", async () => {
     store.save([user("hello"), assistant("hi")]);
     store.save([user("how are you?"), assistant("fine")]);
@@ -652,6 +678,18 @@ describe("the agent serves its conversation in pages", () => {
     expect(await page("?limit=2")).toEqual({ status: 200, body: { items: store.after(0).slice(3) } });
     expect((await page(`?before=${seqs[3]}&limit=2`)).body.items.map((e: { item: Item }) => e.item)).toEqual([assistant("2"), user("3")]);
     expect((await page()).body.items).toHaveLength(5);
+  });
+
+  test("a page's positions are the stream's event IDs for the same items", async () => {
+    store.save([user("1"), assistant("2"), user("3"), assistant("4"), user("5")]);
+    await serve(stalled, { wake: "w1" });
+    const { items } = (await page("?limit=3")).body as { items: { seq: number; item: Item }[] };
+    const stream = await openEvents();
+    const streamed = await stream.items(5);
+    expect(items.map(({ seq, item }) => ({ id: seq, item }))).toEqual(streamed.slice(2));
+    // Resuming after the page's last position sends nothing already paged.
+    const resumed = await openEvents({ "Last-Event-ID": String(items[1]!.seq) });
+    expect(await resumed.items(1)).toEqual([streamed[4]]);
   });
 
   test("a limit or before out of range gets 400", async () => {
