@@ -63,7 +63,7 @@ While a message is typed, the last line is `enter send  esc clear`, and after a 
 
 ### 1. One watcher keeps the tree, and the views draw it
 
-A new `src/cli/watch.ts` keeps the state of the agents in the roots it's given: each one's parent, name, state, whether it's working and since when, and its latest action. It reads `GET /agents` when it starts and once a second after, and it keeps a stream open on each running agent it shows. A new `src/cli/view.ts` turns that state into lines and draws them, and handles the keys. `jen` and `jen @<name>` run a watcher and the view with its message line. `jen @<name> <message>` runs `follow` as today, and a watcher and the view without a message line in place of its progress lines. `follow` keeps its own stream to find the reply, so the watcher and the reply's rules never mix.
+A new `src/cli/watch.ts` keeps the state of the agents in the roots it's given: each one's parent, name, state, whether it's working and since when, and its latest action. It reads `GET /agents` when it starts and once a second after, and it keeps a stream open on each running agent it shows. A new `src/cli/view.ts` turns that state into lines and draws them, and handles the keys. `jen` and `jen @<name>` run a watcher and the view with its message line. `jen @<name> <message>` runs `follow` as today, and a watcher and the view without a message line in place of its progress lines. `follow` keeps its own stream to find the reply, so the watcher and the reply's rules never mix. A root without a name, which only a runtime from before names can hold, is left out, as everywhere `jen` lists roots.
 
 *Alternative rejected:* building the tree from the streams alone, adding a sub-agent when its parent's `spawn_agent` returns. A sub-agent started or stopped by anyone else, or already running when the view opens, would be missed, so the list would still be needed.
 
@@ -86,7 +86,7 @@ A tool result and a message from the runtime don't show: they say nothing the ca
 
 ### 4. The agent says how long it has been working
 
-Items carry no time, so the view can't tell when an agent that was already working began. The agent notes the time each time it starts working, and `synced` gains `"workingFor": <ms>` while `working` is true. The watcher sets the agent's start to the time it received that minus `workingFor`, so the agent's clock and the user's never need to agree, which on a Mac they may not. The runtime relays the stream as it is.
+Items carry no time, so the view can't tell when an agent that was already working began. The agent notes the time each time it starts working, and `synced` gains `"workingFor": <ms>` while `working` is true. The watcher sets the agent's start to the time it received that minus `workingFor`, so the agent's clock and the user's never need to agree, which on a Mac they may not. A later `synced` moves the start only by a second or more, so delivery's jitter doesn't make the time tick back. The runtime relays the stream as it is.
 
 *Alternative rejected:* counting from when the view first saw the agent working. An agent already working when the view opens would show a time too short, with nothing to say so.
 
