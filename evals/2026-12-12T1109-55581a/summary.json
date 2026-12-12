@@ -1,0 +1,274 @@
+{
+ "id": "55581a",
+ "command": "npm run eval -- --against main --tasks nested,relay,question,sub-busy --runs 30 --parallel 10",
+ "started": "2026-12-12T11:09:37.605Z",
+ "ended": "2026-12-12T11:39:28.808Z",
+ "partial": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "4babc0d0d31593e39fd91957a920bf894db18578",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "1aeda901aec8936927cac6ae6b4a5846fca0de93",
+    "commit": "5e74bb9e4acbc39526640287b350de51dad8274e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "relay",
+   "hash": "b3e18ef4e8e531f6"
+  },
+  {
+   "name": "question",
+   "hash": "dfd21e4d90e456fb"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "629037a3e9c59f7c"
+  }
+ ],
+ "results": [
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 14584.5,
+    "calls": 12,
+    "tokens": 14118
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "list_agents": 1,
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 15344,
+    "calls": 12,
+    "tokens": 14089
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "replies": 2
+   },
+   "median": {
+    "durationMs": 22603,
+    "calls": 16,
+    "tokens": 20785
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "replies": 6,
+    "list_agents": 1,
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 26366.5,
+    "calls": 18,
+    "tokens": 23154.5
+   }
+  },
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 9982,
+    "calls": 6,
+    "tokens": 6413.5
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "replies": 2
+   },
+   "median": {
+    "durationMs": 9768,
+    "calls": 6,
+    "tokens": 6370
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 96559,
+    "calls": 10,
+    "tokens": 23669
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 30,
+   "passes": 27,
+   "errored": 0,
+   "interval": [
+    0.7437891742081593,
+    0.9654001112526658
+   ],
+   "faults": {
+    "check": 3
+   },
+   "median": {
+    "durationMs": 97062,
+    "calls": 10,
+    "tokens": 23487.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "nested",
+   "passes": {
+    "p": 0.4915254237288032,
+    "verdict": "unclear",
+    "runsPerSide": 113
+   },
+   "duration": {
+    "p": 0.3952670091301141,
+    "direction": "unclear",
+    "ratio": 0.9505018248175182
+   },
+   "tokens": {
+    "p": 0.9175709758122752,
+    "direction": "unclear",
+    "ratio": 1.0020583433884591
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.14549922499361057,
+    "verdict": "unclear",
+    "runsPerSide": 71
+   },
+   "duration": {
+    "p": 0.003338612326954466,
+    "direction": "lower",
+    "ratio": 0.8572620560180532
+   },
+   "tokens": {
+    "p": 0.00007198788767136621,
+    "direction": "lower",
+    "ratio": 0.8976656805372606
+   }
+  },
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.4915254237288032,
+    "verdict": "unclear",
+    "runsPerSide": 113
+   },
+   "duration": {
+    "p": 0.4464194170097597,
+    "direction": "unclear",
+    "ratio": 1.021908271908272
+   },
+   "tokens": {
+    "p": 0.11028901523473884,
+    "direction": "unclear",
+    "ratio": 1.006828885400314
+   }
+  },
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 0.23728813559321751,
+    "verdict": "unclear",
+    "runsPerSide": 74
+   },
+   "duration": {
+    "p": 0.11536235850118115,
+    "direction": "unclear",
+    "ratio": 0.9948177453586368
+   },
+   "tokens": {
+    "p": 0.0005261213055766538,
+    "direction": "higher",
+    "ratio": 1.0077275146354443
+   }
+  }
+ ],
+ "chanceFlags": 0.2,
+ "errors": []
+}
