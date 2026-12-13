@@ -48,8 +48,8 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 - **THEN** the next evaluation records a different hash for that task
 
 #### Scenario: Choosing models
-- **WHEN** a `choose-model` run's root puts the job that replies `ready` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results
-- **THEN** the run passes, and it would fail with the `ready` job on any other model, or the design on luna
+- **WHEN** a `choose-model` run's root puts the job that replies `42` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results
+- **THEN** the run passes, and it would fail with the `42` job on any other model, or the design on luna
 
 ### Requirement: Every result is kept in `evals/`
 Each evaluation SHALL write a folder under `evals/` named for its UTC start time and its ID, holding `summary.json`, with the command line, whether it ran every task, both sides' builds and models, each task's name and hash, the results and the verdicts, and `runs.jsonl`, with one line per run holding its outcome, faults, metrics and full transcript. Each run SHALL be appended when it ends. `evals/` SHALL not be git-ignored.

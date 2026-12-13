@@ -517,6 +517,7 @@ export function instructions(identity: Identity): string {
   if (grant.spawn) {
     lines.push(
       "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
+      ...(chooses(identity) ? ["Choose each sub-agent's model for its work: see spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",

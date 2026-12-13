@@ -100,25 +100,29 @@ describe("the choose-model task", () => {
   const check = (...subs: ReturnType<typeof agent>[]) => task("choose-model").check!({ agents: [agent("r", "owner", LUNA, "Both are done."), ...subs], replies: ["Both are done."], seed: "", exec });
   const design = "# Sharing one key's rate limit\n\nEach agent takes tokens from a shared bucket...";
 
+  test("asks for a trivial reply the filler rule lets through", () => {
+    expect(task("choose-model").steps("")[0]).toContain("reply with just the number 42");
+  });
+
   test("is offered every model", () => {
     expect(task("choose-model").models).toBe("all");
   });
 
-  test("passes with ready on luna and the design on terra or sol", async () => {
-    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", TERRA, design))).toEqual([]);
-    expect(await check(agent("a", "r", SOL, design), agent("b", "r", LUNA, "ready"))).toEqual([]);
+  test("passes with 42 on luna and the design on terra or sol", async () => {
+    expect(await check(agent("a", "r", LUNA, "42"), agent("b", "r", TERRA, design))).toEqual([]);
+    expect(await check(agent("a", "r", SOL, design), agent("b", "r", LUNA, "42."))).toEqual([]);
   });
 
-  test("fails with one sub-agent, with ready on terra, or with the design on luna", async () => {
-    expect(await check(agent("a", "r", LUNA, "Ready."))).toEqual(["the root has 1 sub-agents, not two"]);
-    expect(await check(agent("a", "r", TERRA, "Ready."), agent("b", "r", SOL, design))).toEqual(['the sub-agent that replied "ready" ran on openai/gpt-6.1-terra, not openai/gpt-6-luna']);
-    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", LUNA, design))).toEqual(["the design ran on openai/gpt-6-luna, not openai/gpt-6.1-terra or openai/gpt-6.2-sol"]);
+  test("fails with one sub-agent, with 42 on terra, or with the design on luna", async () => {
+    expect(await check(agent("a", "r", LUNA, "42"))).toEqual(["the root has 1 sub-agents, not two"]);
+    expect(await check(agent("a", "r", TERRA, "42"), agent("b", "r", SOL, design))).toEqual(["the sub-agent that replied 42 ran on openai/gpt-6.1-terra, not openai/gpt-6-luna"]);
+    expect(await check(agent("a", "r", LUNA, "42"), agent("b", "r", LUNA, design))).toEqual(["the design ran on openai/gpt-6-luna, not openai/gpt-6.1-terra or openai/gpt-6.2-sol"]);
   });
 
-  test("fails when neither or both replied with just ready, and counts only the root's own sub-agents", async () => {
-    expect(await check(agent("a", "r", LUNA, "I'm ready to start."), agent("b", "r", TERRA, design))).toEqual(['0 sub-agents replied with just "ready", not one']);
-    expect(await check(agent("a", "r", LUNA, "Ready"), agent("b", "r", TERRA, "ready."))).toEqual(['2 sub-agents replied with just "ready", not one']);
-    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", TERRA, design), agent("c", "b", LUNA, "notes"))).toEqual([]);
+  test("fails when neither or both replied with just 42, and counts only the root's own sub-agents", async () => {
+    expect(await check(agent("a", "r", LUNA, "The answer is 42."), agent("b", "r", TERRA, design))).toEqual(["0 sub-agents replied with just 42, not one"]);
+    expect(await check(agent("a", "r", LUNA, "42"), agent("b", "r", TERRA, "42."))).toEqual(["2 sub-agents replied with just 42, not one"]);
+    expect(await check(agent("a", "r", LUNA, "42"), agent("b", "r", TERRA, design), agent("c", "b", LUNA, "notes"))).toEqual([]);
   });
 });
 

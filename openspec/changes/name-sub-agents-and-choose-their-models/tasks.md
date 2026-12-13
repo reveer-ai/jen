@@ -29,7 +29,7 @@
 ## 5. Evaluations
 
 - [x] 5.1 In `scripts/eval/`: `Task.models`, the root created offered only the side's model unless the task is offered every model, `CheckInput.agents` with each agent's `name` and `model`, `allTasks` in the summary, true when the tasks are every task in `TASKS`, and `models` in `hashTask` only when set (decision 9). Verify with `run.test.ts`, `results.test.ts`, `main.test.ts` (`--prompt` alone isn't every task) and `tasks.test.ts` (every existing task's hash unchanged).
-- [x] 5.2 Add `choose-model` to `tasks.ts` with its check (decision 9). Verify with `tasks.test.ts`: the check passing the tree in the spec's scenario, and failing a tree with one sub-agent, the `ready` job on terra, or the design on luna.
+- [x] 5.2 Add `choose-model` to `tasks.ts` with its check (decision 9). Verify with `tasks.test.ts`: the check passing the tree in the spec's scenario, and failing a tree with one sub-agent, the `42` job on terra, or the design on luna.
 - [x] 5.3 Move `src/runtime/ui.live.test.ts` and `src/agent/AGENTS.md`, which names its model, to `openai/gpt-6.2-sol`. Run the runtime, UI and command live checks on Linux with `JEN_LIVE_MODEL=openai/gpt-6-luna`, recorded in the pull request.
 
 ## 6. Evaluate

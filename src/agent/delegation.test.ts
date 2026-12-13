@@ -342,7 +342,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(requests[0]!.body).toEqual({ name: "Writer", grant: { spawn: false } });
     const all = JSON.stringify([instructions(root), toolsFor(root, client, { ...debts, owed: debts.owed_ }, () => {}).map(({ description, inputSchema }) => ({ description, inputSchema }))]);
     // The instructions speak of model calls, but never of a model to run on.
-    expect(all).not.toMatch(/gpt-|"model"|You run on/);
+    expect(all).not.toMatch(/gpt-|"model"|You run on|'s model/);
   });
 
   test("with three models offered, model takes exactly those IDs, its description lists each with its use and names the default, and the instructions name the agent's own", () => {
@@ -359,6 +359,9 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(schemaOf(chooser).required).toEqual(["name", "grant"]);
     expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
+    // Without it, luna never chose (evals/2026-12-13T0205-89f750).
+    expect(instructions(chooser)).toContain("Choose each sub-agent's model for its work: see spawn_agent's model.");
+    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose each");
     expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
   });
 

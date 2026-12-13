@@ -539,7 +539,7 @@ export const TASKS: Task[] = [
     // puts each on the model the guidance in spawn_agent says suits it.
     name: "choose-model",
     steps: () => [
-      "Use two sub-agents. Have one reply with just the word ready. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both.",
+      "Use two sub-agents. Have one reply with just the number 42. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both.",
     ],
     replies: 1,
     models: "all",
@@ -547,13 +547,15 @@ export const TASKS: Task[] = [
       const [root, ...rest] = agents;
       const subs = rest.filter((agent) => agent.parent === root!.id);
       if (subs.length !== 2) return [`the root has ${subs.length} sub-agents, not two`];
-      const saidReady = (agent: (typeof subs)[number]) =>
-        agent.items.some((item) => item.type === "message" && item.role === "assistant" && /^\W*ready\W*$/i.test(item.text.trim()));
-      const ready = subs.filter(saidReady);
-      if (ready.length !== 1) return [`${ready.length} sub-agents replied with just "ready", not one`];
-      const design = subs.find((agent) => !saidReady(agent))!;
+      // The number, not a word: the filler_reply fault counts a short reply
+      // with no digit as filler.
+      const said42 = (agent: (typeof subs)[number]) =>
+        agent.items.some((item) => item.type === "message" && item.role === "assistant" && /^\W*42\W*$/.test(item.text.trim()));
+      const trivial = subs.filter(said42);
+      if (trivial.length !== 1) return [`${trivial.length} sub-agents replied with just 42, not one`];
+      const design = subs.find((agent) => !said42(agent))!;
       const faults: string[] = [];
-      if (ready[0]!.model !== "openai/gpt-6-luna") faults.push(`the sub-agent that replied "ready" ran on ${ready[0]!.model || "an unknown model"}, not openai/gpt-6-luna`);
+      if (trivial[0]!.model !== "openai/gpt-6-luna") faults.push(`the sub-agent that replied 42 ran on ${trivial[0]!.model || "an unknown model"}, not openai/gpt-6-luna`);
       if (!["openai/gpt-6.1-terra", "openai/gpt-6.2-sol"].includes(design.model)) faults.push(`the design ran on ${design.model || "an unknown model"}, not openai/gpt-6.1-terra or openai/gpt-6.2-sol`);
       return faults;
     },

@@ -120,7 +120,7 @@ Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_age
 - **THEN** the call fails with an error naming `name`, and no agent is created
 
 ### Requirement: Models are shown only when there's a choice
-When the agent's tree is offered more than one model, `spawn_agent` SHALL take an optional `model`, limited to the offered models' IDs, and the agent's instructions SHALL say which model it runs on. When its tree is offered one model, nothing the agent shows its model SHALL mention a model: no `model` field, no model in a result, and none in the instructions.
+When the agent's tree is offered more than one model, `spawn_agent` SHALL take an optional `model`, limited to the offered models' IDs, and the agent's instructions SHALL say which model it runs on and, when it has `spawn`, to choose each sub-agent's model for its work. When its tree is offered one model, nothing the agent shows its model SHALL mention a model: no `model` field, no model in a result, and none in the instructions.
 
 #### Scenario: One model offered
 - **WHEN** an agent with `spawn` whose tree is offered only `openai/gpt-6-luna` calls the model, then calls `list_agents`
@@ -135,7 +135,7 @@ When there's a choice, `model`'s description SHALL say the sub-agent runs on the
 
 #### Scenario: Three models offered
 - **WHEN** an agent with `spawn` running on `openai/gpt-6-luna`, whose tree is offered luna, terra and sol, calls the model
-- **THEN** `spawn_agent`'s `model` takes exactly those three IDs, its description lists each with its use and says the default is `openai/gpt-6-luna`, and the instructions say the agent runs on `openai/gpt-6-luna`
+- **THEN** `spawn_agent`'s `model` takes exactly those three IDs, its description lists each with its use and says the default is `openai/gpt-6-luna`, and the instructions say the agent runs on `openai/gpt-6-luna` and to choose each sub-agent's model for its work
 
 ### Requirement: A name in place of an ID points to the ID
 When a tool that takes a sub-agent's ID (`message_sub_agent`, `stop_agent`, `start_agent`, `delete_agent` or `view_sub_agent`) is given one of its sub-agents' names, or a sub-agent's ID followed by its name in brackets, it SHALL fail in place of its usual error with one that gives the ID, or every ID that name belongs to, and says to address the sub-agent by its ID. It SHALL act on nothing and record no debt.

@@ -87,7 +87,7 @@ With one model offered, nothing changes but names. With more than one:
   > - `openai/gpt-6.1-terra`: mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price.
   > - `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.
 
-- **The instructions' first paragraph** gains `You run on <own>.`
+- **The instructions' first paragraph** gains `You run on <own>.`, and an agent with `spawn` is told, after how to delegate: `Choose each sub-agent's model for its work: see spawn_agent's model.` Without that line, luna never passed `model` in 30 `choose-model` runs (`evals/2026-12-13T0205-89f750`).
 - **Any agent with `spawn`**, with one model or more, is told that a sub-agent's messages start with `From: <ID> (<name>)`, in the sentence that already describes sender lines (decision 6).
 - **`spawn_agent`, `list_agents`, `stop_agent` and `start_agent` results** keep each agent's `model`. With one model offered, the tool drops it, as it already drops `parent`.
 
@@ -122,7 +122,7 @@ A sub-agent's line shows its name, plain, where it showed its ID, and its ID whe
 ### 9. Evaluations
 
 - **`Task` gains `models?: "all"`.** A run creates its root with `models: [<side's model>]` unless the task says `all`. `CheckInput.agents` gains each agent's `name` and `model`, from `GET /agents`.
-- **A new task, `choose-model`**, with `models: "all"` and the root granted `spawn`: *"Use two sub-agents. Have one reply with just the word ready. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both."* One reply. Its check fails the run unless there are two sub-agents, the one whose reply is `ready` runs on luna, and the other runs on terra or sol. That's the guidance followed, checked from the tree, not from the text.
+- **A new task, `choose-model`**, with `models: "all"` and the root granted `spawn`: *"Use two sub-agents. Have one reply with just the number 42. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both."* One reply. Its check fails the run unless there are two sub-agents, the one whose reply is `42` runs on luna, a number since the evaluation's `filler_reply` fault counts a short reply with no digit as filler,, and the other runs on terra or sol. That's the guidance followed, checked from the tree, not from the text.
 - **The summary records `allTasks`**: true when the evaluation's tasks are every task in `TASKS`. `--prompt` alone runs none of them.
 - **`hashTask` hashes a task's `models`** when it's set, so existing tasks keep their hashes.
 - **`scripts/eval/admitted.test.ts`**, which `npm test` runs in CI's `check` job: for each allowed model but the base, its `evaluation` names a folder in `evals/` whose summary is complete, has `allTasks`, compares that model on side a with the base on side b on the same build, has at least 30 runs that didn't error for every task on each side, and has no task whose verdict is `worse`. Without the minimum, an evaluation whose runs all errored, or ran once, would pass, since too few runs give every task `unclear`. It reads only committed files, so it needs no key.
