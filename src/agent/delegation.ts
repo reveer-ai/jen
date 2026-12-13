@@ -354,17 +354,22 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
                 model: {
                   type: "string",
                   enum: identity.models.map((m) => m.id),
-                  description: [`The model it runs on. Set it for each sub-agent, to the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. Unset, it runs on yours, \`${identity.model}\`.`, ...identity.models.map((m) => `- \`${m.id}\`: ${m.use}.`)].join("\n"),
+                  description: [`The model it runs on, the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. You run on \`${identity.model}\`.`, ...identity.models.map((m) => `- \`${m.id}\`: ${m.use}.`)].join("\n"),
                 },
               }
             : {}),
         },
-        required: ["name", "grant"],
+        // With a choice, model is required: left optional, luna left it
+        // unset, and so on its own model, in 11 of 30 choose-model runs.
+        required: choice ? ["name", "grant", "model"] : ["name", "grant"],
       },
       run: async (input, signal) => {
         const body: { [key: string]: Json } = { name: text(input, "name"), grant: field(input, "grant") ?? null };
-        const model = field(input, "model");
-        if (choice && model !== undefined) body.model = model;
+        if (choice) {
+          const model = field(input, "model");
+          if (model === undefined) throw new Error(`model is required: one of ${identity.models.map((m) => m.id).join(", ")}, chosen for the sub-agent's task`);
+          body.model = model;
+        }
         return answer(shown(await runtime.request("POST", "/agents", body, signal)));
       },
     },

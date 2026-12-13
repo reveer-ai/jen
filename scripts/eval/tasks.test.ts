@@ -108,6 +108,12 @@ describe("the choose-model task", () => {
     expect(task("choose-model").models).toBe("all");
   });
 
+  // Sending the 42 before the design is ready shouldn't fail a run whose
+  // models were chosen right.
+  test("takes one reply or more", () => {
+    expect(task("choose-model").replies).toBe("some");
+  });
+
   test("passes with 42 on luna and the design on terra or sol", async () => {
     expect(await check(agent("a", "r", LUNA, "42"), agent("b", "r", TERRA, design))).toEqual([]);
     expect(await check(agent("a", "r", SOL, design), agent("b", "r", LUNA, "42."))).toEqual([]);

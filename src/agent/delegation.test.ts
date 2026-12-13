@@ -345,24 +345,31 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(all).not.toMatch(/gpt-|"model"|You run on|'s model/);
   });
 
-  test("with three models offered, model takes exactly those IDs, its description lists each with its use and names the default, and the instructions name the agent's own", () => {
+  test("with three models offered, model is required, takes exactly those IDs, its description lists each with its use and names the agent's own, and so do the instructions", () => {
     const model = schemaOf(chooser).properties.model!;
     expect(model.enum).toEqual([LUNA.id, TERRA.id, SOL.id]);
     expect(model.description).toBe(
       [
-        "The model it runs on. Set it for each sub-agent, to the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. Unset, it runs on yours, `openai/gpt-6-luna`.",
+        "The model it runs on, the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. You run on `openai/gpt-6-luna`.",
         "- `openai/gpt-6-luna`: fast and cheap, for most work.",
         "- `openai/gpt-6.1-terra`: mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price.",
         "- `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.",
       ].join("\n"),
     );
-    expect(schemaOf(chooser).required).toEqual(["name", "grant"]);
+    expect(schemaOf(chooser).required).toEqual(["name", "grant", "model"]);
     expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
     // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
     expect(instructions(chooser)).toContain("Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.");
     expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose a model");
     expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
+  });
+
+  test("with a choice, a spawn without a model fails naming model and the offered IDs, and creates nothing", async () => {
+    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", grant: { spawn: false } }, signal)).rejects.toThrow(
+      "model is required: one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol, chosen for the sub-agent's task",
+    );
+    expect(requests).toEqual([]);
   });
 
   test("a chosen model reaches the runtime, and results give each agent's model", async () => {

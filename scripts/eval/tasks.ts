@@ -541,7 +541,9 @@ export const TASKS: Task[] = [
     steps: () => [
       "Use two sub-agents. Have one reply with just the number 42. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both.",
     ],
-    replies: 1,
+    // Any number: sending the 42 before the design is ready isn't the model
+    // choice this task measures, and other tasks count replies.
+    replies: "some",
     models: "all",
     check: async ({ agents }) => {
       const [root, ...rest] = agents;
