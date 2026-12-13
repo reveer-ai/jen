@@ -22,6 +22,10 @@ The model, the base URL and the key SHALL each be required, with no default endp
 - **WHEN** the user leaves the base URL empty and none is saved
 - **THEN** `jen config` asks for it again
 
+#### Scenario: Keeping a saved model jen doesn't allow
+- **WHEN** the saved model is `openai/gpt-6-sol` and the user leaves the model empty in `jen config set`
+- **THEN** it lists the allowed models and asks for the model again
+
 #### Scenario: A model jen doesn't allow
 - **WHEN** the user answers the model with `openai/gpt-6-luna-fast`
 - **THEN** `jen config set` lists the allowed models and asks for the model again, and saves nothing until it gets one of them
@@ -48,8 +52,12 @@ The view SHALL show each agent as one line, indented two spaces for each level u
 ## ADDED Requirements
 
 ### Requirement: A saved model jen doesn't allow is named
-When the saved model isn't one jen allows, any command that would start the runtime SHALL exit non-zero without starting it, saying the model isn't one jen allows, naming the allowed models and saying to run `jen config set`. `jen config` SHALL still show it.
+When the saved model isn't one jen allows, any command that would start or replace the runtime SHALL exit non-zero before it stops a root or touches the runtime, saying the model isn't one jen allows, naming the allowed models and saying to run `jen config set`. `jen config` SHALL still show it.
 
 #### Scenario: Settings from before the list
 - **WHEN** the saved model is `openai/gpt-6-sol` and the runtime isn't running, and the user runs `jen @home hi`
 - **THEN** it exits non-zero, saying `openai/gpt-6-sol` isn't allowed, naming the allowed models and `jen config set`, and no runtime is started
+
+#### Scenario: An upgrade with a saved model jen doesn't allow
+- **WHEN** the saved model is `openai/gpt-6-sol`, a root is running on an older runtime image, and the user runs `jen @home hi`
+- **THEN** it exits non-zero with the same message, and the root and the old runtime are still running

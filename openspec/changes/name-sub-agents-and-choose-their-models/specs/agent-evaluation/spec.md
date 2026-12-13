@@ -72,7 +72,7 @@ Each run SHALL create its root offered only its side's model, unless its task is
 - **THEN** every agent in the run's tree runs on `openai/gpt-6-luna`, and none is offered a model to choose
 
 ### Requirement: Each allowed model was admitted by an evaluation
-A check that `npm test` runs SHALL fail unless every allowed model but the base names an evaluation in `evals/` whose summary isn't partial, ran every task, has that model on side a and the base on side b on the same build, and has no task whose pass-rate verdict is `worse`. It SHALL read only committed files.
+A check that `npm test` runs SHALL fail unless every allowed model but the base names an evaluation in `evals/` whose summary isn't partial, ran every task, has that model on side a and the base on side b on the same build, has at least 30 runs that didn't error for every task on each side, and has no task whose pass-rate verdict is `worse`. It SHALL read only committed files.
 
 #### Scenario: A model added without an evaluation
 - **WHEN** a model is added to the allowed list without naming an evaluation
@@ -80,4 +80,8 @@ A check that `npm test` runs SHALL fail unless every allowed model but the base 
 
 #### Scenario: A model worse on a task
 - **WHEN** a model's evaluation has a task whose verdict is `worse` than the base's
+- **THEN** `npm test` fails, naming the model and the task
+
+#### Scenario: An evaluation whose runs errored
+- **WHEN** a model's evaluation has a task with fewer than 30 runs that didn't error on either side
 - **THEN** `npm test` fails, naming the model and the task

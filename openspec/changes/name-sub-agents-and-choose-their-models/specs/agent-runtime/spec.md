@@ -102,7 +102,7 @@ A root's name SHALL be 1 to 32 characters of lowercase letters, digits and hyphe
 
 
 ### Requirement: A sub-agent has the name its parent gives
-An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no control characters, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
+An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no control or format characters (Unicode `Cc` and `Cf`), and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
 
 #### Scenario: No name
 - **WHEN** an agent that has `spawn` posts `{"grant": {"spawn": false}}`
@@ -114,6 +114,10 @@ An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surr
 
 #### Scenario: A line break
 - **WHEN** an agent's spawn names the sub-agent `Release\n2.3`
+- **THEN** it gets `400`, and no agent is created
+
+#### Scenario: A direction override
+- **WHEN** an agent's spawn names the sub-agent with U+202E in it
 - **THEN** it gets `400`, and no agent is created
 
 #### Scenario: Siblings share a name
@@ -147,7 +151,7 @@ The runtime SHALL keep a chosen model with the agent, fixed for its life and acr
 - **THEN** the root and the first sub-agent run on the new default, and the second on `openai/gpt-6.2-sol`
 
 ### Requirement: A root's tree is offered the models the owner gives
-The owner's spawn MAY carry `models`, a list of allowed models that holds `JEN_MODEL`, and SHALL get `400` when the list is empty, names a model that isn't allowed, or leaves out `JEN_MODEL`, creating nothing. The runtime SHALL keep it with the root, fixed for its life and across a runtime restart. Every agent in the root's tree SHALL be offered the root's models that are still allowed, or every allowed model when the root has none. An agent's spawn carrying `models` SHALL get `400`.
+The owner's spawn MAY carry `models`, a list of allowed models that holds `JEN_MODEL`, kept with the root for its life and across a runtime restart. Any other list, and `models` from an agent, SHALL get `400`. A root's tree SHALL be offered its models that are still allowed, every allowed model when it has none, and only `JEN_MODEL` when its models no longer hold it.
 
 #### Scenario: One model offered
 - **WHEN** the owner spawns a root with `models` `["openai/gpt-6-luna"]`, and the root spawns a sub-agent with `model` `openai/gpt-6.2-sol`

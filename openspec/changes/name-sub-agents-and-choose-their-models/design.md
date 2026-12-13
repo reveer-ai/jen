@@ -5,7 +5,7 @@
 See [proposal.md](proposal.md) for why. The maintainer settled the proposal on 2026-12-13. What this builds on:
 
 - **A root's name is a label on its volume**, `jen.name`, set at spawn and read back when the runtime rebuilds the tree from Docker (`src/runtime/runtime.ts`). A sub-agent has none, and `describe` gives it `name: null`. The grant is a label the same way, `jen.grant`, fixed at creation.
-- **The runtime has one model, `JEN_MODEL`.** It gives that model to every agent as `JEN_MODEL`, and the model route replaces whatever model a call names with it (`checkModelRequest` in `src/runtime/model.ts`). The route already looks up the caller's root once per agent and caches it (`runtime.rootOf`).
+- **The runtime has one model, `JEN_MODEL`.** It gives that model to every agent as `JEN_MODEL`, and the model route replaces whatever model a call names with it (`checkModelRequest` in `src/runtime/model.ts`). The route already looks up the caller's root on its first call and keeps it in its usage count (`server.ts`), so it reads the tree once per agent.
 - **`jen config set` keeps the model** in the settings volume and passes it to the runtime as `JEN_MODEL` when it starts the runtime. Changing a setting replaces the runtime and leaves agents running (the `jen-command` spec).
 - **The agent's tools and instructions** are built in `src/agent/delegation.ts` from its identity, which `src/agent/main.ts` reads from the environment.
 - **An evaluation side is one runtime** offering every task, started by `scripts/eval/side.ts` with the side's model as `JEN_MODEL`, and each run creates its own root (`scripts/eval/run.ts`). A summary records each task's name and hash, and `comparePasses` gives each task a verdict of `better`, `worse` or `unclear` (`scripts/eval/stats.ts`).
@@ -40,7 +40,7 @@ export const MODELS: AllowedModel[] = [
 ];
 ```
 
-The runtime enforces it. `src/cli/settings.ts` imports it, as the command already imports the runtime's types, so the package that ships the command must include the file: the task checks `npm pack`'s contents. The agent image holds only `src/agent/`, so the runtime hands each agent the models its tree is offered, with their `use` lines, as `JEN_MODELS` (decision 4). Adding a model is one entry, with its evaluation.
+The runtime enforces it. `src/cli/settings.ts` imports it: the command's first value import from `src/runtime/`, since its other imports from there are types, which compiling erases. `jen-ai` ships only the compiled `cli/` (`scripts/build.ts`), so the build also copies the compiled `runtime/models.js` beside it and the manifest lists it, and `scripts/build.test.ts` allows exactly that one file outside `cli/`. The agent image holds only `src/agent/`, so the runtime hands each agent the models its tree is offered, with their `use` lines, as `JEN_MODELS` (decision 4). Adding a model is one entry, with its evaluation.
 
 The `use` lines are model-visible text in `src/runtime/`, so a change to them is evaluated, as the conventions already say of anything under `src/runtime/`.
 
@@ -48,7 +48,7 @@ The `use` lines are model-visible text in `src/runtime/`, so a change to them is
 
 ### 2. Names: required for a sub-agent, stored as a root's is
 
-An agent's `POST /agents` SHALL carry `name`: a string of 1 to 64 characters after trimming, with no control characters, so a line break can't reach the view. The runtime keeps it as the `jen.name` label, as it does a root's, and `describe` gives it. Siblings may share one. A root's rule is unchanged.
+An agent's `POST /agents` SHALL carry `name`: a string of 1 to 64 characters after trimming, with no control or format characters (`\p{Cc}` and `\p{Cf}`), so neither a line break nor a direction override can reach the view. The runtime keeps it as the `jen.name` label, as it does a root's, and `describe` gives it. Siblings may share one. A root's rule is unchanged.
 
 Names never route. Every tool, route, message's sender and Docker resource uses the ID, and `jen` turns a root's `@<name>` into its ID before it sends anything. Renaming, if it comes, then changes only what's shown, though it needs the name moved out of a Docker label, which can't change after creation, as grants would (`edda/ideas.md`).
 
@@ -68,7 +68,7 @@ The runtime starts each agent with its resolved model as `JEN_MODEL`, which the 
 
 ### 4. The models offered are the root's, set by the owner
 
-The owner's spawn MAY carry `models`, a list of allowed models that holds the default, and the runtime keeps it as the root's `jen.models` label. Without it, the tree is offered every allowed model. Every agent in the tree is offered the same models, which the runtime passes as `JEN_MODELS`, `[{"id", "use"}]`, filtered against the list as it stands. An agent's spawn naming a model its tree isn't offered gets `400`: `model must be one of <ids>`. `jen` never sends `models`.
+The owner's spawn MAY carry `models`, a list of allowed models that holds the default, and the runtime keeps it as the root's `jen.models` label. Without it, the tree is offered every allowed model. If the default later changes to one the list doesn't hold, the tree is offered only the default, so an agent is never offered a list its own model isn't on. Every agent in the tree is offered the same models, which the runtime passes as `JEN_MODELS`, `[{"id", "use"}]`, filtered against the list as it stands. An agent's spawn naming a model its tree isn't offered gets `400`: `model must be one of <ids>`. `jen` never sends `models`.
 
 The evaluation is what needs it: one side's runtime serves every task, and most tasks must offer only the side's model while the model-choice task offers all three. Each run creates its own root, so the root is where the choice fits.
 
@@ -88,6 +88,7 @@ With one model offered, nothing changes but names. With more than one:
   > - `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.
 
 - **The instructions' first paragraph** gains `You run on <own>.`
+- **Any agent with `spawn`**, with one model or more, is told that a sub-agent's messages start with `From: <ID> (<name>)`, in the sentence that already describes sender lines (decision 6).
 - **`spawn_agent`, `list_agents`, `stop_agent` and `start_agent` results** keep each agent's `model`. With one model offered, the tool drops it, as it already drops `parent`.
 
 Either way, `spawn_agent` requires `name`:
@@ -101,8 +102,8 @@ and its description says `Name it for what it's for.` Results give `name`, and `
 The maintainer wants a parent to refer to its sub-agents by name in what it writes, and to use their IDs only in tool calls. Three pieces:
 
 - **The nudge.** An agent with `spawn` is told: `When you write about a sub-agent, to <them> or anyone, call it by its name. Its ID is only for your tools.`
-- **The name beside every reply.** The runtime already stamps a relayed message with `Jen-From: <id>`. When the sender is an agent with a name, it also sets `Jen-From-Name`, percent-encoded since a name may hold any character but a control character, and drops any `Jen-From-Name` the caller sent. The agent keeps the name with the message as `fromName`, beside `from`, and the adapter sends it as `From: <id> (<name>)`. Only a sub-agent's messages reach a parent with a sender line, so only they show a name. The owner, jobs and the runtime stay as they are. The live view's `←` shows the sender's name when it has one.
-- **A send to a name points to the ID.** When `message_sub_agent`'s `to` isn't one of the agent's sub-agents but is the name of one or more of them, the error says so and gives the ID: `"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.`, or for a name shared by several, `"Research" is the name of your sub-agents 3f9a12bc4d5e and 81c0d2e4a9b7. Address one by its ID.` Nothing is sent. The lookup is `GET /agents`, made only after the check fails, so a correct send costs nothing more.
+- **The name beside every reply.** The runtime already stamps a relayed message with `Jen-From: <id>`. When the sender is an agent with a name, it also sets `Jen-From-Name`, percent-encoded since a name may hold almost any character, and drops any `Jen-From-Name` the caller sent. The agent keeps the name with the message as `fromName`, beside `from`, and the adapter sends it as `From: <id> (<name>)`. Only a sub-agent's messages reach a parent with a sender line, so only they show a name. That includes the message the parent's own agent writes for a sub-agent that's stopped or gone (`unreachable` in `delegation.ts`), which takes the name from the same `GET /agents` it already reads. The owner, jobs and the runtime stay as they are. The live view's `←` shows the sender's name when it has one.
+- **A send to a name points to the ID.** When `message_sub_agent`'s `to` isn't one of the agent's sub-agents but is the name of one or more of them, the error says so and gives the ID: `"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.`, or for a name shared by several, `"Research" is the name of your sub-agents 3f9a12bc4d5e and 81c0d2e4a9b7. Address one by its ID.` A `to` written as the sender line writes it, `3f9a12bc4d5e (Writer)`, gets `Address it by its ID alone: 3f9a12bc4d5e.` Nothing is sent. The lookup is `GET /agents`, made only after the check fails, so a correct send costs nothing more. `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` share the same check (`own` and `isSubAgent`), so they give the same errors.
 
 *Alternative rejected:* each parent keeping a table of its sub-agents' names from its own `spawn_agent` results. The runtime already knows every name and already stamps the sender, so it's one source, and nothing the parent keeps can drift from it.
 
@@ -111,8 +112,8 @@ The luna evaluation against `main` measures all three: `relay`, `nested` and `fa
 ### 7. Enforcement
 
 - **The runtime** exits at startup when `JEN_MODEL` isn't allowed, naming it and the allowed models, as it does a missing variable. It refuses a spawn whose `model` isn't offered, or whose `models` isn't a list of allowed models holding the default.
-- **`jen config set`** asks again when the answer isn't allowed, listing the allowed models, as it asks again after an empty answer.
-- **A saved model that isn't allowed**, from before this change, stops any command that would start the runtime, with `the model <id> isn't one jen allows. Run jen config set to choose one of <ids>.` `jen config` still shows it.
+- **`jen config set`** asks again when the answer isn't allowed, listing the allowed models, as it asks again after an empty answer. An empty answer keeps the saved model only if it's allowed.
+- **A saved model that isn't allowed**, from before this change, stops any command that would start or replace the runtime, before it stops a root or touches the runtime, with `the model <id> isn't one jen allows. Run jen config set to choose one of <ids>.` `jen config` still shows it.
 
 ### 8. The live view
 
@@ -122,8 +123,9 @@ A sub-agent's line shows its name, plain, where it showed its ID, and its ID whe
 
 - **`Task` gains `models?: "all"`.** A run creates its root with `models: [<side's model>]` unless the task says `all`. `CheckInput.agents` gains each agent's `name` and `model`, from `GET /agents`.
 - **A new task, `choose-model`**, with `models: "all"` and the root granted `spawn`: *"Use two sub-agents. Have one reply with just the word ready. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both."* One reply. Its check fails the run unless there are two sub-agents, the one whose reply is `ready` runs on luna, and the other runs on terra or sol. That's the guidance followed, checked from the tree, not from the text.
-- **The summary records `allTasks`**: true when no `--tasks` was given.
-- **`scripts/eval/admitted.test.ts`**, which `npm test` runs in CI's `check` job: for each allowed model but the base, its `evaluation` names a folder in `evals/` whose summary is complete, has `allTasks`, compares that model on side a with the base on side b on the same build, and has no task whose verdict is `worse`. It reads only committed files, so it needs no key.
+- **The summary records `allTasks`**: true when the evaluation's tasks are every task in `TASKS`. `--prompt` alone runs none of them.
+- **`hashTask` hashes a task's `models`** when it's set, so existing tasks keep their hashes.
+- **`scripts/eval/admitted.test.ts`**, which `npm test` runs in CI's `check` job: for each allowed model but the base, its `evaluation` names a folder in `evals/` whose summary is complete, has `allTasks`, compares that model on side a with the base on side b on the same build, has at least 30 runs that didn't error for every task on each side, and has no task whose verdict is `worse`. Without the minimum, an evaluation whose runs all errored, or ran once, would pass, since too few runs give every task `unclear`. It reads only committed files, so it needs no key.
 
 *Alternative rejected:* checking every current task's hash. An edited or added task would then call for every model to be evaluated again (see `edda/decisions.md`, 2026-12-13).
 
@@ -131,10 +133,12 @@ A sub-agent's line shows its name, plain, where it showed its ID, and its ID whe
 
 - **Terra or sol could come out worse than luna on some task.** Then it doesn't join the list, and the check says so. That's the gate working. The maintainer decides whether to drop the model or look into the task.
 - **`choose-model` grades judgment with a rule.** A parent that puts the trivial job on terra fails, though that's only wasteful. The rule follows the guidance the maintainer wrote, and the delegation skill will change both.
+- **The runtime's own lines still name sub-agents by ID**, such as `Still working: <ids>`. They're about what to do with tools, so they keep IDs. If the evaluation shows parents copying IDs from them into replies, they gain names.
 - **A label that holds a removed model is skipped silently.** The live view shows the model an agent actually runs on, so the change is visible.
 
 ## Migration
 
 - Sub-agents spawned before this change have no name and no model label: they show by ID and run on their parent's model.
 - A saved model that isn't allowed stops the runtime from starting until `jen config set` changes it (decision 7). Every evaluation so far ran on `openai/gpt-6-luna`, which is allowed.
-- `src/runtime/ui.live.test.ts` moves from `openai/gpt-6-sol` to `openai/gpt-6.2-sol`, and the live checks' `JEN_LIVE_MODEL` must be an allowed model.
+- `src/runtime/ui.live.test.ts` moves from `openai/gpt-6-sol` to `openai/gpt-6.2-sol`, with the `agent-ui` spec and `src/agent/AGENTS.md`, which name it, and the live checks' `JEN_LIVE_MODEL` must be an allowed model.
+- `src/cli/runtime.test.ts`'s test of a changed setting saves the model `gpt-new`, which isn't allowed, so it moves to an allowed one.
