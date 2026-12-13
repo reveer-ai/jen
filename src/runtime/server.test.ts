@@ -30,7 +30,7 @@ const stores: Store[] = [];
 // Each agent's protocol, served in-process, by its container's name.
 const agents = new Map<string, string>();
 // What the runtime makes agents' model calls with.
-const modelSettings = { model: "runtime-model", apiKey: "sk-owner", baseURL: "https://provider.test/v1/" };
+const modelSettings = { apiKey: "sk-owner", baseURL: "https://provider.test/v1/" };
 // Each call the runtime sent the stub provider, and how the stub answers.
 interface Provided {
   url: string;
@@ -79,7 +79,8 @@ beforeEach(async () => {
     name: "jen",
     image: "jen",
     workspaceImage: "jen-workspace",
-    model: "m",
+    // The default, which a root runs on, and every agent no one chose a model for.
+    model: "runtime-model",
     maxDepth: 3,
     maxAgents: 10,
     agentURL: (container) => agents.get(container) ?? "http://127.0.0.1:1",
@@ -108,10 +109,11 @@ function call(path: string, init: RequestInit & { headers?: Record<string, strin
   return fetch(`${base}${path}`, { ...init, headers: { ...owner, ...init.headers } });
 }
 
-// The owner's spawns name the root, unless name says otherwise.
+// The owner's spawns name the root, and an agent's its sub-agent, unless name
+// says otherwise.
 let roots = 0;
-async function spawn(grant: unknown, headers: Record<string, string> = owner, name: unknown = headers === owner ? `root-${++roots}` : undefined) {
-  const res = await fetch(`${base}/agents`, { method: "POST", headers, body: JSON.stringify({ grant, name }) });
+async function spawn(grant: unknown, headers: Record<string, string> = owner, name: unknown = headers === owner ? `root-${++roots}` : "sub", extra: Record<string, unknown> = {}) {
+  const res = await fetch(`${base}/agents`, { method: "POST", headers, body: JSON.stringify({ grant, name, ...extra }) });
   return { res, body: await res.json() };
 }
 
@@ -130,12 +132,13 @@ async function serveAgent(id: string, turns: Item[][], wake?: string) {
 // Serves an agent that records each message it's sent, whatever its token,
 // and saves it with 202.
 async function recordingAgent(id: string) {
-  const received: { from?: string; auth?: string; body: string }[] = [];
+  const received: { from?: string; name?: string; auth?: string; body: string }[] = [];
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
-      received.push({ from: req.headers["jen-from"] as string | undefined, auth: req.headers.authorization, body });
+      const name = req.headers["jen-from-name"] as string | undefined;
+      received.push({ from: req.headers["jen-from"] as string | undefined, ...(name === undefined ? {} : { name }), auth: req.headers.authorization, body });
       res.writeHead(202).end();
     });
   });
@@ -212,16 +215,27 @@ for (const restart of [false, true]) {
 test("the owner spawns a named root agent", async () => {
   const { res, body } = await spawn({ spawn: true }, owner, "home");
   expect(res.status).toBe(201);
-  expect(body).toEqual({ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: false }, state: "running" });
+  expect(body).toEqual({ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: false }, model: "runtime-model", state: "running" });
   expect(await (await call(`/agents/${body.id}`)).json()).toMatchObject({ name: "home" });
   expect(await (await call("/agents")).json()).toEqual([body]);
 });
 
-test("an agent spawns a sub-agent with its own token, and it has no name", async () => {
+test("an agent spawns a sub-agent with its own token, named as it says, on its own model", async () => {
   const { body: root } = await spawn({ spawn: true });
-  const { res, body } = await spawn({ spawn: false }, as(tokenOf(root.id)));
+  const { res, body } = await spawn({ spawn: false }, as(tokenOf(root.id)), "Writer");
   expect(res.status).toBe(201);
-  expect(body).toMatchObject({ parent: root.id, name: null, grant: { spawn: false } });
+  expect(body).toMatchObject({ parent: root.id, name: "Writer", grant: { spawn: false }, model: "runtime-model" });
+});
+
+test("an agent's spawn chooses its sub-agent's model from the allowed ones", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  const { res, body } = await spawn({ spawn: false }, as(tokenOf(root.id)), "Designer", { model: "openai/gpt-6.2-sol" });
+  expect(res.status).toBe(201);
+  expect(body).toMatchObject({ name: "Designer", model: "openai/gpt-6.2-sol" });
+  const off = await spawn({ spawn: false }, as(tokenOf(root.id)), "Designer", { model: "openai/gpt-6-luna-pro" });
+  expect(off.res.status).toBe(400);
+  expect(off.body.error).toBe("model must be one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol");
+  expect(await runtime.list(null)).toHaveLength(2);
 });
 
 test("the owner's spawn without a name, or with a malformed one, gets 400", async () => {
@@ -242,10 +256,29 @@ test("the owner's spawn of a name in use gets 409", async () => {
   expect(await runtime.list(null)).toHaveLength(1);
 });
 
-test("an agent's spawn that names its sub-agent gets 400", async () => {
+test("an agent's spawn without a name, or with one that isn't a short line, gets 400", async () => {
   const { body: root } = await spawn({ spawn: true });
-  const { res } = await spawn({ spawn: false }, as(tokenOf(root.id)), "helper");
-  expect(res.status).toBe(400);
+  for (const name of [undefined, null, 7, "", " ", "a\nb", "a".repeat(65)]) {
+    const res = await fetch(`${base}/agents`, { method: "POST", headers: as(tokenOf(root.id)), body: JSON.stringify({ grant: { spawn: false }, name }) });
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error).toMatch(/name/);
+  }
+  expect(await runtime.list(null)).toHaveLength(1);
+});
+
+test("a model or models that isn't the right shape, or from the wrong caller, gets 400", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  const agent = as(tokenOf(root.id));
+  for (const [headers, name, extra] of [
+    [agent, "x", { model: 7 }],
+    [agent, "x", { models: ["openai/gpt-6-luna"] }],
+    [owner, "home", { model: "openai/gpt-6-luna" }],
+    [owner, "home", { models: "openai/gpt-6-luna" }],
+    [owner, "home", { models: [1] }],
+  ] as const) {
+    expect((await spawn({ spawn: true }, headers, name, extra)).res.status).toBe(400);
+  }
   expect(await runtime.list(null)).toHaveLength(1);
 });
 
@@ -382,17 +415,39 @@ test("the owner's message is relayed and saved, and the reply is on the agent's 
   ]);
 });
 
-test("a relayed message carries its true sender, whatever the caller claims, and its body unchanged", async () => {
-  const { body: root } = await spawn({ spawn: true });
+test("a relayed message carries its true sender and name, whatever the caller claims, and its body unchanged", async () => {
+  const { body: root } = await spawn({ spawn: true }, owner, "home");
   const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
   const received = await recordingAgent(child.id);
   const body = JSON.stringify({ text: "stop", extra: true });
-  await fetch(`${base}/agents/${child.id}/messages`, { method: "POST", headers: { ...as(tokenOf(root.id)), "Jen-From": "owner" }, body });
-  await call(`/agents/${child.id}/messages`, { method: "POST", headers: { "Jen-From": "runtime" }, body });
+  await fetch(`${base}/agents/${child.id}/messages`, { method: "POST", headers: { ...as(tokenOf(root.id)), "Jen-From": "owner", "Jen-From-Name": "owner" }, body });
+  await call(`/agents/${child.id}/messages`, { method: "POST", headers: { "Jen-From": "runtime", "Jen-From-Name": "runtime" }, body });
   expect(received).toEqual([
-    { from: root.id, auth: `Bearer ${tokenOf(child.id)}`, body },
+    { from: root.id, name: "home", auth: `Bearer ${tokenOf(child.id)}`, body },
     { from: "owner", auth: `Bearer ${tokenOf(child.id)}`, body },
   ]);
+});
+
+test("a named sub-agent's message carries its name percent-encoded, decoding back exactly", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  const name = "Équipe 2.3 👩‍💻 (données)";
+  const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)), name);
+  const received = await recordingAgent(root.id);
+  await fetch(`${base}/agents/${root.id}/messages`, { method: "POST", headers: as(tokenOf(child.id)), body: '{"text":"done"}' });
+  expect(received.map((m) => m.from)).toEqual([child.id]);
+  expect(received[0]!.name).toBe(encodeURIComponent(name));
+  expect(decodeURIComponent(received[0]!.name!)).toBe(name);
+});
+
+test("an agent with no name sends no name, and a forged one never reaches its child", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  // A sub-agent from before sub-agents had names, with a sub-agent of its own.
+  const { body: old } = await spawn({ spawn: true }, as(tokenOf(root.id)));
+  delete docker.volumes.get(`jen-agent-${old.id}`)!.labels["jen.name"];
+  const { body: child } = await spawn({ spawn: false }, as(tokenOf(old.id)));
+  const received = await recordingAgent(child.id);
+  await fetch(`${base}/agents/${child.id}/messages`, { method: "POST", headers: { ...as(tokenOf(old.id)), "Jen-From-Name": "owner" }, body: '{"text":"hi"}' });
+  expect(received).toEqual([{ from: old.id, auth: `Bearer ${tokenOf(child.id)}`, body: '{"text":"hi"}' }]);
 });
 
 test("a child messages its parent, but can't stop it", async () => {
@@ -979,6 +1034,14 @@ describe("POST /model/responses", () => {
     expect(provided[0]!.body).toEqual({ ...valid(), model: "runtime-model" });
   });
 
+  test("sends each call with the calling agent's own model, whatever it names", async () => {
+    const { body: root } = await spawn({ spawn: true });
+    const { body: sol } = await spawn({ spawn: false }, as(tokenOf(root.id)), "Designer", { model: "openai/gpt-6.2-sol" });
+    const { body: plain } = await spawn({ spawn: false }, as(tokenOf(root.id)), "Helper");
+    for (const id of [sol.id, plain.id, sol.id]) expect((await post(as(tokenOf(id)), { ...valid(), model: "openai/gpt-6-luna" })).status).toBe(200);
+    expect(provided.map((p) => p.body.model)).toEqual(["openai/gpt-6.2-sol", "runtime-model", "openai/gpt-6.2-sol"]);
+  });
+
   test("sends the checked body serialized again, not the agent's bytes", async () => {
     const { headers } = await agent();
     const raw = JSON.stringify(valid()).replace('"store":false', '"store":true, "store" :  false');
@@ -988,7 +1051,7 @@ describe("POST /model/responses", () => {
 
   test("goes to OpenAI's endpoint when no base URL is set", async () => {
     const { headers } = await agent();
-    const other = await listen(createRuntimeServer({ runtime, ownerToken, model: { model: "runtime-model", apiKey: "sk-owner" }, fetch: stubFetch }));
+    const other = await listen(createRuntimeServer({ runtime, ownerToken, model: { apiKey: "sk-owner" }, fetch: stubFetch }));
     expect((await fetch(`${other}/model/responses`, { method: "POST", headers, body: JSON.stringify(valid()) })).status).toBe(200);
     expect(provided[0]!.url).toBe("https://api.openai.com/v1/responses");
   });
@@ -1299,7 +1362,7 @@ describe("POST /model/responses", () => {
       await post(as(tokenOf(child.id)), valid());
       await vi.waitFor(async () => expect((await usage()).agents).toHaveLength(1));
       const listed = await (await fetch(`${base}/agents`, { headers: as(tokenOf(root.id)) })).json();
-      expect(listed).toEqual([{ id: child.id, parent: root.id, name: null, grant: { spawn: false, workspace: false }, state: "running" }]);
+      expect(listed).toEqual([{ id: child.id, parent: root.id, name: "sub", grant: { spawn: false, workspace: false }, model: "runtime-model", state: "running" }]);
     });
   });
 });

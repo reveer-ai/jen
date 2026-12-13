@@ -13,7 +13,7 @@ function tree(...roots: [Watched, Watched[]?][]): Tree {
   for (const [root, children] of roots) add(root, children);
   return { roots: () => roots.map(([r]) => r), children: (id) => all.get(id) ?? [] };
 }
-const agent = (a: Partial<Watched> & { id: string }): Watched => ({ parent: null, name: null, state: "running", working: false, ...a });
+const agent = (a: Partial<Watched> & { id: string }): Watched => ({ parent: null, name: null, model: "openai/gpt-6-luna", state: "running", working: false, ...a });
 const size = { columns: 100, rows: 30, now: NOW };
 
 test("each root, a blank line between, with the agents under it indented by depth", () => {
@@ -48,6 +48,31 @@ test("a stopped root is dimmed with nothing under it, and a stopped sub-agent do
   expect(lines.map(plain)).toEqual(["· @archive", "", "○ @home", "  ○ s3", "", "q leave"]);
   // A running root's name is bold.
   expect(lines[2]).toContain("\x1b[1m@home\x1b[0m");
+});
+
+test("a sub-agent shows its name plain, its model without the provider, dimmed, when it isn't its root's, and its ID without a name", () => {
+  const t = tree([
+    agent({ id: "h", name: "home" }),
+    [
+      agent({ id: "s1", parent: "h", name: "Release 2.3", model: "openai/gpt-6.2-sol" }),
+      agent({ id: "s2", parent: "h", name: "Notes" }),
+      agent({ id: "aaaaaaaaaaaa", parent: "h", name: null }),
+    ],
+  ]);
+  const lines = frame(t, size);
+  expect(lines.map(plain).slice(0, 4)).toEqual(["○ @home", "  ○ Release 2.3 gpt-6.2-sol", "  ○ Notes", "  ○ aaaaaaaaaaaa"]);
+  expect(lines[1]).toContain(" Release 2.3\x1b[2m gpt-6.2-sol\x1b[0m");
+  // A sub-agent's name isn't bold, as a root's is.
+  expect(lines[1]).not.toContain("\x1b[1m");
+});
+
+test("a sub-agent under a sub-agent on another model shows the model it runs on, against its root's", () => {
+  const lead = agent({ id: "s1", parent: "h", name: "Lead", model: "openai/gpt-6.1-terra" });
+  const t: Tree = {
+    roots: () => [agent({ id: "h", name: "home" })],
+    children: (id) => (id === "h" ? [lead] : id === "s1" ? [agent({ id: "s2", parent: "s1", name: "Helper", model: "openai/gpt-6.1-terra" })] : []),
+  };
+  expect(frame(t, size).map(plain).slice(0, 3)).toEqual(["○ @home", "  ○ Lead gpt-6.1-terra", "    ○ Helper gpt-6.1-terra"]);
 });
 
 test("a working agent has a cyan spinner and its time, dimmed; an idle one neither", () => {

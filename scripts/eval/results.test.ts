@@ -65,7 +65,7 @@ test("an interrupted evaluation's folder holds the runs that ended and a partial
   for (const r of ended) appendRun(dir, r);
   // Each run is on disk as soon as it's appended, before any summary.
   expect(readFileSync(join(dir, "runs.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
-  writeSummary(dir, summarize({ id: "abc123", command: "npm run eval -- --tasks direct", started: started.toISOString(), ended: started.toISOString(), partial: true, sides, tasks: [{ name: "direct", hash: "h" }], runs: ended }));
+  writeSummary(dir, summarize({ id: "abc123", command: "npm run eval -- --tasks direct", started: started.toISOString(), ended: started.toISOString(), partial: true, allTasks: false, sides, tasks: [{ name: "direct", hash: "h" }], runs: ended }));
   expect(readRuns(dir).map((r) => [r.side, r.outcome])).toEqual([
     ["a", "passed"],
     ["b", "failed"],
@@ -81,7 +81,7 @@ describe("a summary", () => {
       run("a", "files", "passed", { seconds: 40 }),
       run("a", "files", "errored", { error: "POST /agents answered 500: no" }),
     ];
-    const summary = summarize({ id: "x", command: "c", started: "s", ended: "e", partial: false, sides: [sides[0]!], tasks: [{ name: "files", hash: "h" }], runs });
+    const summary = summarize({ id: "x", command: "c", started: "s", ended: "e", partial: false, allTasks: false, sides: [sides[0]!], tasks: [{ name: "files", hash: "h" }], runs });
     expect(summary.results).toEqual([
       { task: "files", side: "a", runs: 3, passes: 2, errored: 1, interval: [expect.closeTo(0.2077, 3), expect.closeTo(0.9385, 3)], faults: { tool_error: 1, check: 1 }, median: { durationMs: 40_000, calls: 10, tokens: 1000 } },
     ]);
@@ -108,6 +108,7 @@ function twoSides(): Summary {
     started: "2026-11-23T09:05:00.000Z",
     ended: "2026-11-23T09:35:00.000Z",
     partial: false,
+    allTasks: false,
     sides,
     tasks: [
       { name: "delegation", hash: "h1" },
@@ -139,7 +140,7 @@ describe("the report", () => {
 
   test("of two sides that both have tokens compares them", () => {
     const runs = [run("a", "direct", "passed", { tokens: 3000 }), run("b", "direct", "passed", { tokens: 1000 })];
-    const text = report(summarize({ id: "x", command: "c", started: "s", ended: "e", partial: false, sides, tasks: [{ name: "direct", hash: "h" }], runs }));
+    const text = report(summarize({ id: "x", command: "c", started: "s", ended: "e", partial: false, allTasks: false, sides, tasks: [{ name: "direct", hash: "h" }], runs }));
     expect(text).toContain("| Calls, a | Tokens, a | Calls, b | Tokens, b | Tokens, a against b |");
     expect(text).toContain("| 30 | 3.0k | 10 | 1.0k | unclear ×3.00 |");
   });

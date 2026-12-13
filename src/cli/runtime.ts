@@ -9,6 +9,7 @@ import type { Machine } from "./machine.ts";
 import {
   alive,
   askSettings,
+  checkModel,
   IMAGE_KEYS,
   mask,
   MissingImage,
@@ -90,6 +91,13 @@ export async function ensureRuntime(ctx: Context): Promise<Api> {
     const api = running ? await connect(ctx) : await start(ctx);
     if (pulled) await removeOtherVersions(ctx);
     return api;
+  }
+
+  // A runtime that will be started or replaced needs a model jen allows, so
+  // that's checked before any root is stopped.
+  if (!running || runtime.image !== ids.runtimeImage) {
+    const settings = await readSettings(docker, names);
+    if (settings) checkModel(settings);
   }
 
   // Agents started from an image that has since changed are stopped, through
@@ -190,6 +198,7 @@ async function settingsOrAsk(ctx: Context): Promise<Settings> {
 export async function start(ctx: Context): Promise<Api> {
   const { docker, names } = ctx;
   const settings = await settingsOrAsk(ctx);
+  checkModel(settings);
   const container = runtimeContainer(names.name);
   // Whatever is left of it, such as a container that exited.
   const left = await docker.inspect(container);

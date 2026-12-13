@@ -135,6 +135,12 @@ export function credentials(options: Options, env: NodeJS.ProcessEnv): { apiKey:
   return { apiKey: env.JEN_LIVE_API_KEY, ...(env.JEN_LIVE_BASE_URL ? { baseURL: env.JEN_LIVE_BASE_URL } : {}) };
 }
 
+// Whether the tasks are every task in TASKS, as a model's admission needs
+// (scripts/eval/admitted.test.ts). A prompt alone runs none of them.
+export function allTasks(tasks: readonly Task[]): boolean {
+  return TASKS.every((t) => tasks.includes(t));
+}
+
 // The order runs start in: round by round, each task in turn, each side in
 // turn, so the sides alternate and both span the same minutes.
 export function queue<T>(tasks: T[], sides: string[], runs: number): { side: string; task: T; index: number }[] {
@@ -181,7 +187,7 @@ async function evaluate(argv: string[], options: Options, { apiKey, baseURL }: {
   const tasks = options.tasks.map((t) => ({ name: t.name, hash: hashTask(t) }));
   const finish = (partial: boolean) => {
     if (dir === undefined) return;
-    const summary = summarize({ id, command: `npm run eval -- ${argv.map(quote).join(" ")}`, started: started.toISOString(), ended: new Date().toISOString(), partial, sides: described, tasks, runs });
+    const summary = summarize({ id, command: `npm run eval -- ${argv.map(quote).join(" ")}`, started: started.toISOString(), ended: new Date().toISOString(), partial, allTasks: allTasks(options.tasks), sides: described, tasks, runs });
     writeSummary(dir, summary);
     process.stdout.write(`\n${report(summary)}\nResults: ${dir}\n`);
   };
@@ -211,7 +217,7 @@ async function evaluate(argv: string[], options: Options, { apiKey, baseURL }: {
       const { name, api } = apis.get(side)!;
       const n = (roots.get(side) ?? 0) + 1;
       roots.set(side, n);
-      const run: Run = await runTask({ api, runtime: name, task, name: `run-${n}`, signal: abort.signal });
+      const run: Run = await runTask({ api, runtime: name, task, model: sides.find((s) => s.side === side)!.model, name: `run-${n}`, signal: abort.signal });
       const record: RunRecord = { side, hash: hashTask(task), index, ...run };
       runs.push(record);
       appendRun(dir!, record);

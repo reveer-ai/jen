@@ -5,7 +5,9 @@
 //   npm run build -- platform <x.y.z> <machine> <out>
 //
 // jen-ai holds src/cli/ compiled to JavaScript, with the version written into
-// cli/release.js, a package.json of its own, README.md, LICENSE and NOTICE.
+// cli/release.js, and beside it runtime/models.js, the allowed models, the one
+// file of src/runtime/ the command imports a value from, with a package.json
+// of its own, README.md, LICENSE and NOTICE.
 // The platform package is built from a folder laid out as npm run
 // build:machine lays out dist/machine/. The repo's package.json stays
 // private, so only these folders can be published.
@@ -41,7 +43,7 @@ export function manifest(version: string) {
     version: checkVersion(version),
     type: "module",
     bin: { jen: "cli/jen.js" },
-    files: ["cli", "NOTICE"],
+    files: ["cli", "runtime/models.js", "NOTICE"],
     engines: { node: ">=26" },
     optionalDependencies: { [PLATFORM_PACKAGE]: version },
     repository: REPOSITORY,
@@ -70,13 +72,16 @@ export const releaseModule = (version: string) => `// The release this command i
 export function build(version: string, out = join(ROOT, "dist")): void {
   checkVersion(version);
   // tsc also writes the files of src/runtime/ and src/agent/ that src/cli/
-  // imports only types from, so it compiles elsewhere and only cli/ is kept.
+  // imports only types from, so it compiles elsewhere and only cli/ is kept,
+  // with the allowed models it imports.
   const compiled = mkdtempSync(join(tmpdir(), "jen-build-"));
   try {
     const tsc = spawnSync(join(ROOT, "node_modules", ".bin", "tsc"), ["-p", join(ROOT, "tsconfig.build.json"), "--outDir", compiled], { encoding: "utf8" });
     if (tsc.status !== 0) throw new Error(`tsc failed:\n${tsc.stdout}${tsc.stderr}${tsc.error?.message ?? ""}`);
     if (existsSync(out)) for (const entry of readdirSync(out)) if (entry !== "machine") rmSync(join(out, entry), { recursive: true, force: true });
     cpSync(join(compiled, "cli"), join(out, "cli"), { recursive: true });
+    mkdirSync(join(out, "runtime"));
+    copyFileSync(join(compiled, "runtime", "models.js"), join(out, "runtime", "models.js"));
   } finally {
     rmSync(compiled, { recursive: true, force: true });
   }

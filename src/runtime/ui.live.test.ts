@@ -1,5 +1,5 @@
 // The UI check: the whole path from a browser to an agent's UI and back, on
-// Sol (openai/gpt-6-sol), against a runtime of its own. A root with
+// Sol (openai/gpt-6.2-sol), against a runtime of its own. A root with
 // workspace is spawned and its page opened in headless Chromium, through the
 // runtime's relay as the owner opens it. The check types a task in the
 // textbox asking for a UI with a button that asks the agent, clicks that
@@ -19,7 +19,7 @@ import type { Item } from "../agent/model/port.ts";
 
 const apiKey = process.env.JEN_LIVE_API_KEY;
 const baseURL = process.env.JEN_LIVE_BASE_URL;
-const SOL = "openai/gpt-6-sol";
+const SOL = "openai/gpt-6.2-sol";
 // How long the agent may take to publish.
 const PUBLISH_MS = 300_000;
 

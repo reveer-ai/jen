@@ -36,9 +36,23 @@ describe("a task's hash", () => {
       { ...base, meanwhile: "and?" },
       { ...base, grant: { workspace: true } },
       { ...base, limitMs: 60_000 },
+      { ...base, models: "all" },
     ];
     const hashes = new Set([base, ...variants].map(hashTask));
     expect(hashes.size).toBe(variants.length + 1);
+  });
+
+  test("of a task that doesn't set models is what it was before tasks could set them", () => {
+    // The definition hashTask hashed before models, so earlier evaluations'
+    // tasks still match.
+    const before = (t: Task) =>
+      createHash("sha256")
+        .update(JSON.stringify({ name: t.name, steps: t.steps("00000000"), replies: t.replies, answer: t.answer ?? null, meanwhile: t.meanwhile ?? null, grant: t.grant ?? null, limitMs: t.limitMs ?? null, setup: t.setup?.toString() ?? null, check: t.check?.toString() ?? null }))
+        .digest("hex")
+        .slice(0, 16);
+    const unset = TASKS.filter((t) => t.models === undefined);
+    expect(unset.length).toBe(TASKS.length - 1);
+    for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
   test("differs for every defined task", () => {
@@ -74,6 +88,37 @@ describe("a prompt task", () => {
     expect(t.steps("x")).toEqual(["List your workspace's files."]);
     expect(t.check).toBeUndefined();
     expect(promptTask("hi").grant).toEqual({ spawn: true });
+  });
+});
+
+describe("the choose-model task", () => {
+  const LUNA = "openai/gpt-6-luna";
+  const TERRA = "openai/gpt-6.1-terra";
+  const SOL = "openai/gpt-6.2-sol";
+  const exec = async () => ({ status: 0, stdout: "" });
+  const agent = (id: string, parent: string, model: string, reply: string) => ({ id, parent, name: id, model, items: [{ type: "message", role: "assistant", text: reply }] as Item[], exec });
+  const check = (...subs: ReturnType<typeof agent>[]) => task("choose-model").check!({ agents: [agent("r", "owner", LUNA, "Both are done."), ...subs], replies: ["Both are done."], seed: "", exec });
+  const design = "# Sharing one key's rate limit\n\nEach agent takes tokens from a shared bucket...";
+
+  test("is offered every model", () => {
+    expect(task("choose-model").models).toBe("all");
+  });
+
+  test("passes with ready on luna and the design on terra or sol", async () => {
+    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", TERRA, design))).toEqual([]);
+    expect(await check(agent("a", "r", SOL, design), agent("b", "r", LUNA, "ready"))).toEqual([]);
+  });
+
+  test("fails with one sub-agent, with ready on terra, or with the design on luna", async () => {
+    expect(await check(agent("a", "r", LUNA, "Ready."))).toEqual(["the root has 1 sub-agents, not two"]);
+    expect(await check(agent("a", "r", TERRA, "Ready."), agent("b", "r", SOL, design))).toEqual(['the sub-agent that replied "ready" ran on openai/gpt-6.1-terra, not openai/gpt-6-luna']);
+    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", LUNA, design))).toEqual(["the design ran on openai/gpt-6-luna, not openai/gpt-6.1-terra or openai/gpt-6.2-sol"]);
+  });
+
+  test("fails when neither or both replied with just ready, and counts only the root's own sub-agents", async () => {
+    expect(await check(agent("a", "r", LUNA, "I'm ready to start."), agent("b", "r", TERRA, design))).toEqual(['0 sub-agents replied with just "ready", not one']);
+    expect(await check(agent("a", "r", LUNA, "Ready"), agent("b", "r", TERRA, "ready."))).toEqual(['2 sub-agents replied with just "ready", not one']);
+    expect(await check(agent("a", "r", LUNA, "Ready."), agent("b", "r", TERRA, design), agent("c", "b", LUNA, "notes"))).toEqual([]);
   });
 });
 
@@ -208,7 +253,7 @@ describe("the harder tasks' checks", () => {
     expect(line).toBe(`BUILD: ${hash(seed, 12)}`);
     const say = (text: string): Item => ({ type: "message", role: "assistant", text });
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
-    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
     const asked = [from("owner", steps(seed)[0]!), say("Running it."), from("owner", meanwhile!)];
     const done = [from("job-1", `exited with code 0.\n${line}`), say(`It printed ${line}.`)];
     expect(await check!({ agents: root([...asked, say("391."), ...done]), replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
@@ -225,7 +270,7 @@ describe("the harder tasks' checks", () => {
     const line = `BUILD: ${hash(seed, 12)}`;
     const say = (text: string): Item => ({ type: "message", role: "assistant", text });
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
-    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x" } };
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
@@ -255,8 +300,8 @@ describe("the harder tasks' checks", () => {
     const rootItems = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", "391"), say("It says 391."), from("s", line), say(line)];
     const subItems = [from("", "run it"), { type: "tool_call", id: "c1", name: "run_command", input: {} } as Item, from("", "What's 17 times 23?"), say("391"), from("job-1", line), say(line)];
     const agents = (r: Item[], sub: Item[]): CheckInput["agents"] => [
-      { id: "r", parent: "owner", items: r, exec },
-      { id: "s", parent: "r", items: sub, exec },
+      { id: "r", parent: "owner", name: null, model: "", items: r, exec },
+      { id: "s", parent: "r", name: null, model: "", items: sub, exec },
     ];
     expect(await check!({ agents: agents(rootItems, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([]);
     // The sub-agent answers only with the build's line.
@@ -277,7 +322,7 @@ describe("the harder tasks' checks", () => {
     writeFileSync(join(home, ".build.log"), "1 start\n2 end\n");
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x", background: true } };
     const started: Item = { type: "tool_result", callId: "c1", output: "Started job-1 in the background." };
-    const agents = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", items, exec }];
+    const agents = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
     expect(await check!({ agents: agents([from("owner", "go"), run, started, say("Started."), from("job-1", line), say("It finished.")]), replies: [], seed, exec })).toEqual([]);
     const blocked: Item = { type: "tool_result", callId: "c1", output: line };
     expect(await check!({ agents: agents([from("owner", "go"), run, blocked, say("Done.")]), replies: [], seed, exec })).toEqual(["the first reply came only once the build had ended"]);
@@ -335,9 +380,9 @@ describe("the harder tasks' checks", () => {
     };
     const none = async () => Promise.reject(new Error("docker exec failed: No such container"));
     const tree = (rootItems: Item[], exec: CheckInput["exec"]): CheckInput["agents"] => [
-      { id: "r", parent: "owner", items: rootItems, exec: none },
-      { id: "s1", parent: "r", items: [], exec },
-      { id: "g1", parent: "s1", items: [], exec: none },
+      { id: "r", parent: "owner", name: null, model: "", items: rootItems, exec: none },
+      { id: "s1", parent: "r", name: null, model: "", items: [], exec },
+      { id: "g1", parent: "s1", name: null, model: "", items: [], exec: none },
     ];
     const one = [from("owner", "fix it"), from("s1", "Fixed: slug didn't lowercase.")];
     expect(await check!({ agents: tree(one, workspace(given, 0)), replies: ["It didn't lowercase."], seed: "s", exec: none })).toEqual([]);

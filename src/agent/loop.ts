@@ -447,10 +447,15 @@ export class Agent extends EventEmitter {
     return this.#o.wait === true && call.name === WAIT.name;
   }
 
-  // The conversation as the model sees it: the parent's messages have no sender.
+  // The conversation as the model sees it: the parent's messages have no
+  // sender, and so no sender's name.
   #forModel(items: Item[]): Item[] {
     const { parent } = this.#o;
-    return items.map((item) => (item.type === "message" && item.role === "user" && item.from === parent ? { ...item, from: "" } : item));
+    return items.map((item) => {
+      if (!(item.type === "message" && item.role === "user" && item.from === parent)) return item;
+      const { fromName: _name, ...rest } = item;
+      return { ...rest, from: "" };
+    });
   }
 
   async #giveUp(error: string) {

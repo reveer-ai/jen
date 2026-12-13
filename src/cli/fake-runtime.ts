@@ -4,7 +4,11 @@
 // later step's items followed by synced. It pages a conversation as an agent
 // does, for any agent: the real runtime starts a reader for a stopped one. It
 // runs no agent and no model, and answers only what a test scripts: the command's live check
-// (jen.live.test.ts) runs the real runtime.
+// (jen.live.test.ts) runs the real runtime. Agents carry a name and a model
+// as the real runtime describes them, but only as given: a test sets a
+// sub-agent's name and model when it adds one, and nothing resolves a model
+// up the tree or checks it against the allowed ones, as the runtime does
+// (src/runtime/runtime.test.ts). Only the owner spawns here, so only roots.
 
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -13,6 +17,8 @@ import type { Item } from "../agent/model/port.ts";
 import type { Agent, Grant } from "../runtime/runtime.ts";
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// The model a root runs on here, and every agent added without one.
+export const DEFAULT_MODEL = "openai/gpt-6-luna";
 
 export class FakeRuntime {
   token: string;
@@ -61,9 +67,9 @@ export class FakeRuntime {
     this.#server = undefined;
   }
 
-  // Adds an agent directly.
+  // Adds an agent directly, on DEFAULT_MODEL unless given another.
   add(agent: Partial<Agent> & { name?: string | null } = {}): Agent {
-    const added: Agent = { id: randomBytes(6).toString("hex"), parent: null, name: null, grant: { spawn: true, workspace: true }, state: "running", ...agent };
+    const added: Agent = { id: randomBytes(6).toString("hex"), parent: null, name: null, grant: { spawn: true, workspace: true }, model: DEFAULT_MODEL, state: "running", ...agent };
     this.agents.set(added.id, added);
     this.conversations.set(added.id, []);
     return added;

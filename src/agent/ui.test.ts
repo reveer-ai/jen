@@ -6,7 +6,7 @@ import { RuntimeRefusal, type Identity, type RuntimeClient } from "./delegation.
 import { openStore, type Store } from "./store.ts";
 import { ENTRY, MAX_UI, uiTools } from "./ui.ts";
 
-const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true } };
+const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
 const signal = new AbortController().signal;
 
 // A runtime whose workspace holds files, and that records each path read. It

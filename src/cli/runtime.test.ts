@@ -38,7 +38,7 @@ describe("ensureRuntime", () => {
       "jen-runtime",
     ]);
     expect(run!.options.secrets).toEqual({ JEN_OWNER_TOKEN: SETTINGS.ownerToken, JEN_API_KEY: SETTINGS.apiKey });
-    expect(run!.options.env).toMatchObject({ JEN_MODEL: "gpt-x", JEN_BASE_URL: "https://api.test/v1", JEN_RUNTIME_NAME: "jen", JEN_AGENT_IMAGE: "jen-agent", JEN_WORKSPACE_IMAGE: "jen-workspace" });
+    expect(run!.options.env).toMatchObject({ JEN_MODEL: "openai/gpt-6-luna", JEN_BASE_URL: "https://api.test/v1", JEN_RUNTIME_NAME: "jen", JEN_AGENT_IMAGE: "jen-agent", JEN_WORKSPACE_IMAGE: "jen-workspace" });
     expect(client.base).toBe(`http://127.0.0.1:${api.port}`);
     expect(docker.settings().port).toBe(api.port);
     expect(docker.find("jen-runtime")!.state).toBe("running");
@@ -107,10 +107,10 @@ describe("ensureRuntime", () => {
   });
 
   test("with no settings and a terminal, it asks, saves them and starts", async () => {
-    const { docker, ctx, asked } = await setup({ settings: null, answers: ["gpt-z", "https://z.test/v1", "sk-z-123456789"] });
+    const { docker, ctx, asked } = await setup({ settings: null, answers: ["openai/gpt-6.2-sol", "https://z.test/v1", "sk-z-123456789"] });
     await ensureRuntime(ctx);
     expect(asked).toHaveLength(3);
-    expect(docker.settings()).toMatchObject({ model: "gpt-z", apiKey: "sk-z-123456789", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(docker.settings()).toMatchObject({ model: "openai/gpt-6.2-sol", apiKey: "sk-z-123456789", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(docker.volumes_.get("jen-settings")!.labels).toEqual({ "jen.runtime": "jen", "jen.settings": "" });
   });
 
@@ -186,6 +186,43 @@ describe("a new image", () => {
     expect(docker.find("jen-runtime")!.image).toBe(id);
     expect(api.agents.get(home.id)!.state).toBe("stopped");
     expect(err).toEqual(["stopped 1 root agent and everything under it. Each starts again at its next message."]);
+  });
+
+  const unallowed = "the model openai/gpt-6-sol isn't one jen allows. Run jen config set to choose one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol.";
+  const saveModel = (docker: Awaited<ReturnType<typeof harness>>["docker"], model: string) => {
+    const files = docker.volumes_.get("jen-settings")!.files;
+    files.set("settings.json", JSON.stringify({ ...JSON.parse(files.get("settings.json")!), model }));
+  };
+
+  test("a saved model jen doesn't allow is refused, naming the allowed models, and no runtime is started", async () => {
+    const { docker, ctx } = await setup({ settings: { ...SETTINGS, model: "openai/gpt-6-sol" } });
+    const error = await ensureRuntime(ctx).catch((e) => e);
+    expect(error).toBeInstanceOf(Refusal);
+    expect(error.message).toBe(unallowed);
+    expect(runtimeRuns(docker)).toEqual([]);
+    expect(docker.find("jen-runtime")).toBeUndefined();
+  });
+
+  test("an upgrade with a saved model jen doesn't allow is refused before it stops a root, leaving the old runtime running", async () => {
+    const { docker, ctx, api } = await setup();
+    await ensureRuntime(ctx);
+    const home = api.add({ name: "home" });
+    const old = docker.find("jen-runtime")!;
+    saveModel(docker, "openai/gpt-6-sol");
+    docker.build("jen-runtime");
+    const error = await ensureRuntime(ctx).catch((e) => e);
+    expect(error.message).toBe(unallowed);
+    expect(api.agents.get(home.id)!.state).toBe("running");
+    expect(api.requests.filter((r) => r.endsWith("/stop"))).toEqual([]);
+    expect(docker.find("jen-runtime")).toBe(old);
+    expect(old.state).toBe("running");
+  });
+
+  test("a runtime already running on its image is used, whatever model was saved since", async () => {
+    const { docker, ctx } = await setup();
+    await ensureRuntime(ctx);
+    saveModel(docker, "openai/gpt-6-sol");
+    await expect(ensureRuntime(ctx)).resolves.toBeDefined();
   });
 
   test("a new runtime image with no root running replaces the runtime, saying nothing", async () => {
@@ -334,10 +371,16 @@ describe("an installed jen's images", () => {
 });
 
 describe("jen config", () => {
+  test("still shows a saved model jen doesn't allow", async () => {
+    const { ctx, out } = await setup({ settings: { ...SETTINGS, model: "openai/gpt-6-sol" }, interactive: false });
+    await showConfig(ctx);
+    expect(out[0]).toBe("model      openai/gpt-6-sol");
+  });
+
   test("shows the model, the base URL, the key's last four characters and no more, and the version, asking nothing", async () => {
     const { docker, ctx, out, asked } = await setup({ interactive: false, version: "0.3.0" });
     await showConfig(ctx);
-    expect(out).toEqual(["model      gpt-x", "base URL   https://api.test/v1", "model key  …6789", "version    0.3.0"]);
+    expect(out).toEqual(["model      openai/gpt-6-luna", "base URL   https://api.test/v1", "model key  …6789", "version    0.3.0"]);
     expect(out.join("\n")).not.toContain(SETTINGS.apiKey.slice(0, -4));
     expect(asked).toEqual([]);
     expect(runtimeRuns(docker)).toEqual([]);
@@ -361,19 +404,19 @@ describe("jen config", () => {
 
 describe("jen config set", () => {
   test("first settings are saved in a labelled volume with an owner token", async () => {
-    const { docker, ctx, err } = await setup({ settings: null, answers: ["gpt-y", "https://y.test/v1", "sk-y-123456789"] });
+    const { docker, ctx, err } = await setup({ settings: null, answers: ["openai/gpt-6.1-terra", "https://y.test/v1", "sk-y-123456789"] });
     await setConfig(ctx);
     // A blank line between the answers and what follows.
     expect(err).toEqual([""]);
     expect(docker.volumes_.get("jen-settings")!.labels).toEqual({ "jen.runtime": "jen", "jen.settings": "" });
-    expect(docker.settings()).toEqual({ model: "gpt-y", baseURL: "https://y.test/v1", apiKey: "sk-y-123456789", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(docker.settings()).toEqual({ model: "openai/gpt-6.1-terra", baseURL: "https://y.test/v1", apiKey: "sk-y-123456789", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(runtimeRuns(docker)).toEqual([]);
   });
 
   test("an empty key keeps the key and the token", async () => {
-    const { docker, ctx } = await setup({ answers: ["gpt-new", "", ""] });
+    const { docker, ctx } = await setup({ answers: ["openai/gpt-6.2-sol", "", ""] });
     await setConfig(ctx);
-    expect(docker.settings()).toEqual({ ...SETTINGS, model: "gpt-new" });
+    expect(docker.settings()).toEqual({ ...SETTINGS, model: "openai/gpt-6.2-sol" });
   });
 
   test("without a terminal it fails, and the settings are unchanged", async () => {
@@ -390,14 +433,14 @@ describe("jen config set", () => {
   });
 
   test("a running runtime is replaced with one that has the new settings, and no agent is stopped", async () => {
-    const { docker, ctx, api } = await setup({ answers: ["gpt-new", "", ""] });
+    const { docker, ctx, api } = await setup({ answers: ["openai/gpt-6.2-sol", "", ""] });
     await ensureRuntime(ctx);
     const home = api.add({ name: "home" });
     const before = docker.find("jen-runtime")!.id;
     await setConfig(ctx);
     const after = docker.find("jen-runtime")!;
     expect(after.id).not.toBe(before);
-    expect(after.env).toContain("JEN_MODEL=gpt-new");
+    expect(after.env).toContain("JEN_MODEL=openai/gpt-6.2-sol");
     expect(api.requests.filter((r) => r.includes("/stop"))).toEqual([]);
     expect(api.agents.get(home.id)!.state).toBe("running");
   });

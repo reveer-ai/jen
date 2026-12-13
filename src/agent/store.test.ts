@@ -432,7 +432,49 @@ describe("a store made by an earlier jen is brought up to date", () => {
     old.close();
     const store = openStore(path);
     store.accept({ from: "owner", text: "after" });
-    expect(store.inbox()).toEqual([{ from: "owner", text: "from before" }, { from: "owner", text: "after" }]);
+    store.accept({ from: "a1", fromName: "Writer", text: "named" });
+    expect(store.inbox()).toEqual([{ from: "owner", text: "from before" }, { from: "owner", text: "after" }, { from: "a1", fromName: "Writer", text: "named" }]);
+    store.deliver(undefined, () => "");
+    store.close();
+    expect(openStore(path).load()).toEqual([
+      { type: "message", role: "user", from: "owner", text: "from before" },
+      { type: "message", role: "user", from: "owner", text: "after" },
+      { type: "message", role: "user", from: "a1", fromName: "Writer", text: "named" },
+    ]);
+  });
+
+  test("a store from before senders' names gains the column, and the name survives a reopen", () => {
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO inbox (sender, text) VALUES ('a1', 'from before');
+    `);
+    old.close();
+    let store = openStore(path);
+    store.accept({ from: "a2", fromName: "Release 2.3", text: "after", working: true });
+    store.close();
+    store = openStore(path);
+    expect(store.inbox()).toEqual([{ from: "a1", text: "from before" }, { from: "a2", fromName: "Release 2.3", text: "after", working: true }]);
+    store.answerWait("w1", undefined, () => "arrived", () => "");
+    expect(store.load()).toEqual([
+      { type: "tool_result", callId: "w1", output: "arrived" },
+      { type: "message", role: "user", from: "a1", text: "from before" },
+      { type: "message", role: "user", from: "a2", fromName: "Release 2.3", text: "after" },
+    ]);
+    store.close();
+  });
+
+  test("the earlier jen's store still takes jobs and replies", () => {
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, urgent INTEGER NOT NULL);
+      CREATE TABLE owed (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
+      CREATE TABLE outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL);
+      INSERT INTO owed (id) VALUES ('a1');
+      INSERT INTO outbox (text) VALUES ('unsent');
+    `);
+    old.close();
+    const store = openStore(path);
     expect(store.startJob("npm test")).toBe("job-1");
     expect(store.owed()).toEqual([{ id: "a1" }, { id: "job-1", label: "npm test" }]);
     store.endTurn([assistant("Running.")], "Running.");

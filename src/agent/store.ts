@@ -6,6 +6,8 @@ import type { Item } from "./model/port.ts";
 // stays outstanding.
 export interface Inbound {
   from: string;
+  // The sending agent's name, when it has one.
+  fromName?: string;
   text: string;
   working?: true;
 }
@@ -148,7 +150,7 @@ export function openStore(path: string): Store {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS items (seq INTEGER PRIMARY KEY, item TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0, sender_name TEXT);
     CREATE TABLE IF NOT EXISTS wakes (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS reported_working (one INTEGER PRIMARY KEY CHECK (one = 1));
@@ -162,6 +164,7 @@ export function openStore(path: string): Store {
   if (columns("inbox").includes("urgent")) db.exec("ALTER TABLE inbox DROP COLUMN urgent");
   // Replies gained whether their sender is still working.
   if (!columns("inbox").includes("working")) db.exec("ALTER TABLE inbox ADD COLUMN working INTEGER NOT NULL DEFAULT 0");
+  if (!columns("inbox").includes("sender_name")) db.exec("ALTER TABLE inbox ADD COLUMN sender_name TEXT");
   if (!columns("outbox").includes("working")) db.exec("ALTER TABLE outbox ADD COLUMN working INTEGER NOT NULL DEFAULT 0");
   if (!columns("owed").includes("label")) db.exec("ALTER TABLE owed ADD COLUMN label TEXT");
   if (!columns("owed").includes("call")) db.exec("ALTER TABLE owed ADD COLUMN call TEXT");
@@ -170,8 +173,8 @@ export function openStore(path: string): Store {
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
   const selectBefore = db.prepare("SELECT seq, item FROM items WHERE seq < ? ORDER BY seq DESC LIMIT ?");
   const insert = db.prepare("INSERT INTO items (item) VALUES (?)");
-  const selectInbox = db.prepare("SELECT sender, text, working FROM inbox ORDER BY seq");
-  const insertInbox = db.prepare("INSERT INTO inbox (sender, text, working) VALUES (?, ?, ?)");
+  const selectInbox = db.prepare("SELECT sender, sender_name, text, working FROM inbox ORDER BY seq");
+  const insertInbox = db.prepare("INSERT INTO inbox (sender, sender_name, text, working) VALUES (?, ?, ?, ?)");
   const clearInbox = db.prepare("DELETE FROM inbox");
   const clearEmpty = db.prepare("DELETE FROM inbox WHERE text = ''");
   const selectOutbox = db.prepare("SELECT seq, text, working FROM outbox ORDER BY seq");
@@ -215,6 +218,7 @@ export function openStore(path: string): Store {
   const inbox = () =>
     selectInbox.all().map((row): Inbound => {
       const m: Inbound = { from: row.sender as string, text: row.text as string };
+      if (row.sender_name !== null) m.fromName = row.sender_name as string;
       if (row.working) m.working = true;
       return m;
     });
@@ -237,6 +241,9 @@ export function openStore(path: string): Store {
     return call;
   };
   const saveItem = (item: Item) => insert.run(JSON.stringify(item));
+  // A delivered message as the conversation keeps it, with its sender's name
+  // when it has one.
+  const received = ({ from, fromName, text }: Inbound): Item => (fromName === undefined ? { type: "message", role: "user", from, text } : { type: "message", role: "user", from, fromName, text });
   const withSeq = (row: Record<string, unknown>) => ({ seq: row.seq as number, item: JSON.parse(row.item as string) as Item });
   // Records a reply owed when messages hold a non-empty one from the parent.
   const owing = (messages: Inbound[], parent: string | undefined) => {
@@ -263,9 +270,9 @@ export function openStore(path: string): Store {
         clearEmpty.run();
       });
     },
-    accept({ from, text, working }, wake, discard = false) {
+    accept({ from, fromName, text, working }, wake, discard = false) {
       transaction(() => {
-        if (!discard) insertInbox.run(from, text, working ? 1 : 0);
+        if (!discard) insertInbox.run(from, fromName ?? null, text, working ? 1 : 0);
         if (wake !== undefined) insertWake.run(wake);
         if (text === "" && !working) deleteOwed.run(from);
       });
@@ -276,9 +283,8 @@ export function openStore(path: string): Store {
         const messages = inbox();
         if (!messages.some((m) => m.text !== "")) return 0;
         for (const message of messages) {
-          const { from, text } = message;
-          saveItem({ type: "message", role: "user", from, text });
-          if (endsDebtOnDelivery(message)) deleteOwed.run(from);
+          saveItem(received(message));
+          if (endsDebtOnDelivery(message)) deleteOwed.run(message.from);
         }
         owing(messages, parent);
         clearInbox.run();
@@ -294,7 +300,7 @@ export function openStore(path: string): Store {
         for (const m of messages) if (endsDebtOnDelivery(m)) deleteOwed.run(m.from);
         const outstanding = owed();
         saveItem({ type: "tool_result", callId, output: render(messages, outstanding) });
-        for (const { from, text } of messages) saveItem({ type: "message", role: "user", from, text });
+        for (const message of messages) saveItem(received(message));
         owing(messages, parent);
         clearInbox.run();
         if (messages.length > 0 && outstanding.length > 0) saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });

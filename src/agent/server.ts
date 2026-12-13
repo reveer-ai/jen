@@ -136,7 +136,18 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
     // A sub-agent's reply says whether it's still working.
     if (working !== undefined && typeof working !== "boolean") return json(res, 400, { error: "working must be true or false" });
 
-    agent.accept(working ? { from, text, working } : { from, text });
+    // The runtime sets the sender's name, percent-encoded, when the sender is
+    // an agent with one. One that doesn't decode is left out.
+    let fromName: string | undefined;
+    const encoded = req.headers["jen-from-name"];
+    if (typeof encoded === "string" && encoded !== "") {
+      try {
+        fromName = decodeURIComponent(encoded);
+      } catch {
+        fromName = undefined;
+      }
+    }
+    agent.accept({ from, ...(fromName === undefined ? {} : { fromName }), text, ...(working ? { working } : {}) });
     res.writeHead(202).end();
   }
 

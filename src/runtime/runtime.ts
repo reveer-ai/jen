@@ -19,6 +19,7 @@ import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import { DockerError, type Container, type Docker, type ExecEnd } from "./docker.ts";
+import { isAllowed, MODELS } from "./models.ts";
 import {
   FILE_MS,
   FILE_READ_BOUND,
@@ -54,11 +55,27 @@ const CAPABILITIES = ["spawn", "workspace"] as const satisfies readonly (keyof G
 export interface Agent {
   id: string;
   parent: string | null;
-  // A root's name, fixed at its spawn. null for a sub-agent, and for a root
-  // spawned before roots had names.
+  // Fixed at its spawn. null only for an agent spawned before it had to be
+  // named: a root before roots had names, or a sub-agent before sub-agents did.
   name: string | null;
   grant: Grant;
+  // The model it runs on: its chosen one, or else its parent's, up to the
+  // root, which runs on the default.
+  model: string;
   state: "running" | "stopped";
+}
+
+// A model an agent's tree is offered, as the agent is given it in JEN_MODELS.
+export interface OfferedModel {
+  id: string;
+  use: string;
+}
+
+// What a spawn may choose besides its grant and name: an agent's model for
+// its sub-agent, or the owner's models offered to a new root's tree.
+export interface Choice {
+  model?: string;
+  models?: string[];
 }
 
 export interface RuntimeOptions {
@@ -69,8 +86,9 @@ export interface RuntimeOptions {
   image: string;
   // The workspace image, run with its default command.
   workspaceImage: string;
-  // The model ID agents' adapters send. The runtime's server holds the key
-  // and the endpoint, which no agent is given.
+  // The default model, JEN_MODEL: what a root runs on, and every agent no
+  // one chose a model for. The runtime's server holds the key and the
+  // endpoint, which no agent is given.
   model: string;
   maxDepth: number;
   maxAgents: number;
@@ -113,6 +131,8 @@ const READY_MS = 30_000;
 const READ_MODE = "read";
 // What a root's name may be, so it can follow @ on a command line unquoted.
 export const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// The most characters a sub-agent's name may hold, once trimmed.
+export const MAX_SUB_NAME = 64;
 // IDs that name the owner and the runtime. Agent IDs are 12 hex characters,
 // so neither can collide, and no route reaches either.
 const RESERVED = new Set(["owner", "runtime"]);
@@ -122,6 +142,11 @@ interface Node {
   parent: string | null;
   name: string | null;
   grant: Grant;
+  // The model chosen at its spawn, from its jen.model label, or null.
+  model: string | null;
+  // A root's offered models, from its jen.models label, or null for every
+  // allowed one. Always null for a sub-agent.
+  models: string[] | null;
   container?: Container;
 }
 
@@ -215,29 +240,55 @@ export class Runtime {
     return undefined;
   }
 
-  // The root of id's tree: id itself for a root, or for an agent the runtime
-  // no longer holds.
-  async rootOf(id: string): Promise<string> {
+  // What never changes about an agent while the runtime runs: its root, its
+  // name and the model it runs on. Labels are fixed at creation and the
+  // default for the runtime's life, so a caller may keep it. An agent the
+  // runtime no longer holds is its own root, unnamed, on the default.
+  async lookup(id: string): Promise<{ root: string; name: string | null; model: string }> {
     const { nodes } = await this.#read();
     let root = id;
     for (let p = nodes.get(id)?.parent ?? null; p !== null; p = nodes.get(p)?.parent ?? null) root = p;
-    return root;
+    const node = nodes.get(id);
+    return { root, name: node?.name ?? null, model: node ? this.#modelOf(nodes, node) : this.#o.model };
   }
 
   // grant may leave a capability out, which means false. The owner's spawn
-  // names the root, and an agent's names nothing. The name is checked here, in
-  // the queue, so two spawns of one name can't both pass.
-  spawn(caller: Caller, requested: Partial<Grant>, name?: string): Promise<Agent> {
+  // names the root, which the user types, and may set the models its tree is
+  // offered; an agent's names its sub-agent for people to read, and may
+  // choose its model. The name is checked here, in the queue, so two spawns
+  // of one root name can't both pass.
+  spawn(caller: Caller, requested: Partial<Grant>, name?: string, choice: Choice = {}): Promise<Agent> {
     const grant = fullGrant(requested);
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const parentId = authorize(nodes, caller);
-      if (parentId !== null && name !== undefined) throw new RuntimeError(400, "only the owner names an agent: a sub-agent has no name");
+      let models: string[] | null = null;
+      let model: string | null = null;
       if (parentId === null) {
         if (name === undefined || !NAME.test(name)) {
           throw new RuntimeError(400, "a root agent's name must be 1 to 32 lowercase letters, digits and hyphens, starting with a letter");
         }
         if ([...nodes.values()].some((n) => n.parent === null && n.name === name)) throw new RuntimeError(409, `a root agent is already named ${name}`);
+        if (choice.model !== undefined) throw new RuntimeError(400, "a root agent runs on the default model, so the owner's spawn takes no model");
+        if (choice.models !== undefined) {
+          const def = this.#o.model;
+          if (choice.models.length === 0 || !choice.models.every(isAllowed) || !choice.models.includes(def)) {
+            throw new RuntimeError(400, `models must be a list of allowed models holding the default, ${def}: jen allows ${MODELS.map((m) => m.id).join(", ")}`);
+          }
+          models = [...new Set(choice.models)];
+        }
+      } else {
+        if (choice.models !== undefined) throw new RuntimeError(400, "only the owner sets the models a tree is offered");
+        const trimmed = name === undefined ? undefined : subAgentName(name);
+        if (trimmed === undefined) {
+          throw new RuntimeError(400, `name is required: 1 to ${MAX_SUB_NAME} characters on one line, saying what the sub-agent is for`);
+        }
+        name = trimmed;
+        if (choice.model !== undefined) {
+          const offered = this.#offered(nodes, nodes.get(parentId)!).map((m) => m.id);
+          if (!offered.includes(choice.model)) throw new RuntimeError(400, `model must be one of ${offered.join(", ")}`);
+          model = choice.model;
+        }
       }
       let parentGrant = OWNER_GRANT;
       let depth = 1;
@@ -253,20 +304,23 @@ export class Runtime {
       if (depth > this.#o.maxDepth) throw new RuntimeError(403, `the agent would be deeper than ${this.#o.maxDepth}`);
       if (nodes.size >= this.#o.maxAgents) throw new RuntimeError(403, `the runtime already holds ${this.#o.maxAgents} agents`);
 
-      const node: Node = { id: randomBytes(6).toString("hex"), parent: parentId, name: parentId === null ? name! : null, grant };
+      const node: Node = { id: randomBytes(6).toString("hex"), parent: parentId, name: name!, grant, model, models };
+      nodes.set(node.id, node);
       try {
         await this.#o.docker.createVolume(this.#resource(node.id), {
           "jen.runtime": this.#o.name,
           "jen.agent": node.id,
           "jen.parent": node.parent ?? "",
-          ...(node.name === null ? {} : { "jen.name": node.name }),
+          "jen.name": name!,
           "jen.grant": JSON.stringify(node.grant),
+          ...(model === null ? {} : { "jen.model": model }),
+          ...(models === null ? {} : { "jen.models": JSON.stringify(models) }),
         });
         if (node.grant.workspace) {
           await this.#o.docker.createVolume(this.#workspace(node.id), { "jen.runtime": this.#o.name, "jen.workspace": node.id });
           await this.#runWorkspace(node);
         }
-        await this.#run(node, {});
+        await this.#run(nodes, node, {});
       } catch (error) {
         // The step may have happened even if it reported failure, so undo
         // everything by name.
@@ -277,7 +331,7 @@ export class Runtime {
         }
         throw new RuntimeError(500, `spawning failed: ${message(error)}`);
       }
-      return describe(node, "running");
+      return this.#describe(nodes, node, "running");
     });
   }
 
@@ -285,12 +339,12 @@ export class Runtime {
   async list(caller: Caller): Promise<Agent[]> {
     const { nodes } = await this.#read();
     const by = authorize(nodes, caller);
-    return [...nodes.values()].filter((node) => reaches(nodes, by, node.id)).map((node) => describe(node));
+    return [...nodes.values()].filter((node) => reaches(nodes, by, node.id)).map((node) => this.#describe(nodes, node));
   }
 
   async get(caller: Caller, id: string): Promise<Agent> {
     const { nodes } = await this.#read();
-    return describe(reach(nodes, caller, id));
+    return this.#describe(nodes, reach(nodes, caller, id));
   }
 
   // Stops the agent and everything under it, deepest first, keeping state
@@ -304,7 +358,7 @@ export class Runtime {
       const target = reach(nodes, caller, id);
       if (running(target)) parent = nudgeFor(nodes, target, caller);
       for (const node of subtree(nodes, id)) await this.#halt(node);
-      return describe(target, "stopped");
+      return this.#describe(nodes, target, "stopped");
     });
     this.#nudge(parent);
     return stopped;
@@ -316,9 +370,9 @@ export class Runtime {
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const target = reach(nodes, caller, id);
-      if (running(target)) return describe(target);
-      await this.#start(target, false);
-      return describe(target, "running");
+      if (running(target)) return this.#describe(nodes, target);
+      await this.#start(nodes, target, false);
+      return this.#describe(nodes, target, "running");
     });
   }
 
@@ -634,7 +688,7 @@ export class Runtime {
       const { nodes } = await this.#read();
       const target = reachMessage(nodes, caller, id);
       if (running(target)) return this.#address(id);
-      await this.#start(target, true);
+      await this.#start(nodes, target, true);
       return this.#address(id);
     });
   }
@@ -658,7 +712,7 @@ export class Runtime {
         if (target.container && !reading(target)) parent = runningParent(nodes, target);
         await this.#halt(target);
         try {
-          await this.#run(target, { read: true });
+          await this.#run(nodes, target, { read: true });
         } catch (error) {
           await this.#halt(target);
           throw new RuntimeError(500, `starting failed: ${message(error)}`);
@@ -713,12 +767,12 @@ export class Runtime {
 
   // Starts a stopped agent's container, and on failure leaves it stopped. A
   // start with messages to deliver holds the agent until the first arrives.
-  async #start(node: Node, wake: boolean) {
+  async #start(nodes: Map<string, Node>, node: Node, wake: boolean) {
     // Whatever is left over, such as containers the engine gave up restarting.
     await this.#halt(node);
     try {
       if (node.grant.workspace) await this.#runWorkspace(node);
-      await this.#run(node, { wake: wake ? randomBytes(16).toString("hex") : undefined });
+      await this.#run(nodes, node, { wake: wake ? randomBytes(16).toString("hex") : undefined });
     } catch (error) {
       await this.#halt(node);
       throw new RuntimeError(500, `starting failed: ${message(error)}`);
@@ -736,14 +790,15 @@ export class Runtime {
   // waits until the agent accepts connections.
   // A reader serves reads and nothing else, and has no credential, so its
   // token is good for nothing at the runtime.
-  async #run(node: Node, { wake, read = false }: { wake?: string; read?: boolean }) {
-    const { docker, name, image, model } = this.#o;
+  async #run(nodes: Map<string, Node>, node: Node, { wake, read = false }: { wake?: string; read?: boolean }) {
+    const { docker, name, image } = this.#o;
     const token = randomBytes(32).toString("hex");
     const resource = this.#resource(node.id);
     await docker.createContainer(resource, {
       image,
       env: [
-        `JEN_MODEL=${model}`,
+        `JEN_MODEL=${this.#modelOf(nodes, node)}`,
+        `JEN_MODELS=${JSON.stringify(this.#offered(nodes, node))}`,
         `JEN_TOKEN=${token}`,
         `JEN_RUNTIME_URL=${RUNTIME_URL}`,
         `JEN_AGENT_ID=${node.id}`,
@@ -803,14 +858,58 @@ export class Runtime {
     for (const v of volumes) {
       const id = v.labels["jen.agent"];
       if (v.name !== this.#resource(id)) continue;
-      // A root spawned before names has no jen.name, and reads as null.
-      nodes.set(id, { id, parent: v.labels["jen.parent"] || null, name: v.labels["jen.name"] || null, grant: parseGrant(v.labels["jen.grant"]) });
+      // An agent spawned before it had to be named has no jen.name, and reads
+      // as null; one spawned before models has neither model label.
+      nodes.set(id, {
+        id,
+        parent: v.labels["jen.parent"] || null,
+        name: v.labels["jen.name"] || null,
+        grant: parseGrant(v.labels["jen.grant"]),
+        model: v.labels["jen.model"] || null,
+        models: parseModels(v.labels["jen.models"]),
+      });
     }
     for (const c of containers) {
       const node = nodes.get(c.labels["jen.agent"]);
       if (node && c.name === this.#resource(node.id)) node.container = c;
     }
     return { nodes, containers };
+  }
+
+  // The model the node runs on: its chosen one, or else its parent's, up to
+  // its root, which runs on the default. A chosen model jen no longer allows
+  // counts as unchosen, so removing a model from the list strands no agent.
+  #modelOf(nodes: Map<string, Node>, node: Node): string {
+    for (let n: Node | undefined = node; n !== undefined; n = n.parent === null ? undefined : nodes.get(n.parent)) {
+      if (isAllowed(n.model)) return n.model;
+    }
+    return this.#o.model;
+  }
+
+  // The models the node's tree is offered: its root's that are still
+  // allowed, every allowed one when the root has none, and only the default
+  // once the root's no longer hold it, so the default is always offered.
+  #offered(nodes: Map<string, Node>, node: Node): OfferedModel[] {
+    let root = node;
+    for (let p = root.parent === null ? undefined : nodes.get(root.parent); p !== undefined; p = p.parent === null ? undefined : nodes.get(p.parent)) root = p;
+    const def = this.#o.model;
+    let ids = MODELS.map((m) => m.id);
+    if (root.models !== null) {
+      ids = root.models.filter(isAllowed);
+      if (!ids.includes(def)) ids = [def];
+    }
+    return ids.map((id) => ({ id, use: MODELS.find((m) => m.id === id)?.use ?? "" }));
+  }
+
+  #describe(nodes: Map<string, Node>, node: Node, state?: Agent["state"]): Agent {
+    return {
+      id: node.id,
+      parent: node.parent,
+      name: node.name,
+      grant: { ...node.grant },
+      model: this.#modelOf(nodes, node),
+      state: state ?? (running(node) ? "running" : "stopped"),
+    };
   }
 
   // An agent's volume and container share this name.
@@ -878,16 +977,6 @@ export function nudgeAgent(url: string, token: string, timeoutMs = NUDGE_MS): Pr
     req.on("error", reject);
     req.end();
   });
-}
-
-function describe(node: Node, state?: Agent["state"]): Agent {
-  return {
-    id: node.id,
-    parent: node.parent,
-    name: node.name,
-    grant: { ...node.grant },
-    state: state ?? (running(node) ? "running" : "stopped"),
-  };
 }
 
 // Whether id is a strict descendant of caller.
@@ -969,6 +1058,38 @@ function parseGrant(label: string | undefined): Grant {
   } catch {
     return fullGrant({});
   }
+}
+
+// A root's offered models, as its label holds them, or null when it has none
+// or it can't be read, which offers every allowed model.
+function parseModels(label: string | undefined): string[] | null {
+  if (label === undefined) return null;
+  try {
+    const stored = JSON.parse(label);
+    return Array.isArray(stored) && stored.every((m) => typeof m === "string") ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+// A character a sub-agent's name may not hold: any of Unicode's category C
+// (control, format, surrogate, private use, unassigned) and the line and
+// paragraph separators, so no line break, direction override or lone
+// surrogate reaches a view or a header. The zero-width joiner and the tag
+// characters, which emoji need, are let through.
+const UNNAMEABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
+const EMOJI_PART = (cp: number) => cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe007f);
+
+// The sub-agent's name trimmed, or undefined if it isn't one: 1 to
+// MAX_SUB_NAME characters, none of them UNNAMEABLE but EMOJI_PART.
+export function subAgentName(name: string): string | undefined {
+  const trimmed = name.trim();
+  const chars = [...trimmed];
+  if (chars.length < 1 || chars.length > MAX_SUB_NAME) return undefined;
+  for (const c of chars) {
+    if (UNNAMEABLE.test(c) && !EMOJI_PART(c.codePointAt(0)!)) return undefined;
+  }
+  return trimmed;
 }
 
 function sha256(value: string): string {

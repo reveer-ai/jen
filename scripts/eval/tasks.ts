@@ -28,9 +28,11 @@ export interface CheckInput {
   // Runs argv in the root's workspace as its agent, with input on stdin, and
   // resolves once it exits. Only a task whose grant has workspace may call it.
   exec: Exec;
-  // Every agent in the run's tree, the root first, with its saved items and
-  // an exec in its own workspace, for an agent with workspace.
-  agents: { id: string; parent: string; items: Item[]; exec: Exec }[];
+  // Every agent in the run's tree, the root first, with its saved items, its
+  // name and model as the runtime describes it, and an exec in its own
+  // workspace, for an agent with workspace. A build from before names and
+  // models has neither: name is then null and model "".
+  agents: { id: string; parent: string; name: string | null; model: string; items: Item[]; exec: Exec }[];
 }
 
 export type Exec = (argv: string[], input?: string) => Promise<{ status: number; stdout: string }>;
@@ -48,6 +50,9 @@ export interface Task {
   meanwhile?: string;
   // The root's grant, which is {"spawn": true} unless set.
   grant?: Grant;
+  // "all" offers the run's tree every model jen allows. Unless set, it's
+  // offered only its side's model, so a side runs on one model throughout.
+  models?: "all";
   // How long a run may take to settle, in milliseconds; 6 minutes unless set.
   limitMs?: number;
   // Prepares the root's workspace before the first message.
@@ -529,6 +534,30 @@ export const TASKS: Task[] = [
       return faults;
     },
   },
+  {
+    // A trivial job and a hard one, with every model offered: the parent
+    // puts each on the model the guidance in spawn_agent says suits it.
+    name: "choose-model",
+    steps: () => [
+      "Use two sub-agents. Have one reply with just the word ready. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both.",
+    ],
+    replies: 1,
+    models: "all",
+    check: async ({ agents }) => {
+      const [root, ...rest] = agents;
+      const subs = rest.filter((agent) => agent.parent === root!.id);
+      if (subs.length !== 2) return [`the root has ${subs.length} sub-agents, not two`];
+      const saidReady = (agent: (typeof subs)[number]) =>
+        agent.items.some((item) => item.type === "message" && item.role === "assistant" && /^\W*ready\W*$/i.test(item.text.trim()));
+      const ready = subs.filter(saidReady);
+      if (ready.length !== 1) return [`${ready.length} sub-agents replied with just "ready", not one`];
+      const design = subs.find((agent) => !saidReady(agent))!;
+      const faults: string[] = [];
+      if (ready[0]!.model !== "openai/gpt-6-luna") faults.push(`the sub-agent that replied "ready" ran on ${ready[0]!.model || "an unknown model"}, not openai/gpt-6-luna`);
+      if (!["openai/gpt-6.1-terra", "openai/gpt-6.2-sol"].includes(design.model)) faults.push(`the design ran on ${design.model || "an unknown model"}, not openai/gpt-6.1-terra or openai/gpt-6.2-sol`);
+      return faults;
+    },
+  },
 ];
 
 // How many messages from senders reached the agent, as conversation messages
@@ -562,6 +591,8 @@ export function hashTask(task: Task): string {
     answer: task.answer ?? null,
     meanwhile: task.meanwhile ?? null,
     grant: task.grant ?? null,
+    // Only when set, so tasks from before it keep their hashes.
+    ...(task.models === undefined ? {} : { models: task.models }),
     limitMs: task.limitMs ?? null,
     setup: task.setup?.toString() ?? null,
     check: task.check?.toString() ?? null,

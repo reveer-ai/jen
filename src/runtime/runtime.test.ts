@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { DockerError } from "./docker.ts";
 import { FakeDocker, type FakeExec } from "./fake-docker.ts";
+import { MODELS } from "./models.ts";
 import { nudgeAgent, Runtime, RuntimeError, waitForConnection, type RuntimeOptions } from "./runtime.ts";
 import { MAX_FILE, READ_SCRIPT, WRITE_SCRIPT, type CommandResult } from "./workspace.ts";
 
@@ -49,7 +50,7 @@ describe("spawn", () => {
   test("the owner spawns a running root agent with fixed settings", async () => {
     const { docker, runtime } = await setup();
     const agent = await runtime.spawn(null, { spawn: true }, "home");
-    expect(agent).toEqual({ id: expect.stringMatching(/^[0-9a-f]{12}$/), parent: null, name: "home", grant: { spawn: true, workspace: false }, state: "running" });
+    expect(agent).toEqual({ id: expect.stringMatching(/^[0-9a-f]{12}$/), parent: null, name: "home", grant: { spawn: true, workspace: false }, model: "m", state: "running" });
 
     expect(docker.volumes.get(`jen-agent-${agent.id}`)!.labels).toEqual({
       "jen.runtime": "jen",
@@ -66,6 +67,7 @@ describe("spawn", () => {
       image: "jen",
       env: [
         "JEN_MODEL=m",
+        `JEN_MODELS=${JSON.stringify(MODELS.map(({ id, use }) => ({ id, use })))}`,
         `JEN_TOKEN=${token}`,
         "JEN_RUNTIME_URL=http://runtime:8080",
         `JEN_AGENT_ID=${agent.id}`,
@@ -85,7 +87,7 @@ describe("spawn", () => {
     try {
       const { docker, runtime, as } = await setup();
       const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-      await runtime.spawn(as(root.id), { spawn: false });
+      await runtime.spawn(as(root.id), { spawn: false }, "sub");
       const agents = [...docker.containers.values()].filter((c) => c.labels["jen.agent"]);
       expect(agents).toHaveLength(2);
       for (const c of agents) {
@@ -102,7 +104,7 @@ describe("spawn", () => {
     const root = await runtime.spawn(null, { spawn: true }, named());
     const caller = await runtime.identify(tokenOf(docker, root.id));
     expect(caller).toEqual({ id: root.id, credential: sha256(tokenOf(docker, root.id)) });
-    const child = await runtime.spawn(caller!, { spawn: false });
+    const child = await runtime.spawn(caller!, { spawn: false }, "sub");
     expect(child).toMatchObject({ parent: root.id, grant: { spawn: false }, state: "running" });
     expect(docker.volumes.get(`jen-agent-${child.id}`)!.labels["jen.parent"]).toBe(root.id);
   });
@@ -111,7 +113,7 @@ describe("spawn", () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: false }, named());
     const before = [docker.volumes.size, docker.containers.size];
-    await refused(runtime.spawn(as(root.id), { spawn: false }), 403);
+    await refused(runtime.spawn(as(root.id), { spawn: false }, "sub"), 403);
     expect([docker.volumes.size, docker.containers.size]).toEqual(before);
   });
 
@@ -119,7 +121,7 @@ describe("spawn", () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
     const before = [docker.volumes.size, docker.containers.size];
-    const error = await refused(runtime.spawn(as(root.id), { workspace: true }), 403);
+    const error = await refused(runtime.spawn(as(root.id), { workspace: true }, "sub"), 403);
     expect(error.message).toBe("the grant exceeds the caller's: workspace");
     expect([docker.volumes.size, docker.containers.size]).toEqual(before);
   });
@@ -128,14 +130,14 @@ describe("spawn", () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
     expect(root.grant).toEqual({ spawn: true, workspace: true });
-    expect((await runtime.spawn(as(root.id), { workspace: true })).grant).toEqual({ spawn: false, workspace: true });
+    expect((await runtime.spawn(as(root.id), { workspace: true }, "sub")).grant).toEqual({ spawn: false, workspace: true });
   });
 
   test("a spawn deeper than the maximum depth is refused", async () => {
     const { runtime, as } = await setup({ maxDepth: 2 });
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    await refused(runtime.spawn(as(child.id), { spawn: false }), 403);
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    await refused(runtime.spawn(as(child.id), { spawn: false }, "sub"), 403);
   });
 
   test("stopped agents count toward the maximum number", async () => {
@@ -183,14 +185,14 @@ describe("spawn", () => {
     vi.spyOn(docker, "removeVolume").mockRejectedValueOnce(new DockerError(500, "cannot remove"));
     const error = await refused(runtime.spawn(null, { spawn: false }, "home"), 500);
     expect(error.agent).toMatch(/^[0-9a-f]{12}$/);
-    expect(await runtime.list(null)).toEqual([{ id: error.agent, parent: null, name: "home", grant: { spawn: false, workspace: false }, state: "stopped" }]);
+    expect(await runtime.list(null)).toEqual([{ id: error.agent, parent: null, name: "home", grant: { spawn: false, workspace: false }, model: "m", state: "stopped" }]);
   });
 
   test("a caller deleted while its spawn waited is refused", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    const [, spawned] = await Promise.allSettled([runtime.delete(null, root.id), runtime.spawn(as(child.id), { spawn: false })]);
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    const [, spawned] = await Promise.allSettled([runtime.delete(null, root.id), runtime.spawn(as(child.id), { spawn: false }, "sub")]);
     expect(spawned.status).toBe("rejected");
     expect(await runtime.list(null)).toEqual([]);
   });
@@ -201,13 +203,13 @@ describe("a caller's token is checked when the operation runs", () => {
     for (const restart of [false, true]) {
       const { docker, runtime, as } = await setup();
       const root = await runtime.spawn(null, { spawn: true }, named());
-      const child = await runtime.spawn(as(root.id), { spawn: false });
+      const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
       const stale = as(root.id);
       await runtime.stop(null, root.id);
       await runtime.start(null, child.id);
       if (restart) await runtime.start(null, root.id);
       const before = [docker.volumes.size, docker.containers.size];
-      await refused(runtime.spawn(stale, { spawn: false }), 401);
+      await refused(runtime.spawn(stale, { spawn: false }, "sub"), 401);
       await refused(runtime.stop(stale, child.id), 401);
       await refused(runtime.start(stale, child.id), 401);
       await refused(runtime.delete(stale, child.id), 401);
@@ -250,8 +252,8 @@ describe("reach", () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
     const sibling = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    const grandchild = await runtime.spawn(as(child.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false }, "sub");
     const ids = async (id: string | null) => (await runtime.list(id === null ? null : as(id))).map((a) => a.id).sort();
     expect(await ids(root.id)).toEqual([child.id, grandchild.id].sort());
     expect(await ids(child.id)).toEqual([grandchild.id]);
@@ -264,7 +266,7 @@ describe("stop, start and delete", () => {
   test("stopping a parent stops its child and keeps both", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     expect(await runtime.stop(null, root.id)).toMatchObject({ id: root.id, state: "stopped" });
     expect(container(docker, root.id)).toBeUndefined();
     expect(container(docker, child.id)).toBeUndefined();
@@ -275,8 +277,8 @@ describe("stop, start and delete", () => {
   test("stop works deepest first", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    const grandchild = await runtime.spawn(as(child.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false }, "sub");
     const removed = vi.spyOn(docker, "removeContainer");
     await runtime.stop(null, root.id);
     expect(removed.mock.calls.map(([name]) => name)).toEqual([grandchild.id, child.id, root.id].map((id) => `jen-agent-${id}`));
@@ -292,7 +294,7 @@ describe("stop, start and delete", () => {
   test("starting resumes from the same volume and leaves descendants alone", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     expect(await runtime.start(null, root.id)).toMatchObject({ state: "running" });
     expect(container(docker, root.id)!.spec!.volume.name).toBe(`jen-agent-${root.id}`);
@@ -302,7 +304,7 @@ describe("stop, start and delete", () => {
   test("an agent starts whatever its parent's state", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     await runtime.start(null, child.id);
     expect((await runtime.get(null, child.id)).state).toBe("running");
@@ -342,7 +344,7 @@ describe("stop, start and delete", () => {
   test("deleting a parent removes both, and frees their places", async () => {
     const { docker, runtime, as } = await setup({ maxAgents: 2 });
     const root = await runtime.spawn(null, { spawn: true }, named());
-    await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.delete(null, root.id);
     expect(await runtime.list(null)).toEqual([]);
     expect(docker.volumes.size).toBe(0);
@@ -354,7 +356,7 @@ describe("stop, start and delete", () => {
   test("repeating an interrupted delete finishes it", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     vi.spyOn(docker, "removeVolume").mockRejectedValueOnce(new DockerError(500, "interrupted"));
     await expect(runtime.delete(null, root.id)).rejects.toThrow("interrupted");
     // The child went first, so whatever remains still has its parent.
@@ -367,7 +369,7 @@ describe("stop, start and delete", () => {
   test("an agent restarting after a crash is running, and its child is untouched", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     container(docker, root.id)!.state = "restarting";
     expect((await runtime.get(null, root.id)).state).toBe("running");
     expect(container(docker, child.id)!.state).toBe("running");
@@ -404,15 +406,6 @@ describe("tokens", () => {
 });
 
 describe("roots' names", () => {
-  test("a sub-agent has no name, and its volume no name label", async () => {
-    const { docker, runtime, as } = await setup();
-    const root = await runtime.spawn(null, { spawn: true }, "home");
-    const child = await runtime.spawn(as(root.id), { spawn: false });
-    expect(child.name).toBeNull();
-    expect(docker.volumes.get(`jen-agent-${child.id}`)!.labels).not.toHaveProperty("jen.name");
-    expect((await runtime.list(null)).map((a) => a.name).sort()).toEqual(["home", null].sort());
-  });
-
   test("a missing or malformed name from the owner is refused, creating nothing", async () => {
     const { docker, runtime } = await setup();
     for (const name of [undefined, "", "Home", "1home", "-home", "home_1", "a".repeat(33), "hé"]) {
@@ -428,13 +421,6 @@ describe("roots' names", () => {
     await runtime.spawn(null, { spawn: true }, "home");
     const error = await refused(runtime.spawn(null, { spawn: true }, "home"), 409);
     expect(error.message).toMatch(/home/);
-    expect(docker.volumes.size).toBe(1);
-  });
-
-  test("an agent that names its sub-agent is refused, creating nothing", async () => {
-    const { docker, runtime, as } = await setup();
-    const root = await runtime.spawn(null, { spawn: true }, "home");
-    await refused(runtime.spawn(as(root.id), { spawn: false }, "helper"), 400);
     expect(docker.volumes.size).toBe(1);
   });
 
@@ -463,6 +449,187 @@ describe("roots' names", () => {
     expect((await runtime.get(null, id)).name).toBeNull();
     expect((await runtime.get(null, "bbbbbbbbbbbb")).name).toBeNull();
     expect(await runtime.spawn(null, { spawn: false }, "home")).toMatchObject({ name: "home" });
+  });
+});
+
+describe("sub-agents' names", () => {
+  test("a sub-agent has the name its parent gives, trimmed, in its volume's label", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "  Release 2.3 ");
+    expect(child.name).toBe("Release 2.3");
+    expect(docker.volumes.get(`jen-agent-${child.id}`)!.labels["jen.name"]).toBe("Release 2.3");
+    expect((await runtime.list(null)).map((a) => a.name).sort()).toEqual(["Release 2.3", "home"]);
+  });
+
+  test("a missing, empty, too long or unprintable name is refused, creating nothing", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const before = [docker.volumes.size, docker.containers.size];
+    for (const name of [undefined, "", "   ", "a".repeat(65), "Release\n2.3", "Release\u20282.3", "Release\u20292.3", "Release\r2.3", "\u202eRelease", "Release \ud800", "Tab\there", "\u0000x", "private\ue000"]) {
+      const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
+      expect(error.message).toMatch(/name/);
+    }
+    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+  });
+
+  test("a name of 64 characters, emoji with a joiner and a subdivision flag, and any script are accepted", async () => {
+    const { runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    for (const name of ["👩‍💻 Builder", `${flag} Team`, "a".repeat(64), "Équipe données", "数据团队", "🎉".repeat(64)]) {
+      expect((await runtime.spawn(as(root.id), { spawn: false }, name)).name).toBe(name);
+    }
+  });
+
+  test("siblings may share a name", async () => {
+    const { runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const a = await runtime.spawn(as(root.id), { spawn: false }, "Research");
+    const b = await runtime.spawn(as(root.id), { spawn: false }, "Research");
+    expect(a.id).not.toBe(b.id);
+    expect([a.name, b.name]).toEqual(["Research", "Research"]);
+  });
+
+  test("a name survives a runtime started again", async () => {
+    const { docker, runtime, self, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "Writer");
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    await again.startup(self.id);
+    expect(await again.get(null, child.id)).toMatchObject({ name: "Writer" });
+  });
+
+  test("a sub-agent without a name label reads as null", async () => {
+    const { docker, runtime } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const id = "cccccccccccc";
+    docker.volumes.set(`jen-agent-${id}`, { name: `jen-agent-${id}`, labels: { "jen.runtime": "jen", "jen.agent": id, "jen.parent": root.id, "jen.grant": "{}" } });
+    expect(await runtime.get(null, id)).toMatchObject({ parent: root.id, name: null, model: "m" });
+  });
+});
+
+describe("models", () => {
+  const LUNA = "openai/gpt-6-luna";
+  const TERRA = "openai/gpt-6.1-terra";
+  const SOL = "openai/gpt-6.2-sol";
+  const offered = (...ids: string[]) => JSON.stringify(ids.map((id) => ({ id, use: MODELS.find((m) => m.id === id)!.use })));
+  const env = (docker: FakeDocker, id: string, name: string) => envOf(container(docker, id)!.env, name);
+
+  test("an agent chooses its sub-agent's model, kept as a label and given to the sub-agent", async () => {
+    const { docker, runtime, as } = await setup({ model: LUNA });
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "Designer", { model: SOL });
+    expect(child.model).toBe(SOL);
+    expect(docker.volumes.get(`jen-agent-${child.id}`)!.labels["jen.model"]).toBe(SOL);
+    expect(env(docker, child.id, "JEN_MODEL")).toBe(SOL);
+    expect(env(docker, root.id, "JEN_MODEL")).toBe(LUNA);
+    expect(await runtime.lookup(child.id)).toEqual({ root: root.id, name: "Designer", model: SOL });
+  });
+
+  test("a model off the list, or not offered, is refused naming the offered models, creating nothing", async () => {
+    const { docker, runtime, as } = await setup({ model: LUNA });
+    const all = await runtime.spawn(null, { spawn: true }, "all");
+    const one = await runtime.spawn(null, { spawn: true }, "one", { models: [LUNA] });
+    const before = [docker.volumes.size, docker.containers.size];
+    const error = await refused(runtime.spawn(as(all.id), { spawn: false }, "x", { model: "openai/gpt-6-luna-pro" }), 400);
+    expect(error.message).toBe(`model must be one of ${LUNA}, ${TERRA}, ${SOL}`);
+    const narrowed = await refused(runtime.spawn(as(one.id), { spawn: false }, "x", { model: SOL }), 400);
+    expect(narrowed.message).toBe(`model must be one of ${LUNA}`);
+    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+  });
+
+  test("the owner's spawn may not choose a model, and an agent's may not set the models offered", async () => {
+    const { docker, runtime, as } = await setup({ model: LUNA });
+    await refused(runtime.spawn(null, { spawn: true }, "home", { model: SOL }), 400);
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const before = [docker.volumes.size, docker.containers.size];
+    await refused(runtime.spawn(as(root.id), { spawn: true }, "x", { models: [LUNA] }), 400);
+    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+  });
+
+  test("the owner's models must be allowed and hold the default, or nothing is created", async () => {
+    const { docker, runtime } = await setup({ model: LUNA });
+    for (const models of [[], [SOL], [LUNA, "openai/gpt-6-sol"], ["gpt-6-luna"]]) {
+      const error = await refused(runtime.spawn(null, { spawn: true }, "home", { models }), 400);
+      expect(error.message).toContain(LUNA);
+    }
+    expect(docker.volumes.size).toBe(0);
+    const root = await runtime.spawn(null, { spawn: true }, "home", { models: [LUNA, SOL, LUNA] });
+    expect(docker.volumes.get(`jen-agent-${root.id}`)!.labels["jen.models"]).toBe(JSON.stringify([LUNA, SOL]));
+  });
+
+  test("an agent without a chosen model runs on its parent's, two levels down", async () => {
+    const { docker, runtime, as } = await setup({ model: LUNA });
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "Lead", { model: TERRA });
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false }, "Helper");
+    expect(grandchild.model).toBe(TERRA);
+    expect(docker.volumes.get(`jen-agent-${grandchild.id}`)!.labels).not.toHaveProperty("jen.model");
+    expect(env(docker, grandchild.id, "JEN_MODEL")).toBe(TERRA);
+    expect((await runtime.list(null)).map((a) => [a.name, a.model])).toEqual(expect.arrayContaining([["home", LUNA], ["Lead", TERRA], ["Helper", TERRA]]));
+  });
+
+  test("a chosen model jen no longer allows counts as unchosen", async () => {
+    const { docker, runtime, as } = await setup({ model: LUNA });
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "Old");
+    docker.volumes.get(`jen-agent-${child.id}`)!.labels["jen.model"] = "openai/gpt-6-sol";
+    expect((await runtime.get(null, child.id)).model).toBe(LUNA);
+    await runtime.stop(null, child.id);
+    await runtime.start(null, child.id);
+    expect(env(docker, child.id, "JEN_MODEL")).toBe(LUNA);
+  });
+
+  test("a new default moves every agent nobody chose a model for, and not the chosen", async () => {
+    const { docker, runtime, self, as } = await setup({ model: LUNA });
+    const root = await runtime.spawn(null, { spawn: true }, "home");
+    const plain = await runtime.spawn(as(root.id), { spawn: false }, "Plain");
+    const chosen = await runtime.spawn(as(root.id), { spawn: false }, "Chosen", { model: SOL });
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    await again.startup(self.id);
+    const models = Object.fromEntries((await again.list(null)).map((a) => [a.name, a.model]));
+    expect(models).toEqual({ home: TERRA, Plain: TERRA, Chosen: SOL });
+    for (const id of [root.id, plain.id, chosen.id]) {
+      await again.stop(null, id);
+      await again.start(null, id);
+    }
+    expect([root.id, plain.id, chosen.id].map((id) => env(docker, id, "JEN_MODEL"))).toEqual([TERRA, TERRA, SOL]);
+  });
+
+  test("a tree is offered its root's models, every allowed one without them, and only the default once they don't hold it", async () => {
+    const { docker, runtime, self, as } = await setup({ model: LUNA });
+    const all = await runtime.spawn(null, { spawn: true }, "all");
+    const two = await runtime.spawn(null, { spawn: true }, "two", { models: [LUNA, SOL] });
+    const sub = await runtime.spawn(as(two.id), { spawn: false }, "Sub", { model: SOL });
+    const allSub = await runtime.spawn(as(all.id), { spawn: false }, "Sub");
+    expect(env(docker, all.id, "JEN_MODELS")).toBe(offered(LUNA, TERRA, SOL));
+    expect(env(docker, allSub.id, "JEN_MODELS")).toBe(offered(LUNA, TERRA, SOL));
+    expect(env(docker, two.id, "JEN_MODELS")).toBe(offered(LUNA, SOL));
+    expect(env(docker, sub.id, "JEN_MODELS")).toBe(offered(LUNA, SOL));
+
+    // The default moves to one the root's models don't hold.
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    await again.startup(self.id);
+    for (const id of [two.id, sub.id]) {
+      await again.stop(null, id);
+      await again.start(null, id);
+    }
+    expect(env(docker, two.id, "JEN_MODELS")).toBe(offered(TERRA));
+    expect(env(docker, sub.id, "JEN_MODELS")).toBe(offered(TERRA));
+    // A chosen model keeps running though it's no longer offered.
+    expect(env(docker, sub.id, "JEN_MODEL")).toBe(SOL);
+    const parent = { id: two.id, credential: sha256(tokenOf(docker, two.id)) };
+    expect((await refused(again.spawn(parent, { spawn: false }, "x", { model: SOL }), 400)).message).toBe(`model must be one of ${TERRA}`);
+  });
+
+  test("a root from before models is offered every allowed model and runs on the default", async () => {
+    const { docker, runtime } = await setup({ model: LUNA });
+    const id = "dddddddddddd";
+    docker.volumes.set(`jen-agent-${id}`, { name: `jen-agent-${id}`, labels: { "jen.runtime": "jen", "jen.agent": id, "jen.parent": "", "jen.name": "old", "jen.grant": "{}" } });
+    await runtime.start(null, id);
+    expect(env(docker, id, "JEN_MODEL")).toBe(LUNA);
+    expect(env(docker, id, "JEN_MODELS")).toBe(offered(LUNA, TERRA, SOL));
   });
 });
 
@@ -675,7 +842,7 @@ describe("each agent is told who it is", () => {
   test("a sub-agent's container has its ID, its parent's and its grant", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     const env = container(docker, child.id)!.env;
     expect(envOf(env, "JEN_AGENT_ID")).toBe(child.id);
     expect(envOf(env, "JEN_PARENT")).toBe(root.id);
@@ -711,7 +878,7 @@ describe("an agent can message its parent", () => {
   test("a child reaches its parent to message it, and nothing else of it", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     expect(await runtime.messageTarget(as(child.id), root.id)).toMatchObject({ url: `http://jen-agent-${root.id}:8080` });
     await refused(runtime.stop(as(child.id), root.id), 404);
     await refused(runtime.target(as(child.id), root.id), 404);
@@ -722,9 +889,9 @@ describe("an agent can message its parent", () => {
   test("a grandchild can't message its grandparent, and a sibling can't message a sibling", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    const grandchild = await runtime.spawn(as(child.id), { spawn: false });
-    const sibling = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false }, "sub");
+    const sibling = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await refused(runtime.messageTarget(as(grandchild.id), root.id), 404);
     await refused(runtime.messageTarget(as(sibling.id), child.id), 404);
     await refused(runtime.messageTarget(as(root.id), root.id), 404);
@@ -735,7 +902,7 @@ describe("a message to a stopped agent starts it", () => {
   test("a child's question wakes its stopped parent, held for the message", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     // The root's crash restarts ran out while its child kept running.
     container(docker, root.id)!.state = "exited";
     const target = await runtime.messageTarget(as(child.id), root.id);
@@ -747,7 +914,7 @@ describe("a message to a stopped agent starts it", () => {
   test("a woken agent's stopped children stay stopped", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     expect(await runtime.messageTarget(null, root.id)).toEqual({ url: `http://jen-agent-${root.id}:8080`, token: tokenOf(docker, root.id) });
     expect(wakeOf(docker, root.id)).toBeDefined();
@@ -791,8 +958,8 @@ describe("reading a stopped agent's conversation starts a reader, and the agent 
   test("a parent's read of its stopped sub-agent starts a reader with no credential or workspace, and nothing under it", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true, workspace: true });
-    const grandchild = await runtime.spawn(as(child.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: true, workspace: true }, "sub");
+    const grandchild = await runtime.spawn(as(child.id), { spawn: false }, "sub");
     await runtime.stop(as(root.id), child.id);
     const target = await runtime.conversationTarget(as(root.id), child.id);
     const reader = container(docker, child.id)!;
@@ -812,7 +979,7 @@ describe("reading a stopped agent's conversation starts a reader, and the agent 
   test("a reader's token is good for nothing at the runtime", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
     await runtime.stop(null, child.id);
     await runtime.conversationTarget(null, child.id);
     await refused(runtime.list(as(child.id)), 401);
@@ -822,7 +989,7 @@ describe("reading a stopped agent's conversation starts a reader, and the agent 
   test.each(["message", "start"])("a %s replaces the reader with the agent", async (how) => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     await runtime.stop(null, child.id);
     await runtime.conversationTarget(null, child.id);
     const reader = container(docker, child.id)!.id;
@@ -849,7 +1016,7 @@ describe("reading a stopped agent's conversation starts a reader, and the agent 
   test("a running agent is reached without a start, and one out of reach gets 404", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     const running = container(docker, child.id)!.id;
     await runtime.conversationTarget(as(root.id), child.id);
     expect(container(docker, child.id)!.id).toBe(running);
@@ -869,7 +1036,7 @@ describe("an explicit start doesn't hold the agent", () => {
   test("an explicit start with stopped children holds nothing, and they stay stopped", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const a = await runtime.spawn(as(root.id), { spawn: false });
+    const a = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     await runtime.start(null, root.id);
     expect(wakeOf(docker, root.id)).toBeUndefined();
@@ -881,7 +1048,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
   test("an exhausted child loses its workspace, and its running parent is nudged, with nothing started", async () => {
     const { docker, runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     using start = vi.spyOn(docker, "startContainer");
     const stopWatching = runtime.watch();
     try {
@@ -900,7 +1067,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
   test("a read that finds a child exited before the watch saw it nudges the running parent, but a reader's exit doesn't", async () => {
     const { docker, runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     // Not watching, as when the read is queued ahead of the exit.
     docker.exit(container(docker, child.id)!.id, { restart: false });
     await runtime.conversationTarget(as(root.id), child.id);
@@ -915,8 +1082,8 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
   test("the owner's stop and delete of a child nudge its running parent, once each", async () => {
     const { runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: true });
-    await runtime.spawn(as(child.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: true }, "sub");
+    await runtime.spawn(as(child.id), { spawn: false }, "sub");
     await runtime.stop(null, child.id);
     await vi.waitFor(() => expect(nudged).toEqual([root.id]));
     await runtime.delete(null, child.id);
@@ -926,8 +1093,8 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
   test("a parent's own stop or delete of its child doesn't nudge it", async () => {
     const { runtime, as, nudged } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const a = await runtime.spawn(as(root.id), { spawn: false });
-    const b = await runtime.spawn(as(root.id), { spawn: false });
+    const a = await runtime.spawn(as(root.id), { spawn: false }, "sub");
+    const b = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(as(root.id), a.id);
     await runtime.delete(as(root.id), b.id);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -938,7 +1105,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     const { docker, runtime, as, nudged } = await setup();
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     await runtime.stop(null, child.id);
     await runtime.start(null, root.id);
@@ -957,7 +1124,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     const { runtime, as } = await setup({ nudge: async () => { throw new Error("no answer"); } });
     runtime.watch((error) => failed.push(error));
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, child.id);
     await vi.waitFor(() => expect(failed).toHaveLength(1));
     expect((await runtime.stop(null, root.id)).state).toBe("stopped");
@@ -991,7 +1158,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     const { docker, runtime, as } = await setup({ ready: () => hold ?? Promise.resolve() });
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const child = await runtime.spawn(as(root.id), { spawn: false });
+    const child = await runtime.spawn(as(root.id), { spawn: false }, "sub");
     let release!: () => void;
     hold = new Promise((resolve) => (release = resolve));
     // A spawn held in the queue, then a stop queued behind it, then the exit.
@@ -1011,7 +1178,7 @@ describe("a parent is nudged when a sub-agent stops or goes", () => {
     const { docker, runtime, as } = await setup({ ready: () => hold ?? Promise.resolve() });
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     let release!: () => void;
     hold = new Promise((resolve) => (release = resolve));
     const spawning = runtime.spawn(null, { spawn: false }, named());
@@ -1082,7 +1249,7 @@ describe("the workspace follows what's done to its agent", () => {
     const { docker, runtime, as } = await setup();
     const calls = record(docker);
     const root = await runtime.spawn(null, { spawn: true }, named());
-    await runtime.spawn(as(root.id), { spawn: false });
+    await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.stop(null, root.id);
     await runtime.start(null, root.id);
     await runtime.delete(null, root.id);
@@ -1093,7 +1260,7 @@ describe("the workspace follows what's done to its agent", () => {
   test("starting starts the workspace first, and stopping removes the agent, then its workspace, deepest first", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     const calls = record(docker);
     await runtime.stop(null, root.id);
     expect(calls.splice(0)).toEqual([
@@ -1184,7 +1351,7 @@ describe("the workspace follows what's done to its agent", () => {
     const { docker, runtime, as } = await setup();
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     docker.exit(agentName(root.id), { restart: false });
     await vi.waitFor(() => expect(docker.find(ws(root.id))).toBeUndefined());
     docker.exit(agentName(child.id), { restart: false });
@@ -1198,7 +1365,7 @@ describe("the workspace follows what's done to its agent", () => {
     const { docker, runtime, as } = await setup();
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     const before = [root.id, child.id].map((id) => docker.find(ws(id))!.id);
     docker.exit(agentName(root.id), { restart: true });
     docker.exit(agentName(child.id), { restart: true });
@@ -1211,7 +1378,7 @@ describe("the workspace follows what's done to its agent", () => {
     const { docker, runtime, as } = await setup();
     runtime.watch();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    const child = await runtime.spawn(as(root.id), { workspace: true });
+    const child = await runtime.spawn(as(root.id), { workspace: true }, "sub");
     docker.exit(ws(child.id), { restart: false });
     docker.exit(ws(child.id), { restart: true });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1741,7 +1908,7 @@ describe("only a running root with workspace has a page and a UI", () => {
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
     expect(await runtime.pageTarget(root.id)).toEqual({ url: `http://jen-agent-${root.id}:8080`, token: tokenOf(docker, root.id) });
 
-    const sub = await runtime.spawn(as(root.id), { spawn: false, workspace: true });
+    const sub = await runtime.spawn(as(root.id), { spawn: false, workspace: true }, "sub");
     const bare = await runtime.spawn(null, { spawn: false }, named());
     const stopped = await runtime.spawn(null, { spawn: false, workspace: true }, named());
     await runtime.stop(null, stopped.id);
@@ -1759,7 +1926,7 @@ describe("only a running root with workspace has a page and a UI", () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
     const other = await runtime.spawn(null, { spawn: false, workspace: true }, named());
-    const sub = await runtime.spawn(as(root.id), { spawn: false, workspace: true });
+    const sub = await runtime.spawn(as(root.id), { spawn: false, workspace: true }, "sub");
     const bare = await runtime.spawn(null, { spawn: false }, named());
     expect(await runtime.uiTarget(null, root.id)).toEqual({ url: `http://jen-agent-${root.id}:8080`, token: tokenOf(docker, root.id) });
     await refused(runtime.uiTarget(as(other.id), root.id), 404);

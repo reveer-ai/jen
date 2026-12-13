@@ -15,19 +15,33 @@ export interface Grant {
   workspace: boolean;
 }
 
+// A model the agent's tree is offered, with one line on when to use it.
+export interface OfferedModel {
+  id: string;
+  use: string;
+}
+
 export interface Identity {
   id: string;
   // The parent's agent ID, or "owner" for a root agent.
   parent: string;
   grant: Grant;
+  // The model the agent runs on, which the runtime sets on every call.
+  model: string;
+  // The models its tree is offered. With more than one, it may choose a
+  // sub-agent's; with one, nothing it shows its model mentions models.
+  models: OfferedModel[];
   // JEN_WAKE, when the runtime started the agent to deliver messages.
   wake?: string;
 }
 
+// Whether the agent may choose its sub-agents' models.
+const chooses = (identity: Identity) => identity.models.length > 1;
+
 // Reads the agent's identity from its environment, and throws an error naming
 // the first variable that's missing, empty or malformed.
 export function readIdentity(env: NodeJS.ProcessEnv): Identity {
-  for (const name of ["JEN_AGENT_ID", "JEN_PARENT", "JEN_GRANT"]) {
+  for (const name of ["JEN_AGENT_ID", "JEN_PARENT", "JEN_GRANT", "JEN_MODEL", "JEN_MODELS"]) {
     if (!env[name]) throw new Error(`${name} is not set`);
   }
   let grant: unknown;
@@ -37,8 +51,31 @@ export function readIdentity(env: NodeJS.ProcessEnv): Identity {
     // Reported below, as any other text that isn't a grant.
   }
   if (!isGrant(grant)) throw new Error('JEN_GRANT must be a grant, such as {"spawn":false,"workspace":true}');
+  let models: unknown;
+  try {
+    models = JSON.parse(env.JEN_MODELS!);
+  } catch {
+    // Reported below, as any other text that isn't a list of models.
+  }
+  if (!isModels(models)) throw new Error('JEN_MODELS must be a list of models, such as [{"id":"openai/gpt-6-luna","use":"fast and cheap, for most work"}]');
   if (env.JEN_WAKE === "") throw new Error("JEN_WAKE is set but empty");
-  return { id: env.JEN_AGENT_ID!, parent: env.JEN_PARENT!, grant: { spawn: grant.spawn === true, workspace: grant.workspace === true }, wake: env.JEN_WAKE };
+  return {
+    id: env.JEN_AGENT_ID!,
+    parent: env.JEN_PARENT!,
+    grant: { spawn: grant.spawn === true, workspace: grant.workspace === true },
+    model: env.JEN_MODEL!,
+    models: models.map(({ id, use }) => ({ id, use })),
+    wake: env.JEN_WAKE,
+  };
+}
+
+// At least one model, each an object of a non-empty ID and a use.
+function isModels(value: unknown): value is OfferedModel[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((m) => typeof m === "object" && m !== null && !Array.isArray(m) && typeof m.id === "string" && m.id !== "" && typeof m.use === "string")
+  );
 }
 
 // Known capabilities with boolean values. One that's missing is false.
@@ -50,19 +87,40 @@ function isGrant(value: unknown): value is Partial<Grant> {
 export const DELIVERED = "Delivered. Call wait now to receive the reply, unless you have independent work to do. The reply may be a question for you to pass on.";
 export const notSubAgent = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
 
+// The error for an address that isn't one of the agent's sub-agents' IDs, given
+// its sub-agents as the runtime lists them: one that points to the ID when the
+// address is a sub-agent's name, or an ID followed by its name as a sender
+// line writes it, and otherwise the usual one.
+export function addressError(to: string, subAgents: readonly { id: string; name: string | null }[]): string {
+  const line = /^(\S+) \((.*)\)$/s.exec(to.trim());
+  if (line && subAgents.some((a) => a.id === line[1])) return `Address it by its ID alone: ${line[1]}.`;
+  const named = subAgents.filter((a) => a.name !== null && a.name === to.trim()).map((a) => a.id);
+  if (named.length === 1) return `"${to.trim()}" is the name of your sub-agent ${named[0]}. Address it by its ID.`;
+  if (named.length > 1) return `"${to.trim()}" is the name of your sub-agents ${andList(named)}. Address one by its ID.`;
+  return notSubAgent(to);
+}
+
+// "a", "a and b", "a, b and c".
+function andList(items: readonly string[]): string {
+  return items.length === 1 ? items[0]! : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
 // What a sub-agent that owes a reply says when its parent finds it can't reply.
 export const STILL_STOPPED = "I was stopped, and I'm still stopped. Message me to start me again.";
 export const GONE = "I was deleted, so no reply is coming from me.";
 const ASK_DEADLINE_MS = 60_000;
 
 // Finds, in one runtime list, which of these sub-agents are stopped or gone.
-// A list that fails or can't be read establishes nothing.
+// A stopped one's notice carries its name, as its own messages do; a gone
+// one's carries only its ID, since its name went with it. A list that fails
+// or can't be read establishes nothing.
 export function unreachable(runtime: RuntimeClient) {
   return async (ids: readonly string[]): Promise<Inbound[]> => {
     if (ids.length === 0) return [];
     const agents = await runtime.request("GET", "/agents", undefined, AbortSignal.timeout(ASK_DEADLINE_MS));
     if (!Array.isArray(agents)) throw new Error("the runtime returned an invalid agent list");
     const states = new Map<string, "running" | "stopped">();
+    const names = new Map<string, string>();
     for (const agent of agents) {
       const id = field(agent, "id");
       const state = field(agent, "state");
@@ -70,10 +128,15 @@ export function unreachable(runtime: RuntimeClient) {
         throw new Error("the runtime returned an invalid agent list");
       }
       states.set(id, state);
+      const name = field(agent, "name");
+      if (typeof name === "string" && name !== "") names.set(id, name);
     }
-    return ids.flatMap((id) => {
+    return ids.flatMap((id): Inbound[] => {
       const state = states.get(id);
-      return state === "running" ? [] : [{ from: id, text: state === "stopped" ? STILL_STOPPED : GONE }];
+      if (state === "running") return [];
+      if (state === undefined) return [{ from: id, text: GONE }];
+      const name = names.get(id);
+      return [name === undefined ? { from: id, text: STILL_STOPPED } : { from: id, fromName: name, text: STILL_STOPPED }];
     });
   };
 }
@@ -192,6 +255,32 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       throw error;
     }
   };
+  // The error for an address that isn't a sub-agent's ID. Its sub-agents are
+  // looked up only now, so a correct call costs nothing more; a lookup that
+  // fails gives the usual error.
+  const notOwn = async (to: string, signal?: AbortSignal) => {
+    let subAgents: { id: string; name: string | null }[] = [];
+    try {
+      const all = await runtime.request("GET", "/agents", undefined, signal);
+      if (Array.isArray(all)) {
+        subAgents = all
+          .filter((agent) => field(agent, "parent") === identity.id && typeof field(agent, "id") === "string")
+          .map((agent) => ({ id: field(agent, "id") as string, name: typeof field(agent, "name") === "string" ? (field(agent, "name") as string) : null }));
+      }
+    } catch {
+      // The usual error, below.
+    }
+    return new Error(addressError(to, subAgents));
+  };
+  const choice = chooses(identity);
+  // An agent's record as the model sees it: without its parent, and without
+  // its model unless there's a choice of models.
+  const shown = (agent: Json | undefined): Json => {
+    const rest = withoutParent(agent);
+    if (choice || typeof rest !== "object" || rest === null || Array.isArray(rest)) return rest;
+    const { model: _model, ...without } = rest;
+    return without;
+  };
 
   const send: Tool = {
     name: "message_sub_agent",
@@ -211,7 +300,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       // The runtime delivers to the parent and to every descendant, so the
       // tool checks that the receiver is its own sub-agent: a grandchild's
       // reply would go to its own parent, and this agent would wait forever.
-      if (!(await isSubAgent(to, signal))) throw new Error(notSubAgent(to));
+      if (!(await isSubAgent(to, signal))) throw await notOwn(to, signal);
       // Recorded first, so a reply that comes back fast can't land before its debt.
       const added = debts.owe(to);
       try {
@@ -240,36 +329,53 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   // any descendant, but a grandchild stopped or deleted from above would
   // leave its own parent waiting on it for good.
   const own = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
-    if (!(await isSubAgent(id(input), signal))) throw new Error(notSubAgent(id(input)));
+    if (!(await isSubAgent(id(input), signal))) throw await notOwn(id(input), signal);
     return request();
   };
   // Stopping or deleting a sub-agent ends what it owes.
   const ending = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
     const value = await own(input, signal, request);
     debts.clear(id(input));
-    return answer(value === undefined ? undefined : withoutParent(value));
+    return answer(value === undefined ? undefined : shown(value));
   };
   return [
     send,
     {
       name: "spawn_agent",
       description:
-        "Start a new sub-agent of your own, and get its ID. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. It starts with an empty conversation, so send it its task.",
+        "Start a new sub-agent of your own, and get its ID. Name it for what it's for. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. It starts with an empty conversation, so send it its task.",
       inputSchema: {
         type: "object",
-        properties: { grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" } }, required: ["spawn"] } },
-        required: ["grant"],
+        properties: {
+          name: { type: "string", description: 'A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.' },
+          grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" } }, required: ["spawn"] },
+          ...(choice
+            ? {
+                model: {
+                  type: "string",
+                  enum: identity.models.map((m) => m.id),
+                  description: [`The model it runs on. Yours, \`${identity.model}\`, unless set.`, ...identity.models.map((m) => `- \`${m.id}\`: ${m.use}.`)].join("\n"),
+                },
+              }
+            : {}),
+        },
+        required: ["name", "grant"],
       },
-      run: async (input, signal) => answer(withoutParent(await runtime.request("POST", "/agents", { grant: field(input, "grant") ?? null }, signal))),
+      run: async (input, signal) => {
+        const body: { [key: string]: Json } = { name: text(input, "name"), grant: field(input, "grant") ?? null };
+        const model = field(input, "model");
+        if (choice && model !== undefined) body.model = model;
+        return answer(shown(await runtime.request("POST", "/agents", body, signal)));
+      },
     },
     {
       name: "list_agents",
-      description: "List your sub-agents, with each one's grant and state.",
+      description: `List your sub-agents, with each one's name, ${choice ? "model, " : ""}grant and state.`,
       inputSchema: { type: "object", properties: {} },
       run: async (_input, signal) => {
         const all = await runtime.request("GET", "/agents", undefined, signal);
         const mine = Array.isArray(all) ? all.filter((agent) => field(agent, "parent") === identity.id) : [];
-        return answer(mine.map(withoutParent));
+        return answer(mine.map(shown));
       },
     },
     {
@@ -282,7 +388,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       name: "start_agent",
       description: "Start a stopped sub-agent from its conversation. Its own sub-agents stay stopped.",
       inputSchema: byId,
-      run: async (input, signal) => answer(withoutParent(await own(input, signal, () => runtime.request("POST", agentPath(input, "/start"), undefined, signal)))),
+      run: async (input, signal) => answer(shown(await own(input, signal, () => runtime.request("POST", agentPath(input, "/start"), undefined, signal)))),
     },
     {
       name: "delete_agent",
@@ -308,7 +414,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         const sub = id(input);
         const before = field(input, "before");
         if (before !== undefined && (typeof before !== "number" || !Number.isInteger(before) || before < 1)) throw new Error("before must be a position, a whole number from 1");
-        if (!(await isSubAgent(sub, signal))) throw new Error(notSubAgent(sub));
+        if (!(await isSubAgent(sub, signal))) throw await notOwn(sub, signal);
         return view(sub, identity.id, (from, limit) => {
           const query = new URLSearchParams({ limit: String(limit), ...(from === undefined ? {} : { before: String(from) }) });
           return runtime.request("GET", `/agents/${encodeURIComponent(sub)}/conversation?${query}`, undefined, signal) as Promise<Json>;
@@ -394,13 +500,14 @@ export const offersWait = (grant: Grant): boolean => grant.spawn === true || gra
 // The system instructions: how agents work together. They name no agent ID,
 // so the only IDs the model knows are its sub-agents'. They say nothing of a
 // UI: publish_ui's description says what the agent needs (ui.ts).
-export function instructions({ parent, grant }: Identity): string {
+export function instructions(identity: Identity): string {
+  const { parent, grant } = identity;
   const them = parent === "owner" ? "the user" : "your parent";
   const lines = [
-    `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.`,
+    `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.${chooses(identity) ? ` You run on ${identity.model}.` : ""}`,
     `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. Your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. Ending your turn doesn't stop what you started: a command or sub-agent still running wakes you when it reports.`,
     `So end your turn when you have something for ${them}: your result, complete; the answer to a question ${them} asked, as soon as you have it, even while other work runs; or a question only ${them} can answer.${offersWait(grant) ? " When you have nothing for them yet and can't go on until a command or sub-agent you started reports, call wait." : ""} If more is coming after your reply, from work that's still running, say so. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
-    `Messages from others arrive as user messages that start with "From: <sender>", except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" say what you started that's still outstanding.`,
+    `Messages from others arrive as user messages that start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" say what you started that's still outstanding.`,
   ];
   if (grant.workspace) {
     lines.push(
@@ -410,6 +517,7 @@ export function instructions({ parent, grant }: Identity): string {
   if (grant.spawn) {
     lines.push(
       "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
+      `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",

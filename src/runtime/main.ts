@@ -4,6 +4,7 @@
 
 import { hostname } from "node:os";
 import { createDocker } from "./docker.ts";
+import { allowedList, isAllowed } from "./models.ts";
 import { Runtime } from "./runtime.ts";
 import { createRuntimeServer } from "./server.ts";
 
@@ -15,6 +16,7 @@ process.on("SIGTERM", () => process.exit(143));
 for (const name of ["JEN_OWNER_TOKEN", "JEN_MODEL", "JEN_API_KEY"]) {
   if (!process.env[name]) fail(`${name} is not set`);
 }
+if (!isAllowed(process.env.JEN_MODEL)) fail(`JEN_MODEL is ${process.env.JEN_MODEL}, which isn't a model jen allows: ${allowedList()}`);
 
 const runtime = new Runtime({
   docker: createDocker(),
@@ -40,7 +42,7 @@ runtime.watch((error) => process.stderr.write(`jen-runtime: workspace cleanup af
 createRuntimeServer({
   runtime,
   ownerToken: process.env.JEN_OWNER_TOKEN!,
-  model: { model: process.env.JEN_MODEL!, apiKey: process.env.JEN_API_KEY!, baseURL: process.env.JEN_BASE_URL || undefined },
+  model: { apiKey: process.env.JEN_API_KEY!, baseURL: process.env.JEN_BASE_URL || undefined },
 }).listen(8080, "0.0.0.0", () => {
   process.stderr.write("jen-runtime: listening on 8080\n");
 });

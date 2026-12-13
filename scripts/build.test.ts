@@ -19,7 +19,7 @@ test("the manifest is jen-ai at the version, with the command, the platform pack
     version: "1.2.3",
     type: "module",
     bin: { jen: "cli/jen.js" },
-    files: ["cli", "NOTICE"],
+    files: ["cli", "runtime/models.js", "NOTICE"],
     engines: { node: ">=26" },
     optionalDependencies: { "@jen-ai/darwin-arm64": "1.2.3" },
     repository: { type: "git", url: "git+https://github.com/reveer-ai/jen.git" },
@@ -28,8 +28,10 @@ test("the manifest is jen-ai at the version, with the command, the platform pack
   expect(JSON.parse(readFileSync(join(out, "package.json"), "utf8"))).toEqual(manifest("1.2.3"));
 });
 
-test("the package holds the compiled command, README.md, LICENSE and NOTICE, and no tests, fakes or TypeScript", () => {
-  expect(readdirSync(out).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "cli", "package.json"]);
+test("the package holds the compiled command, the allowed models, README.md, LICENSE and NOTICE, and no tests, fakes or TypeScript", () => {
+  expect(readdirSync(out).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "cli", "package.json", "runtime"]);
+  // Of src/runtime/, only the allowed models, which the command imports.
+  expect(readdirSync(join(out, "runtime"))).toEqual(["models.js"]);
   const cli = readdirSync(join(out, "cli")).sort();
   expect(cli).toContain("jen.js");
   expect(cli).toContain("main.js");
@@ -64,10 +66,10 @@ test("building keeps a checkout's dist/machine/, and jen-ai's tarball leaves it 
   writeFileSync(join(dist, "machine", "system.img"), "");
   writeFileSync(join(dist, "stale.js"), "");
   build("1.2.3", dist);
-  expect(readdirSync(dist).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "cli", "machine", "package.json"]);
+  expect(readdirSync(dist).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "cli", "machine", "package.json", "runtime"]);
   const packed = spawnSync("npm", ["pack", "--dry-run", "--json", dist], { encoding: "utf8" });
   const files = (JSON.parse(packed.stdout)[0].files as { path: string }[]).map((f) => f.path);
-  expect(files.filter((f) => !f.startsWith("cli/")).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "package.json"]);
+  expect(files.filter((f) => !f.startsWith("cli/")).sort()).toEqual(["LICENSE", "NOTICE", "README.md", "package.json", "runtime/models.js"]);
 }, 120_000);
 
 test("the platform package's manifest installs only on macOS on arm64", () => {

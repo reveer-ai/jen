@@ -88,6 +88,15 @@ test("jen help prints the usage in its groups, and exits 0 without Docker", asyn
 `);
 });
 
+test("jen @home hi with a saved model jen doesn't allow exits 1 naming the allowed models and jen config set, starting no runtime", async () => {
+  const { deps: d, err, h } = await deps();
+  const files = h.docker.volumes_.get("jen-settings")!.files;
+  files.set("settings.json", JSON.stringify({ ...JSON.parse(files.get("settings.json")!), model: "openai/gpt-6-sol" }));
+  expect(await run(parse(["@home", "hi"]), d)).toBe(1);
+  expect(err.join("")).toBe("jen: the model openai/gpt-6-sol isn't one jen allows. Run jen config set to choose one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol.\n");
+  expect(h.docker.find("jen-runtime")).toBeUndefined();
+});
+
 test("jen start prints the usage to stderr and exits 2", async () => {
   const { deps: d, err } = await deps();
   expect(await run(parse(["start"]), d)).toBe(2);
@@ -348,11 +357,13 @@ test("only a message sent in the background skips the view; the foreground is ch
   expect(checked).toBe(1);
 });
 
-test("src/cli imports only types from src/runtime and src/agent", () => {
+// The package ships only cli/ and, beside it, the allowed models (scripts/build.ts).
+test("src/cli imports only types from src/runtime and src/agent, but the allowed models", () => {
   const dir = join(import.meta.dirname);
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
     const source = readFileSync(join(dir, file), "utf8");
     for (const [, statement] of source.matchAll(/^(import [^;]*?from "\.\.\/(?:runtime|agent)\/[^"]+";)$/gms)) {
+      if (statement!.endsWith('from "../runtime/models.ts";')) continue;
       expect(statement, `${file}: ${statement}`).toMatch(/^import type /);
     }
   }
