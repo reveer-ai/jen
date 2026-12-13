@@ -28,6 +28,7 @@ export const MODELS: readonly AllowedModel[] = [
   {
     id: "openai/gpt-6.1-terra",
     use: "mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price",
+    evaluation: "2026-12-13T0544-0fa374",
   },
   {
     id: "openai/gpt-6.2-sol",
