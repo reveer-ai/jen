@@ -12,7 +12,7 @@ Two gaps show up as soon as a tree of agents does real work:
 
 - **A parent names every sub-agent it spawns.** `spawn_agent` requires a `name`: free text from 1 to 64 characters on one line, such as `Release 2.3`. Siblings may share a name, because the ID stays the address every tool takes. A name is fixed once given. A root's name keeps its own rule (lowercase letters, digits and hyphens, unique among roots), because the user types it as `@<name>`.
 - **Names are for people, IDs for tools.** A parent's instructions tell it to call its sub-agents by name in what it writes, to its parent or the user, and to use IDs only in tool calls. A sub-agent's messages arrive as `From: <id> (<name>)`, so the name is beside every reply. A message sent to a sub-agent's name fails with an error that gives its ID.
-- **A parent may choose a sub-agent's model.** `spawn_agent` takes an optional `model`. Its description lists the allowed models, each with one line on when to use it. That's brief guidance, which a delegation skill will replace later. The parent decides for itself.
+- **A parent chooses each sub-agent's model.** `spawn_agent` takes a `model`, required when the parent has more than one to pick from, so it chooses every time. Its description lists the allowed models, each with one line on when to use it. That's brief guidance, which a delegation skill will replace later. The parent decides for itself.
 - **An agent without a chosen model runs on its parent's**, all the way up to the default, which is the model in jen's settings. A root always runs on the default. So changing the default moves every agent that nobody chose a model for, as changing the model does for every agent today, and leaves the ones with a chosen model where they are. A chosen model is fixed at spawn and kept with the agent, as its grant is.
 - **jen allows three models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol`.** They're written as OpenRouter writes them, the one provider assumed until [JEN-43](https://linear.app/reveer/issue/JEN-43). The list is enforced at three points:
   - **`jen config set`** refuses a default that isn't on the list and names the ones that are.
@@ -47,7 +47,7 @@ None.
 
 ### Modified Capabilities
 
-- `agent-delegation`: `spawn_agent`'s required name and optional model, referring to sub-agents by name, the error for a send to a name, the allowed models and the guidance in its description, `list_agents` giving names and models, and an agent told its own model.
+- `agent-delegation`: `spawn_agent`'s required name and model, referring to sub-agents by name, the error for a send to a name, the allowed models and the guidance in its description, `list_agents` giving names and models, and an agent told its own model.
 - `agent-runtime`: a spawn's name and model, a relayed message carrying its sender's name, the allowed models and the subset offered, a model inherited up the tree, each agent's model calls made with its own model, and refusing to start with a default that isn't allowed.
 - `jen-command`: `jen config set` refusing a model that isn't allowed, and the live view showing a sub-agent's name and model, and its name as a sender.
 - `agent-protocol`, `model-port` and `openai-responses-adapter`: a message from a named agent carries the name, and the model sees it in the `From:` line.
