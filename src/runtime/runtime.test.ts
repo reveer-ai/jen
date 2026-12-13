@@ -471,7 +471,7 @@ describe("sub-agents' names", () => {
       expect(error.message).toMatch(/^name is required/);
     }
     // A joiner or tag characters alone show nothing.
-    for (const name of ["a".repeat(65), "Release\n2.3", "Release\u20282.3", "Release\u20292.3", "Release\r2.3", "\u202eRelease", "Release \ud800", "Tab\there", "\u0000x", "private\ue000", "\u200d", "\u{E0041}\u{E0042}", " \u200d\u{E007F} "]) {
+    for (const name of ["a".repeat(65), "Release\n2.3", "Release\u20282.3", "Release\u20292.3", "Release\r2.3", "\u202eRelease", "Release \ud800", "Tab\there", "\u0000x", "private\ue000", "\u200d", "\u{E0041}\u{E0042}", " \u200d\u{E007F} ", "\u200d \u200d", "\u200d\u3000\u200d", "\u{E0041} \u{E0042}"]) {
       const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
       expect(error.message, JSON.stringify(name)).toBe("name must be 1 to 64 characters on one line, with something visible and no control or format characters, saying what the sub-agent is for");
     }

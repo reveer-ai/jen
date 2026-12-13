@@ -1083,7 +1083,7 @@ const EMOJI_PART = (cp: number) => cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe0
 
 // The sub-agent's name trimmed, or undefined if it isn't one: 1 to
 // MAX_SUB_NAME characters, none of them UNNAMEABLE but EMOJI_PART, and not
-// all EMOJI_PART, which shows nothing.
+// all EMOJI_PART and spaces, which show nothing.
 export function subAgentName(name: string): string | undefined {
   const trimmed = name.trim();
   const chars = [...trimmed];
@@ -1091,7 +1091,7 @@ export function subAgentName(name: string): string | undefined {
   for (const c of chars) {
     if (UNNAMEABLE.test(c) && !EMOJI_PART(c.codePointAt(0)!)) return undefined;
   }
-  if (chars.every((c) => EMOJI_PART(c.codePointAt(0)!))) return undefined;
+  if (chars.every((c) => EMOJI_PART(c.codePointAt(0)!) || /\s/u.test(c))) return undefined;
   return trimmed;
 }
 
