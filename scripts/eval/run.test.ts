@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
 import { busy, callOpen, faults, measure, runTask, RuntimeApi, sumUsage, type Event, type Observed } from "./run.ts";
-import { promptTask, TASKS } from "./tasks.ts";
+import { promptTask, TASKS, type Task } from "./tasks.ts";
 
 // A recorded run: the root replies once, and a1, a sub-agent, replies to it.
 const ids = ["root", "a1"];
@@ -191,7 +191,7 @@ describe("running a task against a runtime", () => {
 
   test("a spawn the runtime refuses errors the run with the runtime's error", async () => {
     const api = await stub((req, res) => res.writeHead(403, { "content-type": "application/json" }).end('{"error":"the runtime already holds 10 agents"}'));
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal });
     expect(run).toMatchObject({ task: "direct", outcome: "errored", error: 'POST /agents answered 403: {"error":"the runtime already holds 10 agents"}', faults: [] });
   });
 
@@ -204,8 +204,43 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "errored", error: 'GET /agents/r1/events answered 502: {"error":"agent r1 could not be reached"}', faults: [] });
+  });
+
+  test("the root is offered only the side's model, unless the task is offered every model, and the check sees each agent's name and model", async () => {
+    const created: unknown[] = [];
+    let seen: unknown;
+    const api = await stub((req, res) => {
+      if (req.method === "POST" && req.url === "/agents") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        return void req.on("end", () => (created.push(JSON.parse(body)), res.writeHead(201).end('{"id":"r1"}')));
+      }
+      if (req.method === "POST" && req.url === "/agents/r1/messages") return res.writeHead(202).end();
+      if (req.method === "GET" && req.url === "/agents")
+        return res.writeHead(200).end('[{"id":"r1","parent":null,"name":"run-1","model":"openai/gpt-6-luna","state":"running"},{"id":"c1","parent":"r1","name":"Design","model":"openai/gpt-6.2-sol","state":"stopped"}]');
+      if (req.url === "/agents/r1/events") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`id: 1\nevent: item\ndata: ${JSON.stringify({ type: "message", role: "assistant", text: "Done." })}\n\n`);
+        return;
+      }
+      if (req.url === "/agents/c1/events") return res.writeHead(200, { "content-type": "text/event-stream" }).end();
+      if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
+      res.writeHead(404).end('{"error":"no route"}');
+    });
+    const check: Task["check"] = async ({ agents }) => ((seen = agents.map(({ id, name, model }) => ({ id, name, model }))), []);
+    const signal = new AbortController().signal;
+    await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: { ...direct, check }, name: "run-1", signal, quietMs: 100 });
+    await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: { ...direct, models: "all", check }, name: "run-2", signal, quietMs: 100 });
+    expect(created).toEqual([
+      { grant: { spawn: true }, name: "run-1", models: ["openai/gpt-6-luna"] },
+      { grant: { spawn: true }, name: "run-2" },
+    ]);
+    expect(seen).toEqual([
+      { id: "r1", name: "run-1", model: "openai/gpt-6-luna" },
+      { id: "c1", name: "Design", model: "openai/gpt-6.2-sol" },
+    ]);
   });
 
   test("a sub-agent deleted mid-run, whose stream is then refused, doesn't error the run", async () => {
@@ -228,7 +263,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "passed", agents: [{ id: "r1" }, { id: "c1", parent: "r1" }] });
   });
 
@@ -251,7 +286,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "errored", error: 'GET /agents/c1/events answered 502: {"error":"agent c1 could not be reached"}' });
   });
 
@@ -280,7 +315,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "passed", faults: [] });
     expect(run.events.at(-1)).toMatchObject({ item: { text: "Canberra." } });
   }, 20_000);
@@ -311,7 +346,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 3_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: { ...direct, limitMs: 3_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "passed", faults: [] });
   }, 20_000);
 
@@ -343,7 +378,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: { ...direct, limitMs: 7_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: { ...direct, limitMs: 7_000 }, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(run).toMatchObject({ outcome: "passed", faults: [] });
   }, 20_000);
 
@@ -363,7 +398,7 @@ describe("running a task against a runtime", () => {
       if (req.method === "DELETE" && req.url === "/agents/r1") return res.writeHead(204).end();
       res.writeHead(404).end('{"error":"no route"}');
     });
-    const run = await runTask({ api, runtime: "jen-eval-x-a", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
+    const run = await runTask({ api, runtime: "jen-eval-x-a", model: "openai/gpt-6-luna", task: direct, name: "run-1", signal: new AbortController().signal, quietMs: 100 });
     expect(messaged).toBe(true);
     expect(run).toMatchObject({ outcome: "passed", faults: [], agents: [{ id: "r1", parent: "owner" }], metrics: { agents: 1, usage: null, tools: {} } });
     expect(run.events.map((e) => e.kind === "item" && e.item.type === "message" && e.item.text)).toEqual(["What's the capital of Australia?", "Canberra."]);

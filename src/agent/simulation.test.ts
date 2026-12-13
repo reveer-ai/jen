@@ -195,7 +195,7 @@ async function simulate(seed: number): Promise<Sim> {
   };
 
   const boot = (node: (typeof TREE)[number]) => {
-    const identity: Identity = { id: node.id, parent: node.parent, grant: node.grant };
+    const identity: Identity = { id: node.id, parent: node.parent, grant: node.grant, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
     const store = sim.stores.get(node.id)!;
     const born = (generation.get(node.id) ?? 0) + 1;
     generation.set(node.id, born);
@@ -427,9 +427,9 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
     await runtime.startup(docker.add({ name: "jen-runtime" }).id);
     const root = await runtime.spawn(null, { spawn: true }, "root");
     const rootToken = env(root.id, "JEN_TOKEN")!;
-    const base = await listen(createRuntimeServer({ runtime, ownerToken, model: { model: "m", apiKey: "", baseURL: "http://unused" } }));
+    const base = await listen(createRuntimeServer({ runtime, ownerToken, model: { apiKey: "", baseURL: "http://unused" } }));
     const rootClient = new RuntimeClient(base, rootToken);
-    const child = await rootClient.request("POST", "/agents", { grant: {} }) as { id: string };
+    const child = await rootClient.request("POST", "/agents", { grant: {}, name: "Helper" }) as { id: string };
     const check = vi.fn(unreachable(rootClient));
     const parent = new Agent({
       store: rootStore, tools: [], instructions: "", wait: true, unreachable: check, targets: subAgentTarget,
@@ -482,13 +482,13 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
     }
     await vi.waitFor(() => expect(rootStore.load().at(-1)).toEqual(say("wait settled")));
     expect(rootStore.owed()).toEqual([]);
-    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: STILL_STOPPED });
+    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, fromName: "Helper", text: STILL_STOPPED });
     expect(childModel.calls).toHaveLength(0);
 
     await rootClient.request("POST", `/agents/${child.id}/messages`, { text: "resume the task" });
     await childAgent!.idle();
     await parent.idle();
-    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, text: "actual child reply" });
+    expect(rootStore.load()).toContainEqual({ type: "message", role: "user", from: child.id, fromName: "Helper", text: "actual child reply" });
   } finally {
     for (const agent of opened) agent.close();
     vi.useRealTimers();

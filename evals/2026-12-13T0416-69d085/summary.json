@@ -1,0 +1,51 @@
+{
+ "id": "69d085",
+ "command": "npm run eval -- --tasks choose-model --runs 30 --parallel 16",
+ "started": "2026-12-13T04:16:13.826Z",
+ "ended": "2026-12-13T04:19:10.354Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "8f875097af30f42c86aa818975e55c646952bd97",
+    "commit": "b400c599094180c9175c877d6bfd1201dd9d6c01",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "choose-model",
+   "hash": "cae4293cc780c2ac"
+  }
+ ],
+ "results": [
+  {
+   "task": "choose-model",
+   "side": "a",
+   "runs": 30,
+   "passes": 10,
+   "errored": 0,
+   "interval": [
+    0.19230498083676134,
+    0.5121994835545616
+   ],
+   "faults": {
+    "replies": 16,
+    "check": 9
+   },
+   "median": {
+    "durationMs": 41477.5,
+    "calls": 8,
+    "tokens": 13193
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

@@ -98,20 +98,23 @@ export function frame(tree: Tree, o: FrameOptions): string[] {
 
 // An agent's line, then each running agent under it the same way, indented.
 // A stopped root has nothing under it, and a stopped sub-agent doesn't show.
-function block(tree: Tree, a: Watched, indent: number, now: number, out: Seg[][]) {
-  out.push(row(a, indent, now));
+// rootModel is the model of the root the agent is under.
+function block(tree: Tree, a: Watched, indent: number, now: number, out: Seg[][], rootModel = a.model) {
+  out.push(row(a, indent, now, rootModel));
   if (a.state === "stopped") return;
-  for (const child of tree.children(a.id)) if (child.state !== "stopped") block(tree, child, indent + 2, now, out);
+  for (const child of tree.children(a.id)) if (child.state !== "stopped") block(tree, child, indent + 2, now, out, rootModel);
 }
 
-// The agent's symbol and name, how long it has been working while it is, and
-// its latest action, two spaces after.
-function row(a: Watched, indent: number, now: number): Seg[] {
+// The agent's symbol and name, its model when it isn't its root's, how long
+// it has been working while it is, and its latest action, two spaces after.
+// A root is @<name>; a sub-agent shows its name plain, or its ID without one.
+function row(a: Watched, indent: number, now: number, rootModel: string): Seg[] {
   const stopped = a.state === "stopped";
   const working = !stopped && a.working;
   const symbol = stopped ? seg("·", DIM) : working ? seg(SPINNER[Math.floor(now / FRAME_MS) % SPINNER.length]!, CYAN) : seg("○", DIM);
-  const name = a.name !== null ? seg(`@${a.name}`, stopped ? DIM : BOLD) : seg(a.id);
+  const name = a.parent === null ? seg(a.name === null ? a.id : `@${a.name}`, stopped ? DIM : BOLD) : seg(a.name ?? a.id);
   const line = [seg(" ".repeat(indent)), symbol, seg(" "), name];
+  if (a.model !== rootModel) line.push(seg(` ${a.model.slice(a.model.lastIndexOf("/") + 1)}`, DIM));
   if (working && a.since !== undefined) line.push(seg(` ${duration(now - a.since)}`, DIM));
   if (!stopped && a.latest) line.push(seg("  "), action(a.latest));
   return line;

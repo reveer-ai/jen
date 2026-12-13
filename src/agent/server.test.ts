@@ -268,6 +268,20 @@ describe("every message carries its sender", () => {
     expect((await stream.items(1))[0]!.item).toEqual({ type: "message", role: "user", from: "a1b2c3d4e5f6", text: "hello" });
   });
 
+  test("the sender's name, percent-encoded by the runtime, is kept and shown as fromName", async () => {
+    await serve(new ScriptedModel([[assistant("hi")]]));
+    const stream = await openEvents();
+    await post("done", { headers: { ...auth, "Jen-From": "3f9a12bc4d5e", "Jen-From-Name": "Release%202.3%20%F0%9F%9A%80" } });
+    expect((await stream.items(1))[0]!.item).toEqual({ type: "message", role: "user", from: "3f9a12bc4d5e", fromName: "Release 2.3 🚀", text: "done" });
+  });
+
+  test("a sender's name that doesn't decode is left out", async () => {
+    await serve({ next: () => new Promise(() => {}) }, { wake: "w1" });
+    await post("first", { headers: { ...auth, "Jen-From": "owner" } });
+    await post("hi", { headers: { ...auth, "Jen-From": "3f9a12bc4d5e", "Jen-From-Name": "%E0%A4%A" } });
+    expect(store.inbox()).toEqual([{ from: "3f9a12bc4d5e", text: "hi" }]);
+  });
+
   test("an old urgent field is ignored: the message is saved as any other", async () => {
     await serve({ next: () => new Promise(() => {}) }, { wake: "w1" });
     expect((await fetch(`${base}/messages`, { method: "POST", headers: sender, body: JSON.stringify({ text: "stop", urgent: true }) })).status).toBe(202);

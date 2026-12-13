@@ -57,9 +57,14 @@ export class OpenAIResponsesModel implements Model {
 function toInput(item: Item): ResponseInputItem[] {
   switch (item.type) {
     case "message":
-      // A received message names its sender in a header line, unless it has
-      // none. An empty assistant message only marks where a turn ended.
-      if (item.role === "user") return [{ role: "user", content: item.from === "" ? item.text : `From: ${item.from}\n\n${item.text}` }];
+      // A received message names its sender in a header line, with the
+      // sender's name when it has one, unless it has no sender. An empty
+      // assistant message only marks where a turn ended.
+      if (item.role === "user") {
+        if (item.from === "") return [{ role: "user", content: item.text }];
+        const sender = item.fromName === undefined ? item.from : `${item.from} (${item.fromName})`;
+        return [{ role: "user", content: `From: ${sender}\n\n${item.text}` }];
+      }
       return item.text === "" ? [] : [{ role: "assistant", content: item.text }];
     case "tool_call":
       return [{ type: "function_call", call_id: item.id, name: item.name, arguments: JSON.stringify(item.input) }];

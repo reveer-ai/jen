@@ -162,6 +162,19 @@ test("a sender shows as you for the owner, @<name> for a root, the parent for an
   expect(await latest(home.id, "job-3f2a")).toBe("job-3f2a");
 });
 
+test("a named sub-agent shows by its name, plain, and a sender the tree no longer holds by the name its message carries", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  const sub = runtime.add({ parent: home.id, name: "Release 2.3", model: "openai/gpt-6.2-sol" });
+  const w = await watch();
+  await vi.waitFor(() => expect(runtime.streams(home.id)).toBe(1));
+  expect(w.get(sub.id)).toMatchObject({ name: "Release 2.3", model: "openai/gpt-6.2-sol" });
+  runtime.save(home.id, [{ type: "message", role: "user", from: sub.id, fromName: "Release 2.3", text: "done" }]);
+  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Release 2.3", text: "done" }));
+  runtime.save(home.id, [{ type: "message", role: "user", from: "c0c0c0c0c0c0", fromName: "Gone", text: "bye" }]);
+  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Gone", text: "bye" }));
+});
+
 test("a tool call's input is put in a few words by tool", () => {
   expect(summarize("spawn_agent", { grant: { spawn: true, workspace: true } })).toBe("workspace, spawn");
   expect(summarize("spawn_agent", { grant: { spawn: false } })).toBe("");

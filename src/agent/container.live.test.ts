@@ -100,8 +100,8 @@ async function serveProxy(token: string) {
 // command line. host.docker.internal is added so Linux has it too.
 async function start(volume: string, token: string, proxyPort: number, containers: string[]): Promise<string> {
   const identity = { JEN_AGENT_ID: "a1b2c3d4e5f6", JEN_PARENT: "owner", JEN_GRANT: '{"spawn":false}' };
-  const env = { ...process.env, JEN_MODEL: model, JEN_TOKEN: token, JEN_RUNTIME_URL: `http://host.docker.internal:${proxyPort}`, ...identity };
-  const names = ["JEN_MODEL", "JEN_TOKEN", "JEN_RUNTIME_URL", ...Object.keys(identity)];
+  const env = { ...process.env, JEN_MODEL: model, JEN_MODELS: JSON.stringify([{ id: model, use: "" }]), JEN_TOKEN: token, JEN_RUNTIME_URL: `http://host.docker.internal:${proxyPort}`, ...identity };
+  const names = ["JEN_MODEL", "JEN_MODELS", "JEN_TOKEN", "JEN_RUNTIME_URL", ...Object.keys(identity)];
   const container = `${volume}-${randomBytes(4).toString("hex")}`;
   containers.push(container);
   const args = ["run", "-d", "--name", container, "-p", "127.0.0.1::8080", "--add-host", "host.docker.internal:host-gateway", "-v", `${volume}:/state`, ...names.flatMap((n) => ["-e", n]), "jen-agent"];

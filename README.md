@@ -6,7 +6,7 @@ jen runs AI agents on your machine. Each agent runs in its own container, delega
 
 - **Node 26** or later, from [nodejs.org](https://nodejs.org).
 - **On Linux, Docker Engine** 28.0 or later: [Docker Engine](https://docs.docker.com/engine/install/), or [Docker Desktop](https://docs.docker.com/desktop/), which jen starts itself when it isn't running. On a Mac, jen brings its own engine, so you need no Docker.
-- **A key for a model provider that serves OpenAI's Responses API**, such as OpenAI or OpenRouter. Agents use hosted models and run none of their own.
+- **A key for a model provider that serves OpenAI's Responses API and names models as OpenRouter does**, such as OpenRouter. Agents use hosted models and run none of their own.
 
 jen runs on Linux, and on Macs with Apple silicon. Its model calls ignore a proxy your environment sets, and don't trust the certificates a company adds to inspect TLS, so on a network that requires either, they fail.
 
@@ -31,7 +31,7 @@ jen
 jen @home open
 ```
 
-`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, its base URL, such as `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`, and your key. `jen config` shows them, and `jen config set` changes them. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <message>` sends `home` a message, shows it working and prints its reply. `jen` shows every agent and its sub-agents working, live, and takes messages to them: start one with `@home`. `jen @home` does the same for `home` alone. Esc leaves, and the agents keep working. `jen @home open` opens its UI in your browser.
+`jen new home` creates an agent named `home`. The first time, jen pulls its images and asks for the model, one of `openai/gpt-6-luna`, `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol`, its base URL, such as `https://openrouter.ai/api/v1`, and your key. Each agent you create runs on that model, and an agent picks one of the three for each sub-agent it starts. `jen config` shows them, and `jen config set` changes them. On a Mac, agents run in jen's machine, a small Linux VM of its own, which the first command that needs it starts. `jen @home <message>` sends `home` a message, shows it working and prints its reply. `jen` shows every agent and its sub-agents working, live, each sub-agent by the name its parent gave it, with its model when it isn't its root's, and takes messages to them: start one with `@home`. `jen @home` does the same for `home` alone. Esc leaves, and the agents keep working. `jen @home open` opens its UI in your browser.
 
 Agents keep running until you stop them, and keep their conversations and files when stopped. `jen stop all` stops every agent, and on a Mac jen's machine. `jen delete @home` deletes `home` and everything under it, with their conversations and files. `jen help` lists every command.
 

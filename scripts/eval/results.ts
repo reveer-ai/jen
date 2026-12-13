@@ -55,6 +55,8 @@ export interface Summary {
   started: string;
   ended: string;
   partial: boolean;
+  // Whether it ran every task in TASKS, as a model's admission needs.
+  allTasks: boolean;
   sides: Side[];
   tasks: { name: string; hash: string }[];
   results: TaskResult[];

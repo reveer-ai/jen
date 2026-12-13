@@ -16,7 +16,7 @@ afterEach(() => close?.());
 test("jen new creates a running root with spawn and workspace", async () => {
   const { ctx, api, out } = await setup();
   await newRoot(ctx, "home");
-  expect([...api.agents.values()]).toEqual([{ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: true }, state: "running" }]);
+  expect([...api.agents.values()]).toEqual([{ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: true }, model: "openai/gpt-6-luna", state: "running" }]);
   expect(out).toEqual(["created @home. Message it with: jen @home <message>"]);
 });
 

@@ -29,4 +29,5 @@ Once the maintainer approves:
 
 1. Run the project's close-out. With OpenSpec, archive the change and sync its specs (the `openspec-archive-change` skill).
 2. Record the work as done in the project record's status, as one line linking the pull request.
-3. Merge as the project's conventions say. If the issue tracker doesn't close the issue on merge, close it.
+3. Ask the maintainer whether the issue's estimate held. If it didn't, set the estimate to what the task took and comment the original on the issue.
+4. Merge as the project's conventions say. If the issue tracker doesn't close the issue on merge, close it.

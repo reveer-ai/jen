@@ -5,7 +5,8 @@
 // runtime checks the token again when it acts, so one that stops being
 // current while its request waits is refused then. Requests to an agent's
 // protocol are relayed to it with its own token, which never leaves the
-// runtime, and a message with its sender in Jen-From. POST /workspace/commands
+// runtime, and a message with its sender in Jen-From, and the sender's name,
+// percent-encoded, in Jen-From-Name when it's an agent with one. POST /workspace/commands
 // runs a command in the caller's own workspace, and in no other, and GET and
 // PUT /workspace/files?path=<path> read and write a file's raw bytes there.
 // GET /agents/:id/conversation is relayed like /events, with its query, and
@@ -17,17 +18,19 @@
 // viewer's token from its URL's fragment and sends it with every request.
 // POST /model/responses is an agent's model call: the runtime checks it
 // against the request its adapter builds (see model.ts), sends it to the
-// provider with the owner's key, which never reaches an agent, and streams
-// the answer back. It's the only route under /model. As it streams, it keeps
+// provider with the owner's key, which never reaches an agent, with the
+// calling agent's own model in place of the one it names, and streams the
+// answer back. It's the only route under /model. As it streams, it keeps
 // a copy of the answer, and once the answer ends adds the call and the
 // answer's usage to the calling agent's count. Counts live in memory for every
 // agent since the runtime started, deleted ones included, each with its root,
 // and only the owner reads them, at GET /usage. Nothing an agent can read
 // carries them, so measuring agents changes nothing they see.
 //
-// The owner's POST /agents takes {"grant", "name"}, and names the root it
-// spawns; an agent's takes only {"grant"}, since a sub-agent has no name. An
-// agent is described as {"id", "parent", "name", "grant", "state"}.
+// The owner's POST /agents takes {"grant", "name"} and an optional "models",
+// the models the new root's tree is offered; an agent's takes {"grant",
+// "name"} and an optional "model" for its sub-agent. An agent is described as
+// {"id", "parent", "name", "grant", "model", "state"}.
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
@@ -40,8 +43,9 @@ import { MAX_FILE, MAX_TIMEOUT } from "./workspace.ts";
 export interface RuntimeServerOptions {
   runtime: Runtime;
   ownerToken: string;
-  // What agents' model calls are made with. Only the model route reads it.
-  model: { model: string; apiKey: string; baseURL?: string };
+  // What agents' model calls are made with. Only the model route reads it,
+  // and each call's model is the calling agent's, from the runtime.
+  model: { apiKey: string; baseURL?: string };
   // Replaces the fetch model calls are sent with. Tests use it to stub the
   // provider.
   fetch?: typeof globalThis.fetch;
@@ -95,6 +99,18 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
   const responses = `${(model.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "")}/responses`;
   // Each agent's model usage, by agent ID, in the order agents first called.
   const usage = new Map<string, Usage>();
+  // What never changes about each agent that has called the model or sent a
+  // message: its root, name and model, looked up once.
+  const known = new Map<string, Promise<{ root: string; name: string | null; model: string }>>();
+  const lookup = (id: string) => {
+    let found = known.get(id);
+    if (found === undefined) {
+      found = runtime.lookup(id);
+      known.set(id, found);
+      found.catch(() => known.delete(id));
+    }
+    return found;
+  };
 
   // Adds one call to the agent's count, and the tokens of the answer's usage
   // when body is a JSON answer that has one.
@@ -132,14 +148,18 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     if (body === undefined) return tooLarge(res, MAX_BODY);
     let grant: unknown;
     let name: unknown;
+    let model: unknown;
+    let models: unknown;
     try {
-      ({ grant, name } = JSON.parse(body) ?? {});
+      ({ grant, name, model, models } = JSON.parse(body) ?? {});
     } catch {
       return json(res, 400, { error: "the body is not JSON" });
     }
     if (!isGrant(grant)) return json(res, 400, { error: 'grant must be an object of "spawn" and "workspace", each a boolean, such as {"spawn": true}' });
     if (name !== undefined && typeof name !== "string") return json(res, 400, { error: "name must be a string" });
-    json(res, 201, await runtime.spawn(caller, grant, name));
+    if (model !== undefined && typeof model !== "string") return json(res, 400, { error: "model must be a string" });
+    if (models !== undefined && !(Array.isArray(models) && models.every((m) => typeof m === "string"))) return json(res, 400, { error: "models must be a list of model IDs" });
+    json(res, 201, await runtime.spawn(caller, grant, name, { model, models }));
   }
 
   // Runs a command in the caller's own workspace. A caller that hangs up
@@ -212,10 +232,11 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     } catch {
       return json(res, 400, { error: "the body is not JSON" });
     }
-    const checked = checkModelRequest(parsed, model.model);
+    // An agent's root and model never change while the runtime runs, so
+    // they're looked up once, on its first call.
+    const { root, model: own } = await lookup(caller.id);
+    const checked = checkModelRequest(parsed, own);
     if ("error" in checked) return json(res, 400, { error: checked.error });
-    // An agent's root never changes, so it's looked up once, on its first call.
-    const root = usage.get(caller.id)?.root ?? (await runtime.rootOf(caller.id));
     // A caller that hung up while its body arrived gets nothing sent.
     if (hangUp.signal.aborted) return;
     // From here on the call counts, whatever comes of it.
@@ -284,6 +305,9 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
       const problem = checkMessage(message);
       if (problem !== undefined) refusal = new RuntimeError(400, problem);
     }
+    // The sender's name, before finding the target starts it: a lookup that
+    // failed after would leave it held.
+    const fromName = path === "/messages" && caller ? (await lookup(caller.id)).name : null;
     const target: Address =
       path === "/messages"
         ? await runtime.messageTarget(caller!, id, refusal)
@@ -301,7 +325,10 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     if (res.destroyed && message === undefined) return;
     const headers: http.OutgoingHttpHeaders = { authorization: `Bearer ${target.token}` };
     for (const name of FORWARDED) if (req.headers[name] !== undefined) headers[name] = req.headers[name];
-    if (path === "/messages") headers["jen-from"] = caller === null ? "owner" : caller!.id;
+    if (path === "/messages") {
+      headers["jen-from"] = caller === null ? "owner" : caller!.id;
+      if (fromName !== null) headers["jen-from-name"] = encodeURIComponent(fromName);
+    }
     if (message !== undefined) headers["content-length"] = message.length;
     const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });
     upstream.on("response", (answer) => {

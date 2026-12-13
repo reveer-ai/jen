@@ -7,6 +7,9 @@
 // runtime runs, its token and port are read from its container instead.
 
 import { randomBytes } from "node:crypto";
+// The command's one value import from the runtime: the package ships the
+// compiled file beside cli/ (scripts/build.ts).
+import { allowedList, isAllowed } from "../runtime/models.ts";
 import { DockerError, type Docker } from "./docker.ts";
 import { VERSION } from "./release.ts";
 
@@ -141,20 +144,35 @@ export const alive = (state: string) => state === "running" || state === "restar
 // The key as it's shown: its last four characters at most.
 export const mask = (key: string) => (key.length > 8 ? `…${key.slice(-4)}` : "…");
 
+// Refuses settings whose model jen doesn't allow, such as ones saved before
+// jen kept a list, before anything starts or replaces the runtime, which
+// would refuse to start on it.
+export function checkModel(settings: Settings) {
+  if (!isAllowed(settings.model)) throw new Refusal(`the model ${settings.model} isn't one jen allows. Run jen config set to choose one of ${allowedList()}.`);
+}
+
 // Asks for the model, the base URL and the key, in that order, showing each
 // current value, and keeping it on an empty answer. All three are required,
-// so with no current value they're asked again. The owner token is
-// made up the first time, and kept.
+// so with no current value they're asked again. The model must be one jen
+// allows, so any other answer, or an empty one over a saved model jen
+// doesn't allow, is asked again with the allowed models listed. The owner
+// token is made up the first time, and kept.
 export async function askSettings(terminal: Terminal, current?: Settings): Promise<Settings> {
-  const required = async (ask: () => Promise<string>, kept: string | undefined) => {
-    for (;;) {
-      const answer = (await ask()).trim();
-      if (answer !== "") return answer;
-      if (kept) return kept;
+  // refused says the last answer, or the value it kept, wasn't valid.
+  const required = async (ask: (refused: boolean) => Promise<string>, kept: string | undefined, valid: (value: string) => boolean = () => true) => {
+    for (let refused = false; ; ) {
+      const answer: string = (await ask(refused)).trim();
+      const value: string | undefined = answer !== "" ? answer : kept;
+      if (value && valid(value)) return value;
+      refused = !!value;
     }
   };
   const shown = (value: string | undefined) => (value ? ` [${value}]` : "");
-  const model = await required(() => terminal.ask(`model${shown(current?.model)}: `), current?.model);
+  const model = await required(
+    (refused) => terminal.ask(`model${refused ? `, one of ${allowedList()}` : ""}${shown(current?.model)}: `),
+    current?.model,
+    isAllowed,
+  );
   const baseURL = await required(() => terminal.ask(`base URL${shown(current?.baseURL)}: `), current?.baseURL);
   const apiKey = await required(() => terminal.askHidden(`model key${current?.apiKey ? ` [${mask(current.apiKey)}]` : ""}: `), current?.apiKey);
   return {

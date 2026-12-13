@@ -11,12 +11,16 @@ import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
 
-const env = { JEN_AGENT_ID: "a1b2c3d4e5f6", JEN_PARENT: "owner", JEN_GRANT: '{"spawn":true}' };
+const LUNA = { id: "openai/gpt-6-luna", use: "fast and cheap, for most work" };
+const TERRA = { id: "openai/gpt-6.1-terra", use: "mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price" };
+const SOL = { id: "openai/gpt-6.2-sol", use: "the most capable, for the hardest reasoning and design; 20 times luna's price" };
+const env = { JEN_AGENT_ID: "a1b2c3d4e5f6", JEN_PARENT: "owner", JEN_GRANT: '{"spawn":true}', JEN_MODEL: "openai/gpt-6-luna", JEN_MODELS: JSON.stringify([LUNA]) };
 
 describe("the agent knows who it is", () => {
-  test("reads its ID, parent, grant and wake ID", () => {
-    expect(readIdentity({ ...env, JEN_WAKE: "w1" })).toEqual({ id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false }, wake: "w1" });
+  test("reads its ID, parent, grant, model, offered models and wake ID", () => {
+    expect(readIdentity({ ...env, JEN_WAKE: "w1" })).toEqual({ id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [LUNA], wake: "w1" });
     expect(readIdentity(env).wake).toBeUndefined();
+    expect(readIdentity({ ...env, JEN_MODEL: SOL.id, JEN_MODELS: JSON.stringify([LUNA, TERRA, SOL]) })).toMatchObject({ model: SOL.id, models: [LUNA, TERRA, SOL] });
   });
 
   test("reads a grant with both capabilities", () => {
@@ -25,7 +29,7 @@ describe("the agent knows who it is", () => {
 
   // The entrypoint, run as the container runs it, with everything else it needs.
   function main(overrides: Record<string, string | undefined>) {
-    const vars: Record<string, string | undefined> = { ...process.env, JEN_MODEL: "m", JEN_TOKEN: "t", JEN_API_KEY: undefined, JEN_BASE_URL: undefined, ...env, ...overrides };
+    const vars: Record<string, string | undefined> = { ...process.env, JEN_TOKEN: "t", JEN_API_KEY: undefined, JEN_BASE_URL: undefined, ...env, ...overrides };
     for (const [name, value] of Object.entries(vars)) if (value === undefined) delete vars[name];
     return spawnSync(process.execPath, [join(import.meta.dirname, "main.ts")], { env: vars as NodeJS.ProcessEnv, encoding: "utf8", timeout: 10_000 });
   }
@@ -43,6 +47,13 @@ describe("the agent knows who it is", () => {
     ["JEN_GRANT", { JEN_GRANT: '{"spawn":false,"x":true}' }],
     ["JEN_GRANT", { JEN_GRANT: '{"spawn":false,"workspace":"yes"}' }],
     ["JEN_WAKE", { JEN_WAKE: "" }],
+    ["JEN_MODEL", { JEN_MODEL: "" }],
+    ["JEN_MODELS", { JEN_MODELS: undefined }],
+    ["JEN_MODELS", { JEN_MODELS: "luna" }],
+    ["JEN_MODELS", { JEN_MODELS: "[]" }],
+    ["JEN_MODELS", { JEN_MODELS: '["openai/gpt-6-luna"]' }],
+    ["JEN_MODELS", { JEN_MODELS: '[{"id":"","use":"x"}]' }],
+    ["JEN_MODELS", { JEN_MODELS: '[{"id":"openai/gpt-6-luna"}]' }],
   ])("exits non-zero naming %s when it's missing or malformed", (name, overrides) => {
     const run = main(overrides);
     expect(run.status).not.toBe(0);
@@ -85,9 +96,11 @@ afterEach(async () => {
   await new Promise((resolve) => runtime.close(resolve));
 });
 
-const child: Identity = { id: "c0c0c0c0c0c0", parent: "a1b2c3d4e5f6", grant: { spawn: false, workspace: false } };
-const lead: Identity = { id: "e0e0e0e0e0e0", parent: "a1b2c3d4e5f6", grant: { spawn: true, workspace: false } };
-const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false } };
+const child: Identity = { id: "c0c0c0c0c0c0", parent: "a1b2c3d4e5f6", grant: { spawn: false, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const lead: Identity = { id: "e0e0e0e0e0e0", parent: "a1b2c3d4e5f6", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+// A root whose tree is offered every allowed model, so it may choose.
+const chooser: Identity = { ...root, models: [LUNA, TERRA, SOL] };
 const signal = new AbortController().signal;
 
 // A record of debts kept in memory, as the store keeps them.
@@ -209,23 +222,23 @@ describe("the agent records which sub-agents owe it a reply", () => {
 });
 
 describe("the model sees no agent ID it can't message", () => {
-  test("spawn_agent returns the new agent's ID, grant and state, and not its parent", async () => {
-    answer = () => ({ status: 201, body: { id: "d1d1d1d1d1d1", parent: root.id, grant: { spawn: false }, state: "running" } });
-    const output = await toolOf(root, "spawn_agent").run({ grant: { spawn: false } }, signal);
-    expect(requests).toEqual([{ method: "POST", path: "/agents", auth: "Bearer agent-token", body: { grant: { spawn: false } } }]);
-    expect(JSON.parse(output)).toEqual({ id: "d1d1d1d1d1d1", grant: { spawn: false }, state: "running" });
+  test("spawn_agent returns the new agent's ID, name, grant and state, and not its parent", async () => {
+    answer = () => ({ status: 201, body: { id: "d1d1d1d1d1d1", parent: root.id, name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" } });
+    const output = await toolOf(root, "spawn_agent").run({ name: "Writer", grant: { spawn: false } }, signal);
+    expect(requests).toEqual([{ method: "POST", path: "/agents", auth: "Bearer agent-token", body: { name: "Writer", grant: { spawn: false } } }]);
+    expect(JSON.parse(output)).toEqual({ id: "d1d1d1d1d1d1", name: "Writer", grant: { spawn: false }, state: "running" });
   });
 
   test("list_agents lists only direct sub-agents, without parents", async () => {
     answer = () => ({
       status: 200,
       body: [
-        { id: root.id, parent: null, grant: { spawn: true }, state: "running" },
-        { id: "d1d1d1d1d1d1", parent: root.id, grant: { spawn: true }, state: "running" },
-        { id: "f1f1f1f1f1f1", parent: "d1d1d1d1d1d1", grant: { spawn: false }, state: "stopped" },
+        { id: root.id, parent: null, name: "home", grant: { spawn: true }, model: "openai/gpt-6-luna", state: "running" },
+        { id: "d1d1d1d1d1d1", parent: root.id, name: "Research", grant: { spawn: true }, model: "openai/gpt-6-luna", state: "running" },
+        { id: "f1f1f1f1f1f1", parent: "d1d1d1d1d1d1", name: "Notes", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "stopped" },
       ],
     });
-    expect(JSON.parse(await toolOf(root, "list_agents").run({}, signal))).toEqual([{ id: "d1d1d1d1d1d1", grant: { spawn: true }, state: "running" }]);
+    expect(JSON.parse(await toolOf(root, "list_agents").run({}, signal))).toEqual([{ id: "d1d1d1d1d1d1", name: "Research", grant: { spawn: true }, state: "running" }]);
   });
 
   test.each([root, lead, child])("instructions hold neither the agent's ID nor its parent's", (identity) => {
@@ -291,8 +304,147 @@ describe("delegation tools follow the grant", () => {
     for (const name of ["stop_agent", "start_agent", "delete_agent"]) {
       await expect(toolOf(root, name).run({ id: "d1d1d1d1d1d1" }, signal)).rejects.toThrow(notSubAgent("d1d1d1d1d1d1"));
     }
-    expect(requests.map((r) => r.method)).toEqual(["GET", "GET", "GET"]);
+    // Each looks the ID up, then lists the sub-agents for the error.
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(Array(3).fill(["GET /agents/d1d1d1d1d1d1", "GET /agents"]).flat());
     expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
+  });
+});
+
+describe("a parent names its sub-agents, and may choose their models", () => {
+  const schemaOf = (identity: Identity) => toolOf(identity, "spawn_agent").inputSchema as { properties: Record<string, { enum?: string[]; description?: string }>; required: string[] };
+
+  test("spawn_agent requires a name, described for people, and its description says to name it for what it's for", () => {
+    const schema = schemaOf(root);
+    expect(schema.required).toEqual(["name", "grant"]);
+    expect(schema.properties.name!.description).toBe('A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.');
+    expect(toolOf(root, "spawn_agent").description).toContain("Name it for what it's for.");
+    expect(toolOf(root, "list_agents").description).toBe("List your sub-agents, with each one's name, grant and state.");
+  });
+
+  test("a spawn without a name fails naming name, and creates nothing", async () => {
+    for (const input of [{ grant: { spawn: false } }, { name: "", grant: { spawn: false } }] as Json[]) {
+      await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(/name/);
+    }
+    expect(requests).toEqual([]);
+  });
+
+  test("with one model offered, nothing mentions a model: not the schema, the results or the instructions", async () => {
+    expect(Object.keys(schemaOf(root).properties)).toEqual(["name", "grant"]);
+    const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" };
+    answer = (method, path) => (path === "/agents" && method === "GET" ? { status: 200, body: [described] } : { status: 200, body: described });
+    const outputs = [
+      await toolOf(root, "spawn_agent").run({ name: "Writer", grant: { spawn: false }, model: SOL.id }, signal),
+      await toolOf(root, "list_agents").run({}, signal),
+      await toolOf(root, "stop_agent").run({ id: "d1d1d1d1d1d1" }, signal),
+      await toolOf(root, "start_agent").run({ id: "d1d1d1d1d1d1" }, signal),
+    ];
+    for (const output of outputs) expect(output).not.toMatch(/model|luna/);
+    expect(requests[0]!.body).toEqual({ name: "Writer", grant: { spawn: false } });
+    const all = JSON.stringify([instructions(root), toolsFor(root, client, { ...debts, owed: debts.owed_ }, () => {}).map(({ description, inputSchema }) => ({ description, inputSchema }))]);
+    // The instructions speak of model calls, but never of a model to run on.
+    expect(all).not.toMatch(/gpt-|"model"|You run on|'s model/);
+  });
+
+  test("with three models offered, model is required, takes exactly those IDs, its description lists each with its use and names the agent's own, and so do the instructions", () => {
+    const model = schemaOf(chooser).properties.model!;
+    expect(model.enum).toEqual([LUNA.id, TERRA.id, SOL.id]);
+    expect(model.description).toBe(
+      [
+        "The model it runs on, the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. You run on `openai/gpt-6-luna`.",
+        "- `openai/gpt-6-luna`: fast and cheap, for most work.",
+        "- `openai/gpt-6.1-terra`: mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price.",
+        "- `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.",
+      ].join("\n"),
+    );
+    expect(schemaOf(chooser).required).toEqual(["name", "grant", "model"]);
+    expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
+    expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
+    // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
+    expect(instructions(chooser)).toContain("Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.");
+    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose a model");
+    expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
+  });
+
+  test("with a choice, a spawn without a model fails naming model and the offered IDs, and creates nothing", async () => {
+    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", grant: { spawn: false } }, signal)).rejects.toThrow(
+      "model is required: one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol, chosen for the sub-agent's task",
+    );
+    expect(requests).toEqual([]);
+  });
+
+  test("a chosen model reaches the runtime, and results give each agent's model", async () => {
+    const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" };
+    answer = (method, path) => (path === "/agents" && method === "GET" ? { status: 200, body: [described] } : { status: 201, body: described });
+    const spawned = JSON.parse(await toolOf(chooser, "spawn_agent").run({ name: "Designer", grant: { spawn: false }, model: SOL.id }, signal));
+    expect(requests[0]!.body).toEqual({ name: "Designer", grant: { spawn: false }, model: SOL.id });
+    expect(spawned).toEqual({ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" });
+    expect(JSON.parse(await toolOf(chooser, "list_agents").run({}, signal))).toEqual([{ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" }]);
+  });
+});
+
+describe("names for people, IDs for tools", () => {
+  const subAgents = [
+    { id: "3f9a12bc4d5e", parent: "a1b2c3d4e5f6", name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
+    { id: "81c0d2e4a9b7", parent: "a1b2c3d4e5f6", name: "Research", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
+    { id: "a0a0a0a0a0a0", parent: "a1b2c3d4e5f6", name: "Research", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
+    { id: "b0b0b0b0b0b0", parent: "3f9a12bc4d5e", name: "Hidden", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
+  ];
+  beforeEach(() => {
+    lookup = (id) => {
+      const found = subAgents.find((a) => a.id === id);
+      return found ? { status: 200, body: found } : { status: 404, body: { error: `no agent ${id}` } };
+    };
+    answer = (method, path) => (method === "GET" && path === "/agents" ? { status: 200, body: subAgents } : { status: 202 });
+  });
+  const acts = () => requests.filter((r) => r.method !== "GET");
+
+  test("an agent with spawn is told to call sub-agents by name, and how their messages start", () => {
+    for (const identity of [root, lead, chooser]) {
+      const text = instructions(identity);
+      expect(text).toContain("When you write about a sub-agent, to ");
+      expect(text).toContain("call it by its name. Its ID is only for your tools.");
+      expect(text).toContain('a sub-agent\'s with "From: <ID> (<name>)", except');
+    }
+    expect(instructions(root)).toContain("to the user or anyone");
+    expect(instructions(lead)).toContain("to your parent or anyone");
+    expect(instructions(child)).not.toMatch(/its name|<name>/);
+    expect(instructions(child)).toContain('start with "From: <sender>", except');
+  });
+
+  test("a send to a sub-agent's name points to its ID, posting nothing and owing nothing", async () => {
+    await expect(toolOf(root, "message_sub_agent").run({ to: "Writer", text: "hi" }, signal)).rejects.toThrow('"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.');
+    expect(acts()).toEqual([]);
+    expect(debts.owed.size).toBe(0);
+  });
+
+  test("a send to a name two sub-agents share gives both IDs", async () => {
+    await expect(toolOf(root, "message_sub_agent").run({ to: "Research", text: "hi" }, signal)).rejects.toThrow(
+      '"Research" is the name of your sub-agents 81c0d2e4a9b7 and a0a0a0a0a0a0. Address one by its ID.',
+    );
+    expect(acts()).toEqual([]);
+  });
+
+  test("an ID followed by its name, as the sender line writes it, gets the ID alone", async () => {
+    await expect(toolOf(root, "stop_agent").run({ id: "3f9a12bc4d5e (Writer)" }, signal)).rejects.toThrow("Address it by its ID alone: 3f9a12bc4d5e.");
+    await expect(toolOf(root, "message_sub_agent").run({ to: "3f9a12bc4d5e (Writer)", text: "hi" }, signal)).rejects.toThrow("Address it by its ID alone: 3f9a12bc4d5e.");
+    expect(acts()).toEqual([]);
+  });
+
+  test.each(["stop_agent", "start_agent", "delete_agent", "view_sub_agent"])("%s given a name points to the ID, and acts on nothing", async (name) => {
+    await expect(toolOf(root, name).run({ id: "Writer" }, signal)).rejects.toThrow('"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.');
+    expect(acts()).toEqual([]);
+  });
+
+  test("a made-up address, or a grandchild's name, keeps the usual error", async () => {
+    for (const to of ["[user]", "Hidden", "zzzzzzzzzzzz (Writer)"]) {
+      await expect(toolOf(root, "message_sub_agent").run({ to, text: "hi" }, signal)).rejects.toThrow(notSubAgent(to));
+    }
+    expect(acts()).toEqual([]);
+  });
+
+  test("a correct send looks up nothing more", async () => {
+    await toolOf(root, "message_sub_agent").run({ to: "3f9a12bc4d5e", text: "hi" }, signal);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents/3f9a12bc4d5e", "POST /agents/3f9a12bc4d5e/messages"]);
   });
 });
 
@@ -539,6 +691,14 @@ describe("a start asks the runtime about sub-agents that owe a reply", () => {
       { from: "c1c1c1c1c1c1", text: GONE },
     ]);
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents"]);
+  });
+
+  test("a stopped sub-agent's notice carries its name, and a deleted one's only its ID", async () => {
+    answer = () => ({ status: 200, body: [{ ...subAgentOf(root.id)("b1b1b1b1b1b1").body, name: "Writer", state: "stopped" }] });
+    expect(await unreachable(client)(["b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
+      { from: "b1b1b1b1b1b1", fromName: "Writer", text: STILL_STOPPED },
+      { from: "c1c1c1c1c1c1", text: GONE },
+    ]);
   });
 
   test("no owed agents means no request", async () => {

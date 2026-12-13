@@ -130,7 +130,7 @@ A `POST /messages` that arrives while the agent is working SHALL be saved to the
 - **THEN** it gets 202, and the message reaches the model on a later model call
 
 ### Requirement: Every message carries its sender
-The agent SHALL take a message's sender from its `Jen-From` header, which only the runtime sets. A `POST /messages` without a non-empty `Jen-From` SHALL get status 400 and save nothing. The sender SHALL be kept with the message and shown on the event stream once the message is delivered.
+The agent SHALL take a message's sender from its `Jen-From` header, which only the runtime sets. A `POST /messages` without a non-empty `Jen-From` SHALL get status 400 and save nothing. The sender SHALL be kept with the message and shown on the event stream once the message is delivered. When `Jen-From-Name` is present, the agent SHALL decode it and keep it with the message as the sender's name, shown on the event stream as `fromName`.
 
 #### Scenario: No sender
 - **WHEN** a client with the agent's token posts a message without `Jen-From`
@@ -139,6 +139,10 @@ The agent SHALL take a message's sender from its `Jen-From` header, which only t
 #### Scenario: Sender recorded
 - **WHEN** a message arrives with `Jen-From: owner`
 - **THEN** once delivered it appears on the event stream as a user message whose `from` is `owner`
+
+#### Scenario: Sender's name recorded
+- **WHEN** a message arrives with `Jen-From: 3f9a12bc4d5e` and `Jen-From-Name: Release%202.3`
+- **THEN** once delivered it appears on the event stream with `from` `3f9a12bc4d5e` and `fromName` `Release 2.3`
 
 ### Requirement: Model failures are sent as error events
 Each failed model call SHALL be sent to every open event stream as an event of type `error` whose `data` is `{"message": "<error>"}`, with no `id`. Nothing SHALL be saved for it.
@@ -206,6 +210,7 @@ While `working` is true, every `synced` event's `data` SHALL also hold `"working
 #### Scenario: How long it has been working
 - **WHEN** a client opens the stream on an agent that started working on a message 30 seconds before
 - **THEN** its first `synced` has `working` true and a `workingFor` of about 30000, and a `synced` with `working` false has no `workingFor`
+
 ### Requirement: The runtime's nudge makes the agent check now
 Authenticated `POST /check` SHALL answer `202` and start the agent's check on the sub-agents that owe it a reply (`agent-loop`, "The agent finds the sub-agents that owe a reply and can't give it"), or, while a check is under way, one more check once it ends.
 

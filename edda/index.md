@@ -21,7 +21,7 @@ The project's own skills live in `.agents/skills/<name>/`, where Codex finds the
 |---|---|
 | `deliver-change` | To hand a change to the maintainer once `flo-review` has reviewed it, and again once it's approved |
 | `tend` | At the end of each cycle, to keep the project record, docs and skills accurate and propose code cleanups |
-| `flo-review` | Once an implementation is verified, to have a fresh agent review it before the handoff |
+| `flo-review` | To have a fresh agent review a proposal, a design or a verified implementation before it goes to the maintainer |
 | `clare` | To explain one subject as a single HTML page |
 
 `flo-review` and `clare` come from packages, not this project. [environment.md](environment.md) says how to update them.

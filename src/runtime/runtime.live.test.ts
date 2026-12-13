@@ -69,14 +69,15 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
     let base = await startRuntime();
     expect((await fetch(`${base}/agents`)).status).toBe(401);
 
-    // The owner spawns a root agent, and the root's token spawns a child.
+    // The owner spawns a root agent, and the root's token spawns a named
+    // child, which runs on the root's model.
     const root = await call(base, "/agents", { method: "POST", body: JSON.stringify({ grant: { spawn: true }, name: "home" }) });
     expect(root).toMatchObject({ status: 201, body: { parent: null, name: "home", grant: { spawn: true }, state: "running" } });
     const rootId: string = root.body.id;
-    const child = await call(base, "/agents", { method: "POST", headers: { Authorization: `Bearer ${tokenOf(rootId)}` }, body: JSON.stringify({ grant: { spawn: false } }) });
-    expect(child).toMatchObject({ status: 201, body: { parent: rootId, grant: { spawn: false } } });
+    const child = await call(base, "/agents", { method: "POST", headers: { Authorization: `Bearer ${tokenOf(rootId)}` }, body: JSON.stringify({ grant: { spawn: false }, name: "Helper" }) });
+    expect(child).toMatchObject({ status: 201, body: { parent: rootId, name: "Helper", model, grant: { spawn: false } } });
     const childId: string = child.body.id;
-    const refused = await call(base, "/agents", { method: "POST", headers: { Authorization: `Bearer ${tokenOf(childId)}` }, body: JSON.stringify({ grant: { spawn: false } }) });
+    const refused = await call(base, "/agents", { method: "POST", headers: { Authorization: `Bearer ${tokenOf(childId)}` }, body: JSON.stringify({ grant: { spawn: false }, name: "Grandchild" }) });
     expect(refused.status).toBe(403);
 
     // A message relayed to the root is saved from the owner, and its reply

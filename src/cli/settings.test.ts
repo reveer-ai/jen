@@ -79,27 +79,42 @@ test("a runtime that isn't running is read as none", async () => {
 });
 
 test("the questions are the model, the base URL and the key, in that order, the key hidden", async () => {
-  const { terminal, asked } = fakeTerminal(["gpt-y", "https://openrouter.ai/api/v1", "sk-new-key-9999"]);
+  const { terminal, asked } = fakeTerminal(["openai/gpt-6.1-terra", "https://openrouter.ai/api/v1", "sk-new-key-9999"]);
   const settings = await askSettings(terminal);
   expect(asked.map((a) => [a.question, a.hidden])).toEqual([
     ["model: ", false],
     ["base URL: ", false],
     ["model key: ", true],
   ]);
-  expect(settings).toEqual({ model: "gpt-y", baseURL: "https://openrouter.ai/api/v1", apiKey: "sk-new-key-9999", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  expect(settings).toEqual({ model: "openai/gpt-6.1-terra", baseURL: "https://openrouter.ai/api/v1", apiKey: "sk-new-key-9999", ownerToken: expect.stringMatching(/^[0-9a-f]{64}$/) });
 });
 
 test("an empty answer keeps the current value, the key is shown masked, and the token and port are kept", async () => {
   const current = { ...SETTINGS, baseURL: "https://x.test/v1", port: 4242 };
   const { terminal, asked } = fakeTerminal(["", "", ""]);
   expect(await askSettings(terminal, current)).toEqual(current);
-  expect(asked.map((a) => a.question)).toEqual(["model [gpt-x]: ", "base URL [https://x.test/v1]: ", `model key [${mask(SETTINGS.apiKey)}]: `]);
+  expect(asked.map((a) => a.question)).toEqual(["model [openai/gpt-6-luna]: ", "base URL [https://x.test/v1]: ", `model key [${mask(SETTINGS.apiKey)}]: `]);
   expect(asked[2]!.question).not.toContain(SETTINGS.apiKey);
   expect(mask(SETTINGS.apiKey)).toBe("…6789");
 });
 
 test("with nothing to keep, the model, the base URL and the key are asked again until answered", async () => {
-  const { terminal, asked } = fakeTerminal(["", "m", "", "https://u.test/v1", "", "k"]);
-  expect(await askSettings(terminal)).toMatchObject({ model: "m", baseURL: "https://u.test/v1", apiKey: "k" });
-  expect(asked).toHaveLength(6);
+  const { terminal, asked } = fakeTerminal(["", "openai/gpt-6-luna", "", "https://u.test/v1", "", "k"]);
+  expect(await askSettings(terminal)).toMatchObject({ model: "openai/gpt-6-luna", baseURL: "https://u.test/v1", apiKey: "k" });
+  expect(asked.map((a) => a.question)).toEqual(["model: ", "model: ", "base URL: ", "base URL: ", "model key: ", "model key: "]);
+});
+
+const allowed = "openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol";
+
+test("a model jen doesn't allow is asked again, listing the allowed models, until it gets one", async () => {
+  const { terminal, asked } = fakeTerminal(["openai/gpt-6-luna-fast", "gpt-6-luna", "openai/gpt-6.2-sol", "https://u.test/v1", "k"]);
+  expect(await askSettings(terminal)).toMatchObject({ model: "openai/gpt-6.2-sol" });
+  expect(asked.map((a) => a.question).slice(0, 3)).toEqual(["model: ", `model, one of ${allowed}: `, `model, one of ${allowed}: `]);
+});
+
+test("an empty answer over a saved model jen doesn't allow is asked again, listing the allowed models", async () => {
+  const current = { ...SETTINGS, model: "openai/gpt-6-sol" };
+  const { terminal, asked } = fakeTerminal(["", "", "openai/gpt-6-luna", "", ""]);
+  expect(await askSettings(terminal, current)).toEqual({ ...current, model: "openai/gpt-6-luna" });
+  expect(asked.map((a) => a.question).slice(0, 3)).toEqual(["model [openai/gpt-6-sol]: ", `model, one of ${allowed} [openai/gpt-6-sol]: `, `model, one of ${allowed} [openai/gpt-6-sol]: `]);
 });

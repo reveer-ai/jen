@@ -1,0 +1,97 @@
+{
+ "id": "ce2cde",
+ "command": "npm run eval -- --tasks choose-model --runs 30 --model openai/gpt-6-luna --against main --parallel 16",
+ "started": "2026-12-13T17:23:47.075Z",
+ "ended": "2026-12-13T17:27:58.343Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "97ef84bb21019f0ebe903e1010b092ccd4cdb525",
+    "commit": "442b368fc201b0b0ee94a4e5055f5d82248624e8",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "main",
+    "tree": "9059636f840f7bbedfb5154ccb1a0c11c33eda05",
+    "commit": "3b6444117be492ea687a44121d7a61a3a5ae5721",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "choose-model",
+   "hash": "8c3a707c18c62d72"
+  }
+ ],
+ "results": [
+  {
+   "task": "choose-model",
+   "side": "a",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 32611.5,
+    "calls": 8,
+    "tokens": 13188
+   }
+  },
+  {
+   "task": "choose-model",
+   "side": "b",
+   "runs": 30,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    0.11351339317396876
+   ],
+   "faults": {
+    "check": 30
+   },
+   "median": {
+    "durationMs": 15899.5,
+    "calls": 8,
+    "tokens": 10612
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "choose-model",
+   "passes": {
+    "p": 5.242482506565081e-16,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 3.689725469140824e-11,
+    "direction": "higher",
+    "ratio": 2.0511022359193687
+   },
+   "tokens": {
+    "p": 3.017966483365096e-11,
+    "direction": "higher",
+    "ratio": 1.2427440633245384
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

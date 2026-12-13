@@ -22,8 +22,9 @@ import { WRITE_SCRIPT } from "./workspace.ts";
 
 const name = `jen-live-${randomBytes(4).toString("hex")}`;
 const ownerToken = randomBytes(32).toString("hex");
-// The runtime's placeholder model settings: no real model is called.
-const placeholderModel = "placeholder-model";
+// The runtime's placeholder model settings: no real model is called. The
+// model is an allowed one, since the runtime won't start on any other.
+const placeholderModel = "openai/gpt-6-luna";
 const placeholderKey = `placeholder-key-${randomBytes(8).toString("hex")}`;
 // The stand-in provider, and a listener on the engine's host network.
 const provider = `${name}-provider`;

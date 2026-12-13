@@ -20,7 +20,7 @@ export function fakeTerminal(answers: string[] = [], interactive = true) {
   return { terminal, asked, answers };
 }
 
-export const SETTINGS: Settings = { model: "gpt-x", apiKey: "sk-test-0123456789", baseURL: "https://api.test/v1", ownerToken: "a".repeat(64) };
+export const SETTINGS: Settings = { model: "openai/gpt-6-luna", apiKey: "sk-test-0123456789", baseURL: "https://api.test/v1", ownerToken: "a".repeat(64) };
 
 // settings null means there are none yet.
 // version makes it an installed jen's, whose images are the registry's, none

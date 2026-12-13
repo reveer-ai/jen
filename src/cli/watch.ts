@@ -22,7 +22,11 @@ export type Action =
 export interface Watched {
   id: string;
   parent: string | null;
+  // A root's name follows @; a sub-agent's is shown as its parent gave it.
+  // null only for an agent from before it had to be named.
   name: string | null;
+  // The model it runs on.
+  model: string;
   state: Agent["state"];
   working: boolean;
   // When it started working, on this machine's clock, while it is.
@@ -94,12 +98,15 @@ export class Watcher {
     return this.#agents.get(id);
   }
 
-  // How a message's sender shows on the line of the agent that received it.
-  label(to: Watched, from: string): string {
+  // How a message's sender shows on the line of the agent that received it:
+  // a root as @<name>, a sub-agent by its name, and any other sender by the
+  // name its message carries, or its ID.
+  label(to: Watched, from: string, fromName?: string): string {
     if (from === "owner") return "you";
     if (from === "" && to.parent !== null) return this.label(to, to.parent);
     const sender = this.#agents.get(from);
-    return sender?.name ? `@${sender.name}` : from;
+    if (sender?.name) return sender.parent === null ? `@${sender.name}` : sender.name;
+    return fromName ?? from;
   }
 
   #update(list: Agent[]) {
@@ -121,7 +128,7 @@ export class Watcher {
       seen.add(a.id);
       let watched = this.#agents.get(a.id);
       if (!watched) {
-        watched = { id: a.id, parent: a.parent, name: a.name, state: a.state, working: false };
+        watched = { id: a.id, parent: a.parent, name: a.name, model: a.model, state: a.state, working: false };
         this.#agents.set(a.id, watched);
         changed = true;
       } else if (watched.state !== a.state) {
@@ -222,7 +229,7 @@ export class Watcher {
     if (item.type !== "message") return undefined;
     if (item.role === "assistant") return item.text.trim() === "" ? undefined : { kind: "text", text: item.text };
     if (item.from === "runtime") return undefined;
-    return { kind: "in", from: this.label(a, item.from), text: item.text };
+    return { kind: "in", from: this.label(a, item.from, item.fromName), text: item.text };
   }
 }
 

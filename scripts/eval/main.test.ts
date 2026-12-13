@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildImages, identify } from "./build.ts";
-import { credentials, main, parse, pool, queue, type Options } from "./main.ts";
+import { allTasks, credentials, main, parse, pool, queue, type Options } from "./main.ts";
 import { startSide } from "./side.ts";
 
 // So a test can see that nothing was built or started.
@@ -32,6 +32,13 @@ describe("the arguments", () => {
     expect(options(["--prompt", "Hi."]).tasks[0]!.grant).toEqual({ spawn: true });
     expect(options(["--prompt", "Hi.", "--grant", "spawn,workspace"]).tasks[0]!.grant).toEqual({ spawn: true, workspace: true });
     expect(options(["--tasks", "direct", "--prompt", "Hi."]).tasks.map((t) => t.name)).toEqual(["direct", expect.stringMatching(/^prompt-/)]);
+  });
+
+  test("run every task, as a model's admission needs, only when none is left out", () => {
+    expect(allTasks(options([]).tasks)).toBe(true);
+    expect(allTasks(options(["--prompt", "Hi."]).tasks)).toBe(false);
+    expect(allTasks(options(["--tasks", "direct"]).tasks)).toBe(false);
+    expect(allTasks(options(["--prompt", "Hi.", "--tasks", TASKS.map((t) => t.name).join(",")]).tasks)).toBe(true);
   });
 
   test("report and record take one evaluation", () => {

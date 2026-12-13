@@ -217,6 +217,9 @@ export interface RunOptions {
   // The side's runtime name, which names its workspace containers.
   runtime: string;
   task: Task;
+  // The side's model, the only one its runs' trees are offered unless the
+  // task is offered every model.
+  model: string;
   // The root's name, unique in the runtime.
   name: string;
   signal: AbortSignal;
@@ -224,11 +227,13 @@ export interface RunOptions {
 }
 
 // Runs the task once. Rejects only when signal aborts.
-export async function runTask({ api, runtime, task, name, signal, quietMs = QUIET_MS }: RunOptions): Promise<Run> {
+export async function runTask({ api, runtime, task, model, name, signal, quietMs = QUIET_MS }: RunOptions): Promise<Run> {
   const start = Date.now();
   const limitMs = task.limitMs ?? LIMIT_MS;
   const events: Event[] = [];
   const parents = new Map<string, string | null>();
+  // Each agent's name and model, as the runtime last described it.
+  const described = new Map<string, { name: string | null; model: string }>();
   const watching = new Map<string, AbortController>();
   // The last event ID seen on each agent's stream, so a stream that ends and
   // is opened again resumes rather than repeating.
@@ -288,12 +293,13 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
   };
   // The root's tree, with a stream open on each running agent in it.
   const tree = async () => {
-    const all = (await api.request("GET", "/agents", undefined, signal)) as { id: string; parent: string | null; state: string }[];
+    const all = (await api.request("GET", "/agents", undefined, signal)) as { id: string; parent: string | null; name?: string | null; model?: string; state: string }[];
     // An agent deleted since isn't listed, and has no state.
     states.clear();
     for (const agent of all) {
       parents.set(agent.id, agent.parent);
       states.set(agent.id, agent.state);
+      described.set(agent.id, { name: agent.name ?? null, model: agent.model ?? "" });
     }
     const mine = new Set([root!]);
     for (let grew = true; grew; ) {
@@ -316,7 +322,9 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
   let error: string | undefined;
   try {
     const grant = task.grant ?? { spawn: true };
-    root = (await api.request("POST", "/agents", { grant, name }, signal)).id as string;
+    // A build from before models ignores models, and runs on its one model.
+    const offered = task.models === "all" ? {} : { models: [model] };
+    root = (await api.request("POST", "/agents", { grant, name, ...offered }, signal)).id as string;
     ids.push(root);
     void watch(root);
     const seed = randomBytes(4).toString("hex");
@@ -369,6 +377,8 @@ export async function runTask({ api, runtime, task, name, signal, quietMs = QUIE
       const agents = ids.map((id) => ({
         id,
         parent: id === root ? "owner" : (parents.get(id) ?? "owner"),
+        name: described.get(id)?.name ?? null,
+        model: described.get(id)?.model ?? "",
         items: itemsOf(events, id),
         exec: (argv: string[], stdin?: string) => exec(`${runtime}-workspace-${id}`, argv, stdin),
       }));

@@ -731,6 +731,17 @@ describe("the parent's messages reach the model with no sender", () => {
     expect(store.load()[0]).toEqual(user("write a haiku", P));
   });
 
+  test("a named parent's message reaches the model with neither sender nor name, and a sub-agent's keeps both", async () => {
+    const model = new ScriptedModel([[assistant("ok")]]);
+    const a = agent(model, [], { parent: P });
+    a.start();
+    a.accept({ from: P, fromName: "Lead", text: "write a haiku" });
+    a.accept({ from: "a1", fromName: "Writer", text: "done: the haiku" });
+    await a.idle();
+    expect(model.calls[0]!.items).toEqual([user("write a haiku", ""), { ...user("done: the haiku", "a1"), fromName: "Writer" }]);
+    expect(store.load()[0]).toEqual({ ...user("write a haiku", P), fromName: "Lead" });
+  });
+
   test("a root's first message, from the owner, has an empty sender", async () => {
     const model = new ScriptedModel([[assistant("hi")]]);
     const a = agent(model, [], { parent: "owner" });
