@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: Settings are asked for and kept by the command
+`jen config set` SHALL ask for the model, the base URL and the model key, with the key not echoed. An empty answer SHALL keep the current value, except as "Every setting is required" says. It SHALL keep them, with an owner token it makes up once, in a Docker volume labelled as jen's, replaced whole on each save, and SHALL write nothing of jen's outside Docker. The key SHALL never appear on a command line. Without a terminal on stdin, `jen config set` SHALL fail.
+
+#### Scenario: First settings
+- **WHEN** the user runs `jen config set` and answers each question
+- **THEN** a volume labelled `jen.runtime=jen` holds the answers and an owner token, and nothing of jen's is written in the user's home folder
+
+#### Scenario: Keeping a value
+- **WHEN** the user runs `jen config set` again and leaves the key empty
+- **THEN** the key is unchanged, and so is the owner token
+
+#### Scenario: No terminal
+- **WHEN** `jen config set` runs with stdin from a pipe
+- **THEN** it exits non-zero, and the settings are unchanged
+
 ### Requirement: Each agent's line ends with its latest action
 A running agent's line SHALL end with its latest action, from before the view opened if it has none since: a tool call as `→`, its name and its input in a few words; a message it received as `←`, its sender and its text, the owner shown as `you` and a sender with a name by its name; its own text, dimmed; or an error as `!` and its message, yellow, or red for a root's notice that it gave up. Tool results and messages from the runtime SHALL NOT show.
 

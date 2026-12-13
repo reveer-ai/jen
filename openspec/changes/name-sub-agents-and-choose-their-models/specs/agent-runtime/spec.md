@@ -102,7 +102,7 @@ A root's name SHALL be 1 to 32 characters of lowercase letters, digits and hyphe
 
 
 ### Requirement: A sub-agent has the name its parent gives
-An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no character of Unicode's category `C` other than U+200D and no line or paragraph separator, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
+An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no character of Unicode's category `C` other than U+200D and the tag characters U+E0020 to U+E007F, and no line or paragraph separator, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
 
 #### Scenario: No name
 - **WHEN** an agent that has `spawn` posts `{"grant": {"spawn": false}}`
@@ -137,7 +137,7 @@ An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surr
 - **THEN** it describes that sub-agent with `name` null
 
 ### Requirement: Only allowed models run
-jen SHALL keep one list of allowed models, each by its exact ID: `openai/gpt-6-luna`, the base, `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol`, each with one line on when to use it. An agent's spawn MAY carry `model`, which SHALL be one of the models its tree is offered, or get `400` naming the offered models, creating nothing. The owner's spawn SHALL get `400` when it carries `model`.
+jen SHALL keep one list of allowed models, each by its exact ID: `openai/gpt-6-luna`, the base, `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol`, each with one line on when to use it. An agent's spawn MAY carry `model`, which SHALL be one of the models its tree is offered, or get `400` naming the offered models, creating nothing. The owner's spawn SHALL get `400` when it carries `model`, creating nothing.
 
 #### Scenario: A model from the list
 - **WHEN** an agent posts `{"grant": {"spawn": false}, "name": "Designer", "model": "openai/gpt-6.2-sol"}`
@@ -159,7 +159,7 @@ The runtime SHALL keep a chosen model with the agent, fixed for its life and acr
 - **THEN** the root and the first sub-agent run on the new default, and the second on `openai/gpt-6.2-sol`
 
 ### Requirement: A root's tree is offered the models the owner gives
-The owner's spawn MAY carry `models`, a list of allowed models that holds `JEN_MODEL`, kept with the root for its life and across a runtime restart. Any other list, and `models` from an agent, SHALL get `400`. A root's tree SHALL be offered its models that are still allowed, every allowed model when it has none, and only `JEN_MODEL` when its models no longer hold it.
+The owner's spawn MAY carry `models`, a list of allowed models that holds `JEN_MODEL`, kept with the root for its life and across a runtime restart. Any other list, and `models` from an agent, SHALL get `400`, creating nothing. A root's tree SHALL be offered its models that are still allowed, every allowed model when it has none, and only `JEN_MODEL` when its models no longer hold it.
 
 #### Scenario: One model offered
 - **WHEN** the owner spawns a root with `models` `["openai/gpt-6-luna"]`, and the root spawns a sub-agent with `model` `openai/gpt-6.2-sol`

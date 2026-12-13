@@ -55,7 +55,7 @@ None.
 
 ## Impact
 
-- **Code:** `src/agent/delegation.ts` (the tools and the instructions), `src/runtime/` (spawning, labels, the tree read back from Docker, the model route, startup), `src/cli/` (settings and the view), the list of allowed models in one module that the runtime and the command share, and the CI check under `scripts/` with its job in `.github/workflows/ci.yml`.
+- **Code:** `src/agent/delegation.ts` (the tools and the instructions), `src/runtime/` (spawning, labels, the tree read back from Docker, the model route, startup), `src/cli/` (settings and the view), the list of allowed models in one module that the runtime and the command share, and the CI check under `scripts/`, which `npm test` runs in CI's existing `check` job.
 - **Behavior:** this changes what models see, so it's evaluated against `main` on luna, on every task, with only luna offered, plus a new task, offered all three models, in which a parent puts a trivial job and a hard one on sub-agents, to check that it uses the guidance. Terra and sol are each evaluated against luna, which is how they join the list.
 - **Existing agents:** a sub-agent made before this change has no name and no chosen model. It shows by its ID, as now, and runs on its parent's model.
 - **Existing settings:** a default that isn't allowed stops the runtime from starting, and `jen` says to change it with `jen config set`. The UI check (`src/runtime/ui.live.test.ts`) runs on `openai/gpt-6-sol` and moves to `openai/gpt-6.2-sol`.

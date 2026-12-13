@@ -19,6 +19,10 @@ The adapter SHALL send user and assistant messages as messages with that role an
 - **WHEN** the conversation holds a user message, an assistant message with empty text, and another user message
 - **THEN** the request input is the two user messages
 
+#### Scenario: A message with a name and no sender
+- **WHEN** the conversation holds a user message "hi" with an empty sender and the name `home`
+- **THEN** the request input is a user message whose text is `hi`
+
 #### Scenario: A message from a named sender
 - **WHEN** the conversation holds a user message "hi" from `a1b2c3d4e5f6` named `Writer`
 - **THEN** the request input is a user message whose text is `From: a1b2c3d4e5f6 (Writer)`, a blank line, then `hi`
