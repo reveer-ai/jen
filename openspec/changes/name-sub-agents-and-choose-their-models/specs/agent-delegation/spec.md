@@ -41,6 +41,75 @@ Before it records a debt or posts, `message_sub_agent` SHALL check that `to` is 
 - **WHEN** the lookup finds the sub-agent and the runtime answers the post `404`
 - **THEN** the failed send adds no debt and the model receives the no-sub-agent error
 
+
+### Requirement: The agent knows who it is
+The agent SHALL read its own ID from `JEN_AGENT_ID`, its parent's ID from `JEN_PARENT`, its grant, as JSON, from `JEN_GRANT`, its model from `JEN_MODEL` and the models its tree is offered, as a JSON array of `{"id", "use"}`, from `JEN_MODELS`. If any of them is missing, empty, or in the grant's or the models' case not valid, it SHALL exit non-zero at startup with an error naming the variable, and SHALL serve nothing.
+
+#### Scenario: Missing parent
+- **WHEN** the agent starts without `JEN_PARENT`
+- **THEN** it exits non-zero and its error names `JEN_PARENT`
+
+#### Scenario: Malformed grant
+- **WHEN** the agent starts with `JEN_GRANT` set to text that isn't a grant
+- **THEN** it exits non-zero and its error names `JEN_GRANT`
+
+#### Scenario: Malformed models
+- **WHEN** the agent starts with `JEN_MODELS` set to text that isn't an array of models
+- **THEN** it exits non-zero and its error names `JEN_MODELS`
+
+### Requirement: Delegation tools follow the grant
+The agent SHALL offer `message_sub_agent`, `spawn_agent` (taking a name, a grant and, when its tree is offered more than one model, a model), `list_agents`, `stop_agent`, `start_agent`, `delete_agent` and `view_sub_agent` (each taking an ID) only when its grant has `spawn`. It SHALL offer `run_command`, `stop_command`, `read_file`, `write_file` and `edit_file`, the workspace tools, only when its grant has `workspace`, `wait` when its grant has either, and `publish_ui` as `agent-ui` gives it. An agent with neither SHALL be offered no tools. Each tool other than `message_sub_agent`, `view_sub_agent` and `wait` SHALL call the matching runtime route with the agent's own token and return the runtime's answer.
+
+#### Scenario: Agent with spawn
+- **WHEN** an agent whose grant has `spawn` and not `workspace` calls the model
+- **THEN** the model is offered `message_sub_agent`, `spawn_agent`, `list_agents`, `stop_agent`, `start_agent`, `delete_agent`, `view_sub_agent` and `wait`
+
+#### Scenario: Agent with workspace only
+- **WHEN** an agent whose grant has `workspace` and not `spawn` calls the model
+- **THEN** the model is offered the workspace tools and `wait`, and `publish_ui` if it's a root, and no other tool
+
+#### Scenario: Agent with both
+- **WHEN** an agent whose grant has `spawn` and `workspace` calls the model
+- **THEN** the model is offered the delegation tools and the workspace tools, and `publish_ui` if it's a root
+
+#### Scenario: Agent without spawn
+- **WHEN** an agent whose grant has neither `spawn` nor `workspace` calls the model
+- **THEN** the model is offered no tools
+
+#### Scenario: Spawning a sub-agent
+- **WHEN** the model calls `spawn_agent` with the name `Writer` and the grant `{"spawn": false}`
+- **THEN** the runtime creates a child of the agent named `Writer` with that grant, and the call's result holds the new agent's ID
+
+### Requirement: The model sees no agent ID it can't message
+The only agent IDs the agent SHALL show its model are its sub-agents'. `spawn_agent` SHALL return the new agent's ID, name, grant and state, with no parent, and so SHALL `stop_agent` and `start_agent` for the agent they name. `list_agents` SHALL list only the agent's own sub-agents, each with its ID, name, grant and state, with no parent. The agent's instructions SHALL name neither its own ID nor its parent's.
+
+#### Scenario: Spawn result
+- **WHEN** the model calls `spawn_agent` and the runtime answers with the new agent's ID, parent, name, grant and state
+- **THEN** the call's result holds the ID, name, grant and state, and not the parent
+
+#### Scenario: Stop and start results
+- **WHEN** the model calls `stop_agent` or `start_agent` and the runtime answers with the agent's ID, parent, name, grant and state
+- **THEN** the call's result holds the ID, name, grant and state, and not the parent
+
+#### Scenario: Only direct sub-agents are listed
+- **WHEN** the agent has sub-agent `a1`, which has sub-agent `b1`, and the model calls `list_agents`
+- **THEN** the result lists `a1` with its name, grant and state, and neither `b1` nor any parent field
+
+#### Scenario: Instructions hold no IDs
+- **WHEN** the agent calls the model
+- **THEN** its instructions hold neither its own ID nor its parent's
+
+### Requirement: Stopping, starting and deleting act only on the agent's own sub-agents
+Before it calls the runtime, each of `stop_agent`, `start_agent` and `delete_agent` SHALL look its ID up through the runtime and go on only if that agent's parent is this agent. One that fails the check, or whose lookup the runtime answers `404`, SHALL call nothing else and fail with the same no-sub-agent error as `message_sub_agent`, except as "A name in place of an ID points to the ID" says. The runtime lets an agent act on any descendant, but only a sub-agent's parent waits on it, so stopping a grandchild would leave its parent waiting for good.
+
+#### Scenario: Stopping a grandchild
+- **WHEN** a root's model calls `stop_agent` with the ID of its sub-agent's sub-agent
+- **THEN** nothing is stopped, and the call's result is the no-sub-agent error
+
+#### Scenario: Stopping a sub-agent
+- **WHEN** a root's model calls `stop_agent` with its sub-agent's ID
+- **THEN** the runtime stops the sub-agent, and the call's result is the runtime's answer
+
 ## ADDED Requirements
 
 ### Requirement: A parent names each sub-agent for what it's for

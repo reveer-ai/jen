@@ -102,7 +102,7 @@ A root's name SHALL be 1 to 32 characters of lowercase letters, digits and hyphe
 
 
 ### Requirement: A sub-agent has the name its parent gives
-An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no control or format characters (Unicode `Cc` and `Cf`), and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
+An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no character of Unicode's category `C` other than U+200D and no line or paragraph separator, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
 
 #### Scenario: No name
 - **WHEN** an agent that has `spawn` posts `{"grant": {"spawn": false}}`
@@ -119,6 +119,14 @@ An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surr
 #### Scenario: A direction override
 - **WHEN** an agent's spawn names the sub-agent with U+202E in it
 - **THEN** it gets `400`, and no agent is created
+
+#### Scenario: A lone surrogate
+- **WHEN** an agent's spawn names the sub-agent with an unpaired surrogate in it
+- **THEN** it gets `400`, and no agent is created
+
+#### Scenario: An emoji
+- **WHEN** an agent's spawn names the sub-agent `👩‍💻 Builder`
+- **THEN** the sub-agent is created with that name
 
 #### Scenario: Siblings share a name
 - **WHEN** an agent spawns two sub-agents both named `Research`
