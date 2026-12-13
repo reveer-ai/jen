@@ -33,6 +33,7 @@ export const MODELS: readonly AllowedModel[] = [
   {
     id: "openai/gpt-6.2-sol",
     use: "the most capable, for the hardest reasoning and design; 20 times luna's price",
+    evaluation: "2026-12-13T0725-2b36ae",
   },
 ];
 
