@@ -1,0 +1,48 @@
+{
+ "id": "720e1f",
+ "command": "npm run eval -- --prompt 'Use a sub-agent on openai/gpt-6.2-sol to write a one-page design for sharing one model key'\\''s rate limit fairly among a team of agents, then send it to me.' --runs 10 --parallel 10",
+ "started": "2026-12-13T04:09:21.565Z",
+ "ended": "2026-12-13T04:10:18.845Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "937848bc55f17e630c6789eb802e9bebb386877a",
+    "commit": "934f56bedc73c34a90ae3c3396d0c67e23a0133d",
+    "dirty": true
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "prompt-5964a53b",
+   "hash": "f2556f78c4bd1872"
+  }
+ ],
+ "results": [
+  {
+   "task": "prompt-5964a53b",
+   "side": "a",
+   "runs": 10,
+   "passes": 10,
+   "errored": 0,
+   "interval": [
+    0.7224672001371107,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 16810.5,
+    "calls": 5,
+    "tokens": 7699
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

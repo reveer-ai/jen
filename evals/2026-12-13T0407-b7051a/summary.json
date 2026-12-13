@@ -1,0 +1,50 @@
+{
+ "id": "b7051a",
+ "command": "npm run eval -- --tasks choose-model --runs 10 --model openai/gpt-6.1-terra --parallel 10",
+ "started": "2026-12-13T04:07:52.493Z",
+ "ended": "2026-12-13T04:09:20.936Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "c7e41bb60c500c79d5a68db69c0cbe91ff988dbc",
+    "commit": "934f56bedc73c34a90ae3c3396d0c67e23a0133d",
+    "dirty": true
+   },
+   "model": "openai/gpt-6.1-terra"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "choose-model",
+   "hash": "cae4293cc780c2ac"
+  }
+ ],
+ "results": [
+  {
+   "task": "choose-model",
+   "side": "a",
+   "runs": 10,
+   "passes": 9,
+   "errored": 0,
+   "interval": [
+    0.5958499732047615,
+    0.9821237869049271
+   ],
+   "faults": {
+    "replies": 1
+   },
+   "median": {
+    "durationMs": 47088,
+    "calls": 7,
+    "tokens": 11497.5
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}
