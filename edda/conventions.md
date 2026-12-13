@@ -21,7 +21,7 @@ How work is done on this project. These apply to anyone working on it.
 - **Keep `docs/` current.** A change that alters what a view in `docs/` describes updates that view in the same pull request.
 - **The pull request opens as a draft once the design is written.** Commit the proposal and design, push the task's branch and open a draft pull request titled with the Linear issue ID, so the maintainer can review the artifacts with inline comments. Later artifacts and the implementation land on the same pull request.
 - **Every apply ends with a commit and push to the pull request**, without asking. Stop and ask instead if implementation paused, a task was narrowed or deferred, a check failed, or a question is still open.
-- **A fresh agent reviews the implementation before the maintainer does.** Once the implementation is verified, run `flo-review`. Its handoff is `deliver-change`, which marks the pull request ready for review. Until then it stays a draft. Designs go to the maintainer with no agent review. Once the maintainer approves, `deliver-change` archives the change and merges it.
+- **A fresh agent reviews each part of a change before the maintainer does.** Run `flo-review` on the proposal before it goes to the maintainer, on the design with its specs and tasks before the draft pull request opens, and on the implementation once it's verified. Nothing is implemented until all of the design has been reviewed. The implementation's handoff is `deliver-change`, which marks the pull request ready for review. Until then it stays a draft. Once the maintainer approves, `deliver-change` archives the change and merges it.
 
 ## Design
 

@@ -4,6 +4,8 @@ Newest first. Each entry gives the decision and why. When an entry is superseded
 
 ## 2026-12-13
 
+- **A fresh agent reviews designs too, with flo 0.3.0.** `flo-review` now runs on the proposal, on the design with its specs and tasks, and on the implementation, and nothing is implemented until all of the design has been reviewed. *Why:* set by the maintainer on updating flo from 0.2.1, whose skill reviewed only implementations. A mistake in the problem or the approach costs the most, since everything after it builds on it. Supersedes "designs go to the maintainer with no agent review". JEN-40's design, approved before the update, is reviewed before its implementation begins.
+
 Set by the maintainer while aligning [JEN-40](https://linear.app/reveer/issue/JEN-40)'s proposal (`name-sub-agents-and-choose-their-models`):
 
 - **jen allows only models an evaluation shows work, and checks a model once, when it joins the list.** The pull request that adds a model commits its evaluation against luna, and CI checks it's there. Changes that could affect performance, especially to prompts, are evaluated on luna alone. *Why:* re-evaluating every listed model on every change would grow with the list, which the maintainer expects to reach 7 or 8 models. *Accepted:* a change that hurts only another model can go unnoticed; a sweep of every model before each release is the next step if one drifts.
@@ -200,7 +202,7 @@ Set by the maintainer in [JEN-27](https://linear.app/reveer/issue/JEN-27), scopi
 
 Set by the maintainer in [JEN-29](https://linear.app/reveer/issue/JEN-29):
 
-- **flo's `flo-review` replaces `review-change` as the agent review, and `review-change` is deleted.** It's installed by `npx flo-ai init`. Only an implementation gets an agent review, and a design goes straight to the maintainer. The review goes in the handoff, not on the pull request, and the record says only what flo doesn't, so it doesn't override flo. *Why:* set by the maintainer. Supersedes the conventions that reviewed every design and posted every review on the pull request.
+- *Superseded in part 2026-12-13: designs get an agent review too, with flo 0.3.0.* **flo's `flo-review` replaces `review-change` as the agent review, and `review-change` is deleted.** It's installed by `npx flo-ai init`. Only an implementation gets an agent review, and a design goes straight to the maintainer. The review goes in the handoff, not on the pull request, and the record says only what flo doesn't, so it doesn't override flo. *Why:* set by the maintainer. Supersedes the conventions that reviewed every design and posted every review on the pull request.
 
 ## 2026-11-21
 
