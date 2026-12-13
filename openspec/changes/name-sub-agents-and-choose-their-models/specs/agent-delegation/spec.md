@@ -1,5 +1,53 @@
 ## MODIFIED Requirements
 
+### Requirement: An agent with spawn is told how to delegate
+The instructions of an agent whose grant has `spawn` SHALL also say:
+- to start a sub-agent with `spawn_agent`, give its returned ID and the task to `message_sub_agent`, and ask for results as replies
+- to call `wait` when it can't go on, and leave delegated work alone meanwhile
+- to look at a sub-agent's work with `view_sub_agent` only when it needs to know how the work is going, never as a way of waiting
+- to ask its parent first for anything only the parent knows
+- to restart a sub-agent that says it has stopped, if it still needs its work, or delete it and do without it
+- to call a sub-agent by its name in anything it writes, and use its ID only in tool calls
+
+#### Scenario: Instructions without spawn
+- **WHEN** an agent without `spawn` calls the model
+- **THEN** its instructions don't mention `message_sub_agent` or `view_sub_agent`, and mention `wait` only if it has `workspace`
+
+#### Scenario: No urgency
+- **WHEN** an agent with `spawn` calls the model
+- **THEN** its instructions don't mention urgent messages
+
+#### Scenario: Sub-agents by name
+- **WHEN** an agent with `spawn` calls the model
+- **THEN** its instructions say to call sub-agents by name in what it writes, and to use their IDs only in tool calls
+
+### Requirement: A send to anyone but a direct sub-agent fails
+Before it records a debt or posts, `message_sub_agent` SHALL check that `to` is its own sub-agent. A failed check SHALL post nothing and record no debt. It, and a post the runtime answers `404`, SHALL fail with `Error: you have no sub-agent <to>. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`, except when `to` is the name of one or more of its sub-agents: then it SHALL fail with `Error: "<to>" is the name of your sub-agent <id>. Address it by its ID.`, or for several, `Error: "<to>" is the name of your sub-agents <id> and <id>. Address one by its ID.`
+
+#### Scenario: A send to the parent
+- **WHEN** a sub-agent's model tries to send to its parent's ID
+- **THEN** nothing is posted and the model receives the no-sub-agent error
+
+#### Scenario: A send to a grandchild
+- **WHEN** a root's model tries to send to its sub-agent's sub-agent
+- **THEN** nothing is posted, the grandchild doesn't owe a reply, and the model receives the no-sub-agent error
+
+#### Scenario: A send to a made-up name for the parent
+- **WHEN** a root's model tries to send to `[user]`
+- **THEN** nothing is posted and the model receives the no-sub-agent error
+
+#### Scenario: A sub-agent deleted before the post
+- **WHEN** the lookup finds the sub-agent and the runtime answers the post `404`
+- **THEN** the failed send adds no debt and the model receives the no-sub-agent error
+
+#### Scenario: A send to a sub-agent's name
+- **WHEN** the model sends to `Writer`, the name of its sub-agent `3f9a12bc4d5e`
+- **THEN** nothing is posted, no debt is recorded, and the error says `Writer` is the name of `3f9a12bc4d5e` and to address it by its ID
+
+#### Scenario: A name two sub-agents share
+- **WHEN** the model sends to `Research`, the name of two of its sub-agents
+- **THEN** nothing is posted, and the error gives both IDs
+
 ### Requirement: The agent knows who it is
 The agent SHALL read its own ID from `JEN_AGENT_ID`, its parent's ID from `JEN_PARENT`, its grant, as JSON, from `JEN_GRANT`, its model from `JEN_MODEL` and the models its tree is offered, as a JSON array of `{"id", "use"}`, from `JEN_MODELS`. If any of them is missing, empty, or in the grant's or the models' case not valid, it SHALL exit non-zero at startup with an error naming the variable, and SHALL serve nothing.
 

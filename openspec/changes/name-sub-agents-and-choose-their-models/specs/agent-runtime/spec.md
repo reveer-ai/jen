@@ -1,5 +1,24 @@
 ## MODIFIED Requirements
 
+### Requirement: Every relayed message carries its true sender
+The runtime SHALL add `Jen-From: <caller>` to every relayed `POST /agents/:id/messages`, where the caller is the agent the token belongs to or `owner`. When the caller is an agent with a name, the runtime SHALL also add `Jen-From-Name` with the name, percent-encoded as UTF-8. A `Jen-From` or `Jen-From-Name` header sent by the caller SHALL NOT reach the agent. The message body SHALL pass through unchanged.
+
+#### Scenario: A forged sender
+- **WHEN** an agent posts a message to its child with the header `Jen-From: owner`
+- **THEN** the child receives the message from the agent's own ID
+
+#### Scenario: Urgent passes through
+- **WHEN** the owner posts `{"text": "stop", "urgent": true}`, a field no agent reads any more, to a running root agent
+- **THEN** the agent receives the body unchanged, from `owner`
+
+#### Scenario: A named sender
+- **WHEN** a sub-agent named `Release 2.3` posts a message to its parent
+- **THEN** the parent receives it with `Jen-From` the sub-agent's ID and `Jen-From-Name` `Release%202.3`
+
+#### Scenario: A forged name
+- **WHEN** an agent with no name posts to its child with `Jen-From-Name: owner`
+- **THEN** the child receives the message with no `Jen-From-Name`
+
 ### Requirement: The runtime requires its configuration
 The runtime SHALL read the owner's token from `JEN_OWNER_TOKEN` and the model settings it makes agents' model calls with from `JEN_MODEL`, the default model, `JEN_API_KEY` and the optional `JEN_BASE_URL`. If `JEN_OWNER_TOKEN`, `JEN_MODEL` or `JEN_API_KEY` is missing or empty, or `JEN_MODEL` isn't an allowed model, it SHALL exit non-zero at startup with an error naming the variable, and for `JEN_MODEL` the allowed models, and SHALL start no agents and serve nothing.
 

@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: Each agent's line ends with its latest action
+A running agent's line SHALL end with its latest action, from before the view opened if it has none since: a tool call as `→`, its name and its input in a few words; a message it received as `←`, its sender and its text, the owner shown as `you` and a sender with a name by its name; its own text, dimmed; or an error as `!` and its message, yellow, or red for a root's notice that it gave up. Tool results and messages from the runtime SHALL NOT show.
+
+#### Scenario: A tool call
+- **WHEN** `@home` runs `npm test` while the view is open
+- **THEN** `@home`'s line ends with `→ run_command npm test`
+
+#### Scenario: A sub-agent's reply
+- **WHEN** a sub-agent of `@home` replies to it and `@home` goes on working
+- **THEN** the sub-agent's line shows `○` and its reply dimmed, and `@home`'s line shows `←`, the sub-agent's name and the reply, until `@home`'s next action
+
+#### Scenario: A failed model call
+- **WHEN** a sub-agent's model call fails and it retries
+- **THEN** its line shows `!` and the error in yellow until its next action
+
 ### Requirement: Every setting is required
 The model, the base URL and the key SHALL each be required, with no default endpoint. An empty answer with no current value SHALL be asked again, and settings saved without a base URL SHALL ask only for it, keeping the other settings and the owner token. The model SHALL be one jen allows: any other answer SHALL be asked again, with the allowed models listed.
 

@@ -96,17 +96,29 @@ Either way, `spawn_agent` requires `name`:
 
 and its description says `Name it for what it's for.` Results give `name`, and `list_agents`' description says it lists each one's name.
 
-### 6. Enforcement
+### 6. Names for people, IDs for tools
+
+The maintainer wants a parent to refer to its sub-agents by name in what it writes, and to use their IDs only in tool calls. Three pieces:
+
+- **The nudge.** An agent with `spawn` is told: `When you write about a sub-agent, to <them> or anyone, call it by its name. Its ID is only for your tools.`
+- **The name beside every reply.** The runtime already stamps a relayed message with `Jen-From: <id>`. When the sender is an agent with a name, it also sets `Jen-From-Name`, percent-encoded since a name may hold any character but a control character, and drops any `Jen-From-Name` the caller sent. The agent keeps the name with the message as `fromName`, beside `from`, and the adapter sends it as `From: <id> (<name>)`. Only a sub-agent's messages reach a parent with a sender line, so only they show a name. The owner, jobs and the runtime stay as they are. The live view's `←` shows the sender's name when it has one.
+- **A send to a name points to the ID.** When `message_sub_agent`'s `to` isn't one of the agent's sub-agents but is the name of one or more of them, the error says so and gives the ID: `"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.`, or for a name shared by several, `"Research" is the name of your sub-agents 3f9a12bc4d5e and 81c0d2e4a9b7. Address one by its ID.` Nothing is sent. The lookup is `GET /agents`, made only after the check fails, so a correct send costs nothing more.
+
+*Alternative rejected:* each parent keeping a table of its sub-agents' names from its own `spawn_agent` results. The runtime already knows every name and already stamps the sender, so it's one source, and nothing the parent keeps can drift from it.
+
+The luna evaluation against `main` measures all three: `relay`, `nested` and `fanout` each run several sub-agents. The pull request reports how many failed sends passed a name as `to`, and whether parents name their sub-agents in their replies.
+
+### 7. Enforcement
 
 - **The runtime** exits at startup when `JEN_MODEL` isn't allowed, naming it and the allowed models, as it does a missing variable. It refuses a spawn whose `model` isn't offered, or whose `models` isn't a list of allowed models holding the default.
 - **`jen config set`** asks again when the answer isn't allowed, listing the allowed models, as it asks again after an empty answer.
 - **A saved model that isn't allowed**, from before this change, stops any command that would start the runtime, with `the model <id> isn't one jen allows. Run jen config set to choose one of <ids>.` `jen config` still shows it.
 
-### 7. The live view
+### 8. The live view
 
 A sub-agent's line shows its name, plain, where it showed its ID, and its ID when it has none. When its model isn't its root's, the model follows the name, dimmed, without the provider: `Release 2.3 gpt-6.2-sol`. `@<name>` stays for roots, found by having no parent.
 
-### 8. Evaluations
+### 9. Evaluations
 
 - **`Task` gains `models?: "all"`.** A run creates its root with `models: [<side's model>]` unless the task says `all`. `CheckInput.agents` gains each agent's `name` and `model`, from `GET /agents`.
 - **A new task, `choose-model`**, with `models: "all"` and the root granted `spawn`: *"Use two sub-agents. Have one reply with just the word ready. Have the other write a one-page design for sharing one model key's rate limit fairly among a team of agents. Then send me both."* One reply. Its check fails the run unless there are two sub-agents, the one whose reply is `ready` runs on luna, and the other runs on terra or sol. That's the guidance followed, checked from the tree, not from the text.
@@ -124,5 +136,5 @@ A sub-agent's line shows its name, plain, where it showed its ID, and its ID whe
 ## Migration
 
 - Sub-agents spawned before this change have no name and no model label: they show by ID and run on their parent's model.
-- A saved model that isn't allowed stops the runtime from starting until `jen config set` changes it (decision 6). Every evaluation so far ran on `openai/gpt-6-luna`, which is allowed.
+- A saved model that isn't allowed stops the runtime from starting until `jen config set` changes it (decision 7). Every evaluation so far ran on `openai/gpt-6-luna`, which is allowed.
 - `src/runtime/ui.live.test.ts` moves from `openai/gpt-6-sol` to `openai/gpt-6.2-sol`, and the live checks' `JEN_LIVE_MODEL` must be an allowed model.

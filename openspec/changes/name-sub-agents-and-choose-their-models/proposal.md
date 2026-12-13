@@ -11,6 +11,7 @@ Two gaps show up as soon as a tree of agents does real work:
 ## What Changes
 
 - **A parent names every sub-agent it spawns.** `spawn_agent` requires a `name`: free text from 1 to 64 characters on one line, such as `Release 2.3`. Siblings may share a name, because the ID stays the address every tool takes. A name is fixed once given. A root's name keeps its own rule (lowercase letters, digits and hyphens, unique among roots), because the user types it as `@<name>`.
+- **Names are for people, IDs for tools.** A parent's instructions tell it to call its sub-agents by name in what it writes, to its parent or the user, and to use IDs only in tool calls. A sub-agent's messages arrive as `From: <id> (<name>)`, so the name is beside every reply. A message sent to a sub-agent's name fails with an error that gives its ID.
 - **A parent may choose a sub-agent's model.** `spawn_agent` takes an optional `model`. Its description lists the allowed models, each with one line on when to use it. That's brief guidance, which a delegation skill will replace later. The parent decides for itself.
 - **An agent without a chosen model runs on its parent's**, all the way up to the default, which is the model in jen's settings. A root always runs on the default. So changing the default moves every agent that nobody chose a model for, as changing the model does for every agent today, and leaves the ones with a chosen model where they are. A chosen model is fixed at spawn and kept with the agent, as its grant is.
 - **jen allows three models: `openai/gpt-6-luna`, `openai/gpt-6.1-terra` and `openai/gpt-6.2-sol`.** They're written as OpenRouter writes them, the one provider assumed until [JEN-43](https://linear.app/reveer/issue/JEN-43). The list is enforced at three points:
@@ -33,7 +34,7 @@ Two gaps show up as soon as a tree of agents does real work:
 - *Astra and the `-fast` variants.* Left out by the maintainer for now.
 - *Re-evaluating every listed model whenever tasks or prompts change.* Its cost grows with the list. A model is evaluated when it joins, and luna stands for the rest.
 - *Names unique among siblings, or names as addresses.* The ID already addresses a sub-agent, and the parent gets it from `spawn_agent`.
-- *A sub-agent's name in the `From:` line of its messages.* Agents already see the name beside the ID wherever they get the ID. Labelling senders differently gave no gain in JEN-34's evaluations (see `edda/decisions.md`, 2026-12-12).
+- *Names as addresses, even when unique.* An address that works only while it's unique fails in confusing ways, and names would then have to route.
 - *Refusing other models during evaluations.* A parent that tries sol and is refused retries, which adds calls `main` never makes. With one model offered, the choice never comes up.
 - *The offered models in `jen config set`.* Left out until the maintainer wants to narrow choice in their own jen, such as to luna alone to save cost.
 - *Changing a sub-agent's model after spawning.* Not needed yet. [JEN-42](https://linear.app/reveer/issue/JEN-42), which works past a model's context limit, may want it, and nothing here rules it out.
@@ -46,9 +47,10 @@ None.
 
 ### Modified Capabilities
 
-- `agent-delegation`: `spawn_agent`'s required name and optional model, the allowed models and the guidance in its description, `list_agents` giving names and models, and an agent told its own model.
-- `agent-runtime`: a spawn's name and model, the allowed models and the subset offered, a model inherited up the tree, each agent's model calls made with its own model, and refusing to start with a default that isn't allowed.
-- `jen-command`: `jen config set` refusing a model that isn't allowed, and the live view showing a sub-agent's name and model.
+- `agent-delegation`: `spawn_agent`'s required name and optional model, referring to sub-agents by name, the error for a send to a name, the allowed models and the guidance in its description, `list_agents` giving names and models, and an agent told its own model.
+- `agent-runtime`: a spawn's name and model, a relayed message carrying its sender's name, the allowed models and the subset offered, a model inherited up the tree, each agent's model calls made with its own model, and refusing to start with a default that isn't allowed.
+- `jen-command`: `jen config set` refusing a model that isn't allowed, and the live view showing a sub-agent's name and model, and its name as a sender.
+- `agent-protocol`, `model-port` and `openai-responses-adapter`: a message from a named agent carries the name, and the model sees it in the `From:` line.
 - `agent-evaluation`: each side offering only its own model unless a task opts into the full list, and the CI check that each allowed model has an evaluation against luna.
 
 ## Impact
