@@ -350,7 +350,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(model.enum).toEqual([LUNA.id, TERRA.id, SOL.id]);
     expect(model.description).toBe(
       [
-        "The model it runs on. Yours, `openai/gpt-6-luna`, unless set.",
+        "The model it runs on. Set it for each sub-agent, to the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. Unset, it runs on yours, `openai/gpt-6-luna`.",
         "- `openai/gpt-6-luna`: fast and cheap, for most work.",
         "- `openai/gpt-6.1-terra`: mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price.",
         "- `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.",
@@ -359,9 +359,9 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(schemaOf(chooser).required).toEqual(["name", "grant"]);
     expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
-    // Without it, luna never chose (evals/2026-12-13T0205-89f750).
-    expect(instructions(chooser)).toContain("Choose each sub-agent's model for its work: see spawn_agent's model.");
-    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose each");
+    // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
+    expect(instructions(chooser)).toContain("Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.");
+    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose a model");
     expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
   });
 

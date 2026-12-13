@@ -82,12 +82,12 @@ With one model offered, nothing changes but names. With more than one:
 
 - **`spawn_agent`'s schema** gains `model`, an `enum` of the offered IDs, so the model can't invent one. Its description:
 
-  > The model it runs on. Yours, `<own>`, unless set.
+  > The model it runs on. Set it for each sub-agent, to the one its task needs: routine work on the cheapest, hard reasoning or design on a stronger one. Unset, it runs on yours, `<own>`.
   > - `openai/gpt-6-luna`: fast and cheap, for most work.
   > - `openai/gpt-6.1-terra`: mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price.
   > - `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.
 
-- **The instructions' first paragraph** gains `You run on <own>.`, and an agent with `spawn` is told, after how to delegate: `Choose each sub-agent's model for its work: see spawn_agent's model.` Without that line, luna never passed `model` in 30 `choose-model` runs (`evals/2026-12-13T0205-89f750`).
+- **The instructions' first paragraph** gains `You run on <own>.`, and an agent with `spawn` is told, after how to delegate: `Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.` With the guidance only in `model`'s description, luna never passed `model` in 30 `choose-model` runs (`evals/2026-12-13T0205-89f750`); with a shorter line, `Choose each sub-agent's model for its work: see spawn_agent's model.`, also 0 of 30 (`0405-c16ccd`); with this line and the description above, 21 of 30 runs chose luna for the trivial job and terra for the design (`0416-69d085`).
 - **Any agent with `spawn`**, with one model or more, is told that a sub-agent's messages start with `From: <ID> (<name>)`, in the sentence that already describes sender lines (decision 6).
 - **`spawn_agent`, `list_agents`, `stop_agent` and `start_agent` results** keep each agent's `model`. With one model offered, the tool drops it, as it already drops `parent`.
 
