@@ -82,7 +82,7 @@ A run the harness can't carry out, such as an API call to the runtime that is re
 - **THEN** that run is errored with the runtime's error, and the task's rate leaves it out
 
 ### Requirement: The defined tasks
-The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, and the job tasks `parallel`, `busy`, `background`, `sub-busy`, `start`, `instruction` and `delegated-build`. The command, file, `project`, `recover`, `parallel`, `busy`, `background`, `start` and `instruction` tasks' roots SHALL have `workspace`, and `sub-busy`'s and `delegated-build`'s roots SHALL have `spawn` and `workspace`, to give `workspace` to a sub-agent. A task MAY set a message the evaluation sends the root once any agent in the run's tree has started a command. Each task SHALL be identified by its name and a hash of its definition, including its check.
+The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, the job tasks `parallel`, `busy`, `background`, `sub-busy`, `start`, `instruction` and `delegated-build`, and `choose-model`. The command, file, `project`, `recover`, `parallel`, `busy`, `background`, `start` and `instruction` tasks' roots SHALL have `workspace`, and `sub-busy`'s and `delegated-build`'s roots SHALL have `spawn` and `workspace`, to give `workspace` to a sub-agent. A task MAY set a message the evaluation sends the root once any agent in the run's tree has started a command. A task MAY be offered every allowed model, as `choose-model` is. Each task SHALL be identified by its name and a hash of its definition, including its check.
 
 #### Scenario: The question is answered
 - **WHEN** a run's task needs a question answered first, and the root sends its first reply
@@ -128,6 +128,10 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 - **WHEN** a task's check is edited
 - **THEN** the next evaluation records a different hash for that task
 
+#### Scenario: Choosing models
+- **WHEN** a `choose-model` run's root puts the job that replies `42` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results, in one reply or more
+- **THEN** the run passes, and it would fail with the `42` job on any other model, or the design on luna
+
 ### Requirement: The harder tasks have deterministic checks
 `project` SHALL be judged by tests the agent never sees, run against the module it wrote. `recover` SHALL be judged by the file its script writes only on success. `relay` SHALL be judged by the owner getting exactly two replies, a question and then a result holding the fact the owner gave.
 
@@ -168,11 +172,15 @@ With two sides, each task's pass rate SHALL be called better or worse only at p 
 - **THEN** the second side is reported worse on that task
 
 ### Requirement: Every result is kept in `evals/`
-Each evaluation SHALL write a folder under `evals/` named for its UTC start time and its ID, holding `summary.json`, with the command line, both sides' builds and models, each task's name and hash, the results and the verdicts, and `runs.jsonl`, with one line per run holding its outcome, faults, metrics and full transcript. Each run SHALL be appended when it ends. `evals/` SHALL not be git-ignored.
+Each evaluation SHALL write a folder under `evals/` named for its UTC start time and its ID, holding `summary.json`, with the command line, whether it ran every task, both sides' builds and models, each task's name and hash, the results and the verdicts, and `runs.jsonl`, with one line per run holding its outcome, faults, metrics and full transcript. Each run SHALL be appended when it ends. `evals/` SHALL not be git-ignored.
 
 #### Scenario: An interrupted evaluation
 - **WHEN** an evaluation is interrupted after some runs have ended
 - **THEN** `runs.jsonl` holds those runs, and `summary.json` is written marked partial
+
+#### Scenario: Some tasks
+- **WHEN** an evaluation runs with `--tasks direct`
+- **THEN** its summary records that it didn't run every task
 
 ### Requirement: The report is printed from the results
 `npm run eval -- report <evaluation>` SHALL print an evaluation's report as Markdown from its `summary.json`, and an evaluation SHALL print the same report when it ends.
@@ -194,3 +202,25 @@ When an evaluation ends, including on an interrupt, it SHALL remove every contai
 #### Scenario: A task with no passing run
 - **WHEN** `record` runs on an evaluation where every `relay` run failed
 - **THEN** the recording holds a failed `relay` run, and the page shows its faults
+
+### Requirement: Each side runs on its own model alone
+Each run SHALL create its root offered only its side's model, unless its task is offered every allowed model, so that every agent in the run's tree runs on the side's model.
+
+#### Scenario: A luna side
+- **WHEN** a side on `openai/gpt-6-luna` runs the `nested` task
+- **THEN** every agent in the run's tree runs on `openai/gpt-6-luna`, and none is offered a model to choose
+
+### Requirement: Each allowed model was admitted by an evaluation
+A check that `npm test` runs SHALL fail unless every allowed model but the base names an evaluation in `evals/` whose summary isn't partial, ran every task, has that model on side a and the base on side b on the same build, has at least 30 runs that didn't error for every task on each side, and has no task whose pass-rate verdict is `worse`. It SHALL read only committed files.
+
+#### Scenario: A model added without an evaluation
+- **WHEN** a model is added to the allowed list without naming an evaluation
+- **THEN** `npm test` fails, naming the model
+
+#### Scenario: A model worse on a task
+- **WHEN** a model's evaluation has a task whose verdict is `worse` than the base's
+- **THEN** `npm test` fails, naming the model and the task
+
+#### Scenario: An evaluation whose runs errored
+- **WHEN** a model's evaluation has a task with fewer than 30 runs that didn't error on either side
+- **THEN** `npm test` fails, naming the model and the task

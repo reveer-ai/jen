@@ -150,7 +150,7 @@ While an `<input>` that takes typed text has focus in the frame, including insid
 
 ### Requirement: The whole path works live
 With Docker running and model credentials configured, a UI live check SHALL:
-1. start its own runtime on `openai/gpt-6-sol`, spawn a root with `workspace`, and open its page in a headless browser
+1. start its own runtime on `openai/gpt-6.2-sol`, spawn a root with `workspace`, and open its page in a headless browser
 2. ask in the textbox for a UI with a button that asks the agent
 3. click that button once a version above 0 shows
 4. pass when the agent receives a message from the owner asking from that version
