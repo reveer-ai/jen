@@ -50,6 +50,8 @@ The `use` lines are model-visible text in `src/runtime/`, so a change to them is
 
 An agent's `POST /agents` SHALL carry `name`: a string of 1 to 64 characters after trimming, with no control characters, so a line break can't reach the view. The runtime keeps it as the `jen.name` label, as it does a root's, and `describe` gives it. Siblings may share one. A root's rule is unchanged.
 
+Names never route. Every tool, route, message's sender and Docker resource uses the ID, and `jen` turns a root's `@<name>` into its ID before it sends anything. Renaming, if it comes, then changes only what's shown, though it needs the name moved out of a Docker label, which can't change after creation, as grants would (`edda/ideas.md`).
+
 `roots.ts` and the view find roots by `parent === null`, never by a name being set: the task checks every place `src/cli/` reads `name`.
 
 *Alternative rejected:* the root's rule for sub-agents too. "Release 2.3" is the maintainer's example, and nobody types a sub-agent's name.
