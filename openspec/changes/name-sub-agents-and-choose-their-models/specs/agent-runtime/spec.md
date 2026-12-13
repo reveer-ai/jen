@@ -108,6 +108,10 @@ An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surr
 - **WHEN** an agent that has `spawn` posts `{"grant": {"spawn": false}}`
 - **THEN** it gets `400`, and no agent is created
 
+#### Scenario: An empty name
+- **WHEN** an agent's spawn names the sub-agent `""` or `"   "`
+- **THEN** it gets `400`, and no agent is created
+
 #### Scenario: A line break
 - **WHEN** an agent's spawn names the sub-agent `Release\n2.3`
 - **THEN** it gets `400`, and no agent is created
