@@ -495,6 +495,16 @@ test("a message to a stopped agent starts it and delivers the message alone, its
   expect((await runtime.get(null, child.id)).state).toBe("stopped");
 });
 
+test("a sender whose name can't be looked up gets an error, and the stopped agent it messaged isn't started for it", async () => {
+  const { body: root } = await spawn({ spawn: true });
+  const { body: child } = await spawn({ spawn: false }, as(tokenOf(root.id)));
+  await call(`/agents/${child.id}/stop`, { method: "POST" });
+  vi.spyOn(runtime, "lookup").mockRejectedValueOnce(new Error("the engine is gone"));
+  const res = await fetch(`${base}/agents/${child.id}/messages`, { method: "POST", headers: as(tokenOf(root.id)), body: JSON.stringify({ text: "go" }) });
+  expect(res.status).toBeGreaterThanOrEqual(500);
+  expect((await runtime.get(null, child.id)).state).toBe("stopped");
+});
+
 test("a message its agent would refuse gets the agent's refusal, and its stopped agent isn't started for it", async () => {
   const { body: root } = await spawn({ spawn: true });
   await call(`/agents/${root.id}/stop`, { method: "POST" });

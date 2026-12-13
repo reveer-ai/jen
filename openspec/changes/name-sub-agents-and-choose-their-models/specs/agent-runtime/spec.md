@@ -102,10 +102,14 @@ A root's name SHALL be 1 to 32 characters of lowercase letters, digits and hyphe
 
 
 ### Requirement: A sub-agent has the name its parent gives
-An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no character of Unicode's category `C` other than U+200D and the tag characters U+E0020 to U+E007F, and no line or paragraph separator, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
+An agent's spawn SHALL carry a `name` of 1 to 64 characters once trimmed of surrounding whitespace, with no character of Unicode's category `C` other than U+200D and the tag characters U+E0020 to U+E007F, no line or paragraph separator, and not only U+200D and tag characters, which show nothing, and SHALL get `400` otherwise, creating nothing. The runtime SHALL keep the trimmed name, fixed for the agent's life and across a runtime restart. Sub-agents MAY share a name.
 
 #### Scenario: No name
 - **WHEN** an agent that has `spawn` posts `{"grant": {"spawn": false}}`
+- **THEN** it gets `400`, and no agent is created
+
+#### Scenario: A name that shows nothing
+- **WHEN** an agent's spawn names the sub-agent `"\u200d"`, a joiner alone
 - **THEN** it gets `400`, and no agent is created
 
 #### Scenario: An empty name

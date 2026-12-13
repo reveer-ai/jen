@@ -80,7 +80,7 @@ export async function follow(o: FollowOptions): Promise<number> {
       // An item after the reply means the root has gone on working, whatever
       // the last synced said.
       if (reply !== undefined) working = true;
-      if (item.type === "message" && item.role === "user" && item.from !== "owner" && item.from !== "runtime" && item.from !== "") line(`← ${item.from}: ${item.text}`);
+      if (item.type === "message" && item.role === "user" && item.from !== "owner" && item.from !== "runtime" && item.from !== "") line(`← ${item.fromName ?? item.from}: ${item.text}`);
     }
   };
   const onEvent = (event: StreamEvent) => {

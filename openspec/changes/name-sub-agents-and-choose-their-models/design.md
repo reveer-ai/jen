@@ -48,7 +48,7 @@ The `use` lines are model-visible text in `src/runtime/`, so a change to them is
 
 ### 2. Names: required for a sub-agent, stored as a root's is
 
-An agent's `POST /agents` SHALL carry `name`: a string of 1 to 64 characters after trimming, with no character of Unicode's category C (control, format, surrogate, private-use or unassigned) other than the zero-width joiner U+200D and the tag characters U+E0020 to U+E007F, which emoji need, and no line or paragraph separator (`Zl`, `Zp`). So no line break, direction override or lone surrogate reaches the view or breaks the percent-encoding of decision 6. The runtime keeps it as the `jen.name` label, as it does a root's, and `describe` gives it. Siblings may share one. A root's rule is unchanged.
+An agent's `POST /agents` SHALL carry `name`: a string of 1 to 64 characters after trimming, with no character of Unicode's category C (control, format, surrogate, private-use or unassigned) other than the zero-width joiner U+200D and the tag characters U+E0020 to U+E007F, which emoji need, and no line or paragraph separator (`Zl`, `Zp`), and not only the joiner and tag characters, which show nothing. So no blank name, line break, direction override or lone surrogate reaches the view or breaks the percent-encoding of decision 6. The runtime keeps it as the `jen.name` label, as it does a root's, and `describe` gives it. Siblings may share one. A root's rule is unchanged.
 
 Names never route. Every tool, route, message's sender and Docker resource uses the ID, and `jen` turns a root's `@<name>` into its ID before it sends anything. Renaming, if it comes, then changes only what's shown, though it needs the name moved out of a Docker label, which can't change after creation, as grants would (`edda/ideas.md`).
 

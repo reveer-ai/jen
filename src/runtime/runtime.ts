@@ -279,9 +279,10 @@ export class Runtime {
         }
       } else {
         if (choice.models !== undefined) throw new RuntimeError(400, "only the owner sets the models a tree is offered");
-        const trimmed = name === undefined ? undefined : subAgentName(name);
+        if (name === undefined || name.trim() === "") throw new RuntimeError(400, `name is required: 1 to ${MAX_SUB_NAME} characters on one line, saying what the sub-agent is for`);
+        const trimmed = subAgentName(name);
         if (trimmed === undefined) {
-          throw new RuntimeError(400, `name is required: 1 to ${MAX_SUB_NAME} characters on one line, saying what the sub-agent is for`);
+          throw new RuntimeError(400, `name must be 1 to ${MAX_SUB_NAME} characters on one line, with something visible and no control or format characters, saying what the sub-agent is for`);
         }
         name = trimmed;
         if (choice.model !== undefined) {
@@ -1081,7 +1082,8 @@ const UNNAMEABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 const EMOJI_PART = (cp: number) => cp === 0x200d || (cp >= 0xe0020 && cp <= 0xe007f);
 
 // The sub-agent's name trimmed, or undefined if it isn't one: 1 to
-// MAX_SUB_NAME characters, none of them UNNAMEABLE but EMOJI_PART.
+// MAX_SUB_NAME characters, none of them UNNAMEABLE but EMOJI_PART, and not
+// all EMOJI_PART, which shows nothing.
 export function subAgentName(name: string): string | undefined {
   const trimmed = name.trim();
   const chars = [...trimmed];
@@ -1089,6 +1091,7 @@ export function subAgentName(name: string): string | undefined {
   for (const c of chars) {
     if (UNNAMEABLE.test(c) && !EMOJI_PART(c.codePointAt(0)!)) return undefined;
   }
+  if (chars.every((c) => EMOJI_PART(c.codePointAt(0)!))) return undefined;
   return trimmed;
 }
 

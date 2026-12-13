@@ -305,6 +305,9 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
       const problem = checkMessage(message);
       if (problem !== undefined) refusal = new RuntimeError(400, problem);
     }
+    // The sender's name, before finding the target starts it: a lookup that
+    // failed after would leave it held.
+    const fromName = path === "/messages" && caller ? (await lookup(caller.id)).name : null;
     const target: Address =
       path === "/messages"
         ? await runtime.messageTarget(caller!, id, refusal)
@@ -324,8 +327,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     for (const name of FORWARDED) if (req.headers[name] !== undefined) headers[name] = req.headers[name];
     if (path === "/messages") {
       headers["jen-from"] = caller === null ? "owner" : caller!.id;
-      const name = caller === null ? null : (await lookup(caller!.id)).name;
-      if (name !== null) headers["jen-from-name"] = encodeURIComponent(name);
+      if (fromName !== null) headers["jen-from-name"] = encodeURIComponent(fromName);
     }
     if (message !== undefined) headers["content-length"] = message.length;
     const upstream = http.request(new URL(path === "/conversation" && query !== "" ? `${path}?${query}` : path, target.url), { method: req.method, headers });

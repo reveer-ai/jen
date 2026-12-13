@@ -119,6 +119,8 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
     runtime.save(id, [result("c1", "3fa2b1c0d9e8")]);
     runtime.error(id, "the model provider could not be reached");
     runtime.save(id, [from("3fa2b1c0d9e8", "Here is what I found\nover several lines of text")]);
+    // A named sub-agent's message shows its name.
+    runtime.save(id, [{ type: "message", role: "user", from: "4bc3d2e1f0a9", fromName: "Release 2.3", text: "Tests pass." }]);
     runtime.save(id, [assistant("Done.")]);
   });
   expect(await run()).toBe(0);
@@ -126,6 +128,7 @@ test("a sub-agent's message and an error event each get a line, cut to the termi
     'err → spawn_agent {"grant":{"spawn":false}}',
     "err ! the model provider could not be reach…",
     "err ← 3fa2b1c0d9e8: Here is what I found ov…",
+    "err ← Release 2.3: Tests pass.",
     "out Done.\n",
   ]);
   for (const line of log) expect([...line.slice(4)].length).toBeLessThanOrEqual(40);

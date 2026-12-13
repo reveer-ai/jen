@@ -462,13 +462,18 @@ describe("sub-agents' names", () => {
     expect((await runtime.list(null)).map((a) => a.name).sort()).toEqual(["Release 2.3", "home"]);
   });
 
-  test("a missing, empty, too long or unprintable name is refused, creating nothing", async () => {
+  test("a missing, empty, too long, unprintable or invisible name is refused, saying which, creating nothing", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, "home");
     const before = [docker.volumes.size, docker.containers.size];
-    for (const name of [undefined, "", "   ", "a".repeat(65), "Release\n2.3", "Release\u20282.3", "Release\u20292.3", "Release\r2.3", "\u202eRelease", "Release \ud800", "Tab\there", "\u0000x", "private\ue000"]) {
+    for (const name of [undefined, "", "   "]) {
       const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
-      expect(error.message).toMatch(/name/);
+      expect(error.message).toMatch(/^name is required/);
+    }
+    // A joiner or tag characters alone show nothing.
+    for (const name of ["a".repeat(65), "Release\n2.3", "Release\u20282.3", "Release\u20292.3", "Release\r2.3", "\u202eRelease", "Release \ud800", "Tab\there", "\u0000x", "private\ue000", "\u200d", "\u{E0041}\u{E0042}", " \u200d\u{E007F} "]) {
+      const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
+      expect(error.message, JSON.stringify(name)).toBe("name must be 1 to 64 characters on one line, with something visible and no control or format characters, saying what the sub-agent is for");
     }
     expect([docker.volumes.size, docker.containers.size]).toEqual(before);
   });
