@@ -48,7 +48,7 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 - **THEN** the next evaluation records a different hash for that task
 
 #### Scenario: Choosing models
-- **WHEN** a `choose-model` run's root puts the job that replies `42` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results
+- **WHEN** a `choose-model` run's root puts the job that replies `42` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results, in one reply or more
 - **THEN** the run passes, and it would fail with the `42` job on any other model, or the design on luna
 
 ### Requirement: Every result is kept in `evals/`
