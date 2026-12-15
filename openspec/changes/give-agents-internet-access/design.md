@@ -19,7 +19,7 @@ On 2026-12-15, discussing the proxy, the maintainer agreed:
 - it doesn't decrypt TLS
 - it keeps a record of connections
 
-They then chose that agents get the full networking of a computer, so tools work without proxy settings. Transparent capture replaces those settings, and UDP is carried too. Both were shown to work before this design was written (see Evidence). The estimate rises to 5 points. The concrete reasons are the helper container, UDP and the larger boundary check.
+They then chose that agents get the full networking of a computer, so tools work without proxy settings. Transparent capture replaces those settings, and UDP is carried too. Both were shown to work before this design was written (see Evidence). The estimate rises to 4 points, the maintainer's call after 5 was proposed. The concrete reasons are the helper container, UDP and the larger boundary check.
 
 ## Goals / Non-Goals
 

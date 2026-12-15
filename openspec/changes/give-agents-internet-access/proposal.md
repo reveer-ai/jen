@@ -17,7 +17,7 @@ The offline decisions had a reason. An online agent holds the owner's data, read
 - **`jen` shows it** in the few words its view gives a `spawn_agent` call, beside `workspace` and `spawn`.
 - **The workspace image gains what online work needs:** CA certificates, `pip` and `venv` that install into the home, and an SSH client.
 - **The boundary check proves both sides.** It keeps proving everything it proves today against an offline workspace. It also probes a granted workspace: what it reaches over TCP, UDP and DNS, what it doesn't, that its commands can't steer around the helper, and that nothing on the path holds a secret.
-- **The estimate rises from 3 points to 5.** Transparent capture, UDP and the helper are the concrete reasons 3 no longer holds.
+- **The estimate rises from 3 points to 4.** Transparent capture, UDP and the helper are the concrete reasons 3 no longer holds. The maintainer set 4 rather than the 5 first proposed: the added work is mostly the agents', and a point sizes the maintainer's effort.
 
 *Alternative: proxy settings in the workspace ("signposts").* `HTTP_PROXY` and an SSH `ProxyCommand` cover the tools that read them. They don't cover a database client, Java without flags, raw TCP or anything over UDP, so an app against a hosted Postgres would fail. On 2026-12-15 the maintainer chose that agents get the full networking of a computer, and transparent capture was then shown to work (see the design).
 

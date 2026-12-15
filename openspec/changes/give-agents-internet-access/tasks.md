@@ -45,4 +45,4 @@ The experiment on 2026-12-15 showed transparent capture on Linux, on Engine 29.1
 - [x] 7.1 In `edda/decisions.md`, log this change's decisions under its date, transparent capture over proxy settings among them. Mark 2026-11-11's "The workspace has no network" and 2026-11-10's "agents lose internet access" superseded in part, and say 2026-11-16's offline agents stand. Correct 2026-12-12's entry to name only 2026-11-11, saying in it that it was corrected and why. Log the known gaps: a host's own public address, and public addresses the host routes privately, such as through a VPN. The 2026-11-11 entry no longer points to an idea in `ideas.md`.
 - [x] 7.2 Update `edda/environment.md` for the fourth image, `JEN_EGRESS_IMAGE`, the pinned tun2proxy and how to upgrade it, the boundary check's needing the internet, and the runtime's API grant shape.
 - [x] 7.3 Update `docs/architecture.html` to show the proxy, a granted workspace's helper and its path out.
-- [ ] 7.4 Set JEN-41's estimate to 5 points in Linear, once the maintainer agrees.
+- [x] 7.4 Set JEN-41's estimate to 4 points in Linear, as the maintainer set it.
