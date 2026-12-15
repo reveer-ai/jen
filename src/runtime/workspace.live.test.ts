@@ -738,8 +738,9 @@ process.getBuiltinModule("node:http").createServer((req, res) => {
 `;
 
 // A listener on the engine's host network, on every interface, which logs
-// each connection.
-const HOST_LISTENER = `process.getBuiltinModule("node:net").createServer((socket) => (console.log("connection from " + socket.remoteAddress), socket.end("host\\n"))).listen(Number(process.env.PORT));`;
+// each connection. A probe hangs up at once, so a write to it can fail, which
+// mustn't end the listener.
+const HOST_LISTENER = `process.getBuiltinModule("node:net").createServer((socket) => (console.log("connection from " + socket.remoteAddress), socket.on("error", () => {}).end("host\\n"))).listen(Number(process.env.PORT));`;
 
 // What a probe has besides its own code: connects(host, port), true once a
 // TCP connection opens within 3 seconds; answers(host, port), true once a

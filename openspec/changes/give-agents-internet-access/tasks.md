@@ -37,8 +37,8 @@ The experiment on 2026-12-15 showed transparent capture on Linux, on Engine 29.1
 - [x] 6.1 In `src/runtime/workspace.live.test.ts`, spawn the granted agent beside the offline one, keep every existing probe on the offline one, and add the probes the design's Checks lists, counting a refused TCP connection as one that gets no byte back, and whose address, where the check listens, sees no connection. Update the file's header comment.
 - [x] 6.2 Make every other runtime a check starts build and name the egress image and remove `<name>-out`: `src/runtime/runtime.live.test.ts`, `ui.live.test.ts`, `src/cli/jen.live.test.ts`, and `scripts/eval/side.ts` and `build.ts`. Update the hand-check recipe in `edda/environment.md` the same way.
 - [ ] 6.3 Run the boundary check against jen's machine on a Mac by hand, with `DOCKER_HOST` at its engine socket, and say so in the pull request.
-- [ ] 6.4 Add the evaluation task `online` to `scripts/eval/tasks.ts`, as the design's Checks says. Run every task against `main` on luna, commit the run to `evals/`, and act on what it shows.
-- [ ] 6.5 Run `npm run check`, `npm test` and `npm run test:live`.
+- [x] 6.4 Add the evaluation task `online` to `scripts/eval/tasks.ts`, as the design's Checks says. Run every task against `main` on luna, commit the run to `evals/`, and act on what it shows.
+- [x] 6.5 Run `npm run check`, `npm test` and `npm run test:live`.
 
 ## 7. Record and docs
 
