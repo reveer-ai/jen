@@ -133,6 +133,7 @@ Every push to `main` runs `.github/workflows/release.yml`: CI (`ci.yml`, which s
 - **The Linear MCP can't create cycles or change team settings.** Someone has to do that in the Linear UI. For example, the number of upcoming cycles is set under jen team settings → Cycles.
 - **Adding an issue to a cycle moves it from Backlog to Todo.**
 - **`gh pr edit` fails** with a GraphQL error about Projects (classic) on this repo. Change a pull request through the REST API instead: `gh api -X PATCH repos/reveer-ai/jen/pulls/<n> -F body=@<file>`.
+- **`npm run test:live` and `npm run eval` on one engine at once fail `jen.live`'s uninstall.** The evaluation's containers use the same image IDs the uninstall tries to remove. Run them one after the other.
 - **`openspec` may not be on the path.** Run the pinned version with `npx -y @fission-ai/openspec@1.15.0` instead.
 - **A Claude Code worktree under `.claude/worktrees/` starts without `node_modules`.** `npx` finds the main checkout's tools, but `scripts/build.ts` runs `tsc` from the worktree's own, so run `npm ci` there first.
 - **`openspec init` deletes OpenSpec's old global Codex prompts** in `~/.codex/prompts/opsx-*.md`. That's outside the repo, and it does it without asking.
