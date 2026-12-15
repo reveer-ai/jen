@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The runtime runs one egress proxy
-The runtime SHALL run one egress proxy, the container `<name>-egress`, from the image `JEN_EGRESS_IMAGE` (default `jen-egress`), on a network of its own, `<name>-out`: a bridge that isn't internal, has IPv6 off, and that nothing else joins. At startup, before it reads the tree, and before each workspace whose agent has `internet` starts, the runtime SHALL create the network, the volume `<name>-egress` and the container if any is missing, and SHALL start the container if it's stopped. Each SHALL be labelled `jen.runtime=<name>`, and the container also `jen.egress`.
+The runtime SHALL run one egress proxy, the container `<name>-egress`, from the image `JEN_EGRESS_IMAGE` (default `jen-egress`), on a network of its own, `<name>-out`: a bridge that isn't internal, has IPv6 off, and that nothing else joins. At startup, before it reads the tree, and before each workspace whose agent has `internet` starts, the runtime SHALL create the network, the volume `<name>-egress` and the container if any is missing, and SHALL start the container if it's stopped. A failure at startup SHALL NOT keep the runtime from starting: the next granted start SHALL fail instead. Each SHALL be labelled `jen.runtime=<name>`, and the container also `jen.egress`.
 
 #### Scenario: A first start
 - **WHEN** a runtime named `jen` starts on an engine with nothing of jen's
@@ -122,7 +122,7 @@ A `CONNECT` to `192.0.2.1:7300` SHALL open a `udpgw` stream, framed as `LEN(2) F
 - **THEN** the proxy handles it as one frame
 
 ### Requirement: The proxy's bounds are fixed
-The proxy SHALL hold at most 256 open TCP connections and 512 UDP flows per agent, and at most 1024 `udpgw` streams, counted apart from both, refusing one more of any, and SHALL give up a connection to a host after 30 seconds with reply `0x04`. None SHALL be a setting.
+The proxy SHALL hold at most 256 open TCP connections and 512 UDP flows per agent, and at most 1024 `udpgw` streams, counted apart from both, refusing one more of any. It SHALL hold at most 1536 open sockets per agent, of every kind, and SHALL close a socket that hasn't finished its SOCKS request within 10 seconds. It SHALL give up a connection to a host after 30 seconds with reply `0x04`. None SHALL be a setting.
 
 #### Scenario: Too many connections
 - **WHEN** an agent holds 256 open connections and asks for one more
@@ -131,6 +131,10 @@ The proxy SHALL hold at most 256 open TCP connections and 512 UDP flows per agen
 #### Scenario: A host that doesn't answer
 - **WHEN** a connection to a public address gets no answer
 - **THEN** the proxy replies `0x04` after 30 seconds
+
+#### Scenario: A client that never finishes its request is closed
+- **WHEN** a client connects to the agent's socket and sends half a request
+- **THEN** the proxy closes the socket after 10 seconds
 
 ### Requirement: The proxy records every connection, flow and lookup
 The proxy SHALL write JSON lines to `/egress/log/connections.jsonl` in its volume, rotated at 10 MB with two older files kept, so the record outlives the container. It SHALL write a line when a TCP connection opens, holding the time, the agent, the address, the port and its verdict, and another when it closes, holding the bytes each way. It SHALL write the same for a UDP flow's first datagram to a destination and its close, with packets and bytes each way. For a datagram to port 53, it SHALL write the query's name and type. It SHALL write each refusal, once per destination per flow for UDP.

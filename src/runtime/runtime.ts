@@ -231,7 +231,10 @@ export class Runtime {
         }
       }
       if (!self.networks.includes(name)) await docker.connectNetwork(name, self.id, ["runtime"]);
-      await this.#ensureEgress();
+      // The proxy's steps here are best-effort, so a proxy that can't be made
+      // or reached costs offline agents nothing. Each granted start ensures it
+      // again, and fails there.
+      await this.#ensureEgress().catch(() => {});
 
       const { nodes, containers } = await this.#read();
       for (const c of containers) {
@@ -241,7 +244,7 @@ export class Runtime {
       for (const node of nodes.values()) {
         if (node.parent !== null && !nodes.has(node.parent) && nodes.has(node.id)) {
           for (const gone of subtree(nodes, node.id)) {
-            await this.#remove(gone);
+            await this.#remove(gone, { proxy: "best-effort" });
             nodes.delete(gone.id);
           }
         }
@@ -276,7 +279,7 @@ export class Runtime {
       // Folders in the proxy's volume of agents that are gone, and nothing
       // else there: the record stays.
       const keep = [...nodes.values()].filter((n) => n.grant.internet).map((n) => n.id);
-      await this.#egressExec(["sh", "-c", 'cd /egress/agents && for d in *; do [ -d "$d" ] || continue; k=; for a in "$@"; do [ "$d" = "$a" ] && k=1; done; [ -n "$k" ] || rm -rf -- "$d"; done; echo ok', "sh", ...keep], "the proxy couldn't remove the folders of agents that are gone");
+      await this.#egressExec(["sh", "-c", 'cd /egress/agents && for d in *; do [ -d "$d" ] || continue; k=; for a in "$@"; do [ "$d" = "$a" ] && k=1; done; [ -n "$k" ] || rm -rf -- "$d"; done; echo ok', "sh", ...keep], "the proxy couldn't remove the folders of agents that are gone").catch(() => {});
     });
   }
 
@@ -1038,11 +1041,17 @@ export class Runtime {
   // workspace volume, and its own volume, its record, last. Each step
   // succeeds when there's nothing to remove, so an interrupted removal can be
   // repeated and still finds the agent.
-  async #remove(node: Node) {
+  // At startup the proxy's part is best-effort, as the rest of startup's is:
+  // a folder left behind goes with a later startup's sweep.
+  async #remove(node: Node, { proxy = "required" }: { proxy?: "required" | "best-effort" } = {}) {
     await this.#halt(node);
     if (node.grant.internet) {
-      await this.#ensureEgress();
-      await this.#egressExec(["sh", "-c", `rm -rf /egress/agents/${node.id} && echo ok`], "the proxy couldn't remove the agent's folder");
+      const folder = async () => {
+        await this.#ensureEgress();
+        await this.#egressExec(["sh", "-c", `rm -rf /egress/agents/${node.id} && echo ok`], "the proxy couldn't remove the agent's folder");
+      };
+      if (proxy === "best-effort") await folder().catch(() => {});
+      else await folder();
     }
     if (node.grant.workspace) await this.#o.docker.removeVolume(this.#workspace(node.id));
     await this.#o.docker.removeVolume(this.#resource(node.id));

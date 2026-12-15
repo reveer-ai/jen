@@ -5,7 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { isPublic, LOG_KEPT, LOG_MAX, MAX_CONNECTIONS, MAX_FLOWS, MAX_STREAMS, NON_PUBLIC, parseDnsQuery, startProxy, type Proxy } from "./main.ts";
+import { HANDSHAKE_TIMEOUT, isPublic, LOG_KEPT, LOG_MAX, MAX_CONNECTIONS, MAX_FLOWS, MAX_SOCKETS, MAX_STREAMS, NON_PUBLIC, parseDnsQuery, startProxy, type Proxy } from "./main.ts";
 
 // A real proxy on a temporary volume. Public addresses are stood in for by
 // local servers: PUBLIC by a TCP echo server, and every UDP destination by a
@@ -179,6 +179,26 @@ const toInt = (a: string) => a.split(".").reduce((n, o) => n * 256 + Number(o), 
 const toAddress = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
 
 describe("the address check", () => {
+  test("the non-public ranges are these, so none can go missing unnoticed", () => {
+    expect(NON_PUBLIC.map(([a, p]) => `${a}/${p}`)).toEqual([
+      "0.0.0.0/8",
+      "10.0.0.0/8",
+      "100.64.0.0/10",
+      "127.0.0.0/8",
+      "169.254.0.0/16",
+      "172.16.0.0/12",
+      "192.0.0.0/24",
+      "192.0.2.0/24",
+      "192.88.99.0/24",
+      "192.168.0.0/16",
+      "198.18.0.0/15",
+      "198.51.100.0/24",
+      "203.0.113.0/24",
+      "224.0.0.0/4",
+      "240.0.0.0/4",
+    ]);
+  });
+
   test("every non-public range is refused at both edges, and the addresses just outside are allowed unless another range holds them", () => {
     const inRange = (n: number) => NON_PUBLIC.some(([a, p]) => n >>> (32 - p) === toInt(a) >>> (32 - p));
     for (const [address, prefix] of NON_PUBLIC) {
@@ -275,6 +295,47 @@ describe("SOCKS5", () => {
     await until(() => reader.closed);
   });
 
+  test("a client that half-closes and reads slowly gets every byte the host sent before closing", async () => {
+    const size = 8 * 1024 * 1024;
+    // It answers once the client has half-closed, as an HTTP/1.0 server may.
+    const host = net.createServer({ allowHalfOpen: true }, (s) => {
+      s.resume();
+      s.on("end", () => s.end(Buffer.alloc(size, 7)));
+    });
+    await new Promise<void>((r) => host.listen(0, "127.0.0.1", r));
+    cleanup.push(() => new Promise<void>((r) => host.close(() => r())));
+    const hostPort = (host.address() as net.AddressInfo).port;
+    const { socketOf } = await setup({ dial: () => net.connect({ host: "127.0.0.1", port: hostPort, allowHalfOpen: true }) });
+    const socket = net.connect({ path: socketOf("a1"), allowHalfOpen: true });
+    await new Promise((r) => socket.once("connect", r));
+    socket.write(Buffer.concat([Buffer.from([5, 1, 0, 5, 1, 0]), ipv4(PUBLIC, 80)]));
+    socket.end();
+    // A pause after every read, so the proxy still holds bytes for it when
+    // the host closes.
+    let received = 0;
+    socket.on("data", (d: Buffer) => {
+      received += d.length;
+      socket.pause();
+      setTimeout(() => socket.resume(), 2);
+    });
+    await new Promise((r) => socket.once("close", r));
+    expect(received).toBe(2 + 10 + size);
+  }, 30_000);
+
+  test("a client that stops halfway through its request is closed after the handshake's deadline", async () => {
+    const { socketOf } = await setup();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const socket = net.connect(socketOf("a1"));
+    const reader = new Reader(socket);
+    await new Promise((r) => socket.once("connect", r));
+    socket.write(Buffer.from([5, 1]));
+    await new Promise((r) => setImmediate(r));
+    await vi.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT - 1000);
+    expect(reader.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle(() => reader.closed);
+  });
+
   test("a request split across reads is one request", async () => {
     const { socketOf } = await setup();
     const socket = net.connect(socketOf("a1"));
@@ -332,6 +393,20 @@ describe("UDP over udpgw", () => {
     reader.socket.write(frame(0x01, 7));
     expect(await readFrame(reader)).toEqual({ flags: 0x01, id: 7, rest: Buffer.alloc(0) });
   });
+
+  test("a client that reads none of its answers stops being read, and gets every answer once it reads", async () => {
+    const { socketOf } = await setup();
+    const reader = await stream(socketOf);
+    const count = 200_000;
+    const keepalives = Buffer.concat(Array.from({ length: count }, () => frame(0x01, 1)));
+    reader.socket.pause();
+    reader.socket.write(keepalives);
+    await new Promise((r) => setTimeout(r, 300));
+    // The proxy holds back, so most of what was sent still waits here.
+    expect(reader.socket.writableLength).toBeGreaterThan(0);
+    reader.socket.resume();
+    expect((await reader.read(keepalives.length, 10_000)).equals(keepalives)).toBe(true);
+  }, 30_000);
 
   test("frames split across reads, and several in one, are each handled once", async () => {
     const { socketOf } = await setup();
@@ -420,6 +495,20 @@ describe("the bounds", () => {
     expect((await connect(socketOf("a1"), "192.0.2.1", 7300, sockets)).code).toBe(1);
     // Streams are counted apart from connections.
     expect((await connect(socketOf("a1"), PUBLIC, 80, sockets)).code).toBe(0);
+  }, 60_000);
+
+  test(`an agent holding ${MAX_SOCKETS} sockets of any kind is refused one more`, async () => {
+    const { socketOf, sockets, record } = await setup();
+    for (let i = 0; i < MAX_SOCKETS; i++) {
+      const s = net.connect(socketOf("a1"));
+      sockets.push(s);
+      s.on("error", () => {});
+      await new Promise((r) => s.once("connect", r));
+    }
+    const extra = new Reader(net.connect(socketOf("a1")));
+    sockets.push(extra.socket);
+    await until(() => extra.closed);
+    expect(record()).toContainEqual(expect.objectContaining({ agent: "a1", verdict: "refused", reason: `over ${MAX_SOCKETS} sockets` }));
   }, 60_000);
 
   test("each agent has bounds of its own", async () => {

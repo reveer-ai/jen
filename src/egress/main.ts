@@ -26,6 +26,10 @@ import path from "node:path";
 export const MAX_CONNECTIONS = 256; // open TCP connections per agent
 export const MAX_FLOWS = 512; // UDP flows per agent
 export const MAX_STREAMS = 1024; // udpgw streams per agent
+// Open sockets per agent, of every kind: connections and streams, with room
+// for those still in their handshake.
+export const MAX_SOCKETS = MAX_CONNECTIONS + MAX_STREAMS + 256;
+export const HANDSHAKE_TIMEOUT = 10_000;
 export const CONNECT_TIMEOUT = 30_000;
 export const FLOW_IDLE = 30_000;
 export const LOG_MAX = 10 * 1024 * 1024;
@@ -125,9 +129,13 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
     const agent: Agent = { id, server: net.createServer({ allowHalfOpen: true }), sockets: new Set(), connections: 0, flows: 0, streams: 0, closers: new Set() };
     agents.set(id, agent);
     agent.server.on("connection", (socket) => {
+      socket.on("error", () => socket.destroy());
+      if (agent.sockets.size >= MAX_SOCKETS) {
+        record.write({ agent: agent.id, proto: "tcp", verdict: "refused", reason: `over ${MAX_SOCKETS} sockets` });
+        return socket.destroy();
+      }
       agent.sockets.add(socket);
       socket.on("close", () => agent.sockets.delete(socket));
-      socket.on("error", () => socket.destroy());
       handshake(agent, socket);
     });
     // A folder that can't be served stays listed, unserved, so it's tried
@@ -160,6 +168,9 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
   function handshake(agent: Agent, client: net.Socket) {
     let buffer = Buffer.alloc(0);
     let greeted = false;
+    // A client that never finishes its request holds nothing for long.
+    const deadline = setTimeout(() => client.destroy(), HANDSHAKE_TIMEOUT);
+    client.on("close", () => clearTimeout(deadline));
     const onData = (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       if (!greeted) {
@@ -170,7 +181,8 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
         const offered = buffer.subarray(2, 2 + methods);
         buffer = buffer.subarray(2 + methods);
         if (!offered.includes(0x00)) {
-          client.end(Buffer.from([5, 0xff]));
+          clearTimeout(deadline);
+          client.end(Buffer.from([5, 0xff]), () => client.destroy());
           return;
         }
         client.write(Buffer.from([5, 0x00]));
@@ -178,6 +190,7 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
       }
       const request = parseRequest(buffer);
       if (request === "incomplete") return;
+      clearTimeout(deadline);
       client.off("data", onData);
       client.pause();
       if (request === "malformed") return client.destroy();
@@ -252,7 +265,13 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
       if (opened) {
         release();
         record.write({ agent: agent.id, proto: "tcp", address, port, closed: true, bytesOut: sent, bytesIn: received });
-        client.destroy();
+        // What the upstream sent is still owed to the client: close it once
+        // that's written, not before.
+        if (client.writableFinished) client.destroy();
+        else {
+          client.once("finish", () => client.destroy());
+          client.end();
+        }
       }
     });
     client.on("close", () => upstream.destroy());
@@ -281,7 +300,15 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
       head.writeUInt16BE(3 + (body?.length ?? 0), 0);
       head[2] = flags;
       head.writeUInt16BE(id, 3);
-      if (!client.destroyed) client.write(body ? Buffer.concat([head, body]) : head);
+      if (client.destroyed) return;
+      // A client that reads nothing holds no more than a buffer's worth: a
+      // datagram for it is dropped, as UDP may be, and its own frames aren't
+      // read until it catches up.
+      if (client.writableNeedDrain && flags === DATA) return;
+      if (!client.write(body ? Buffer.concat([head, body]) : head) && !client.isPaused()) {
+        client.pause();
+        client.once("drain", () => client.resume());
+      }
     };
 
     const closeFlow = (id: number) => {
@@ -412,7 +439,8 @@ export async function startProxy(options: ProxyOptions): Promise<Proxy> {
 
 function reply(client: net.Socket, code: number, end: boolean) {
   const message = Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
-  if (end) client.end(message);
+  // A refusal ends the connection, whether or not the client ends its side.
+  if (end) client.end(message, () => client.destroy());
   else client.write(message);
 }
 

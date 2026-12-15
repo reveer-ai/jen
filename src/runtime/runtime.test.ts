@@ -812,6 +812,16 @@ describe("startup", () => {
     expect(container(docker, "bbbbbbbbbbbb")).toBeUndefined();
   });
 
+  test("a detached agent with internet is deleted even while the proxy is broken, and the rest serve", async () => {
+    const { docker, self, runtime } = engine();
+    agent(docker, "bbbbbbbbbbbb", "aaaaaaaaaaaa");
+    docker.volumes.get("jen-agent-bbbbbbbbbbbb")!.labels["jen.grant"] = '{"spawn":true,"workspace":true,"internet":true}';
+    agent(docker, "dddddddddddd", null, "running");
+    docker.onExec = (e) => e.end();
+    await runtime.startup(self.id);
+    expect((await runtime.list(null)).map((a) => a.id)).toEqual(["dddddddddddd"]);
+  });
+
   test("ignores volumes and containers of other runtimes and unlabelled volumes", async () => {
     const { docker, self, runtime } = engine();
     docker.volumes.set("jen-state", { name: "jen-state", labels: {} });
@@ -2248,5 +2258,20 @@ describe("the egress proxy and each granted workspace's helper", () => {
     expect(cleanup.spec.cmd[2]).toMatch(/^cd \/egress\/agents && /);
     expect(cleanup.spec.cmd[2]).not.toContain("log");
     expect(cleanup.spec.cmd.slice(3).sort()).toEqual(["sh", granted.id, stopped.id].sort());
+  });
+  test.each([
+    ["its network can't be made", (docker: FakeDocker) => vi.spyOn(docker, "createNetwork").mockRejectedValue(new Error("no address pool left"))],
+    ["its execs fail", (docker: FakeDocker) => void (docker.onExec = (e) => e.end())],
+  ])("a proxy that's broken at startup because %s costs offline agents nothing, and a granted start fails", async (_, breakIt) => {
+    const { docker, runtime, self } = await setup();
+    const offline = await runtime.spawn(null, { workspace: true }, named());
+    await runtime.stop(null, offline.id);
+    await docker.removeContainer("jen-egress");
+    docker.networks.delete("jen-out");
+    breakIt(docker);
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    await again.startup(self.id);
+    await again.start(null, offline.id);
+    await expect(again.spawn(null, GRANTED, named())).rejects.toThrow();
   });
 });
