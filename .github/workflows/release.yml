@@ -76,7 +76,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        target: [agent, runtime, workspace]
+        target: [agent, runtime, workspace, egress]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4

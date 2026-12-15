@@ -367,7 +367,7 @@ describe("jen on a Mac", () => {
       "updating jen's machine...",
       "stopped 1 root agent and everything under it. Each starts again at its next message.",
       "starting jen's machine...",
-      "pulling images: runtime, agent, workspace...",
+      "pulling images: runtime, agent, workspace, egress...",
     ]);
   });
 

@@ -26,7 +26,7 @@ const PUBLISH_MS = 300_000;
 const TASK = 'Make me a UI with a button labeled "Ping". Clicking it should ask you something, with the context "ping".';
 
 test.skipIf(!apiKey)("the agent's published UI shows, and a click in it asks the agent", { timeout: 600_000 }, async () => {
-  for (const target of ["agent", "runtime", "workspace"]) {
+  for (const target of ["agent", "runtime", "workspace", "egress"]) {
     docker(["build", "--target", target, "-t", `jen-${target}`, join(import.meta.dirname, "../..")], { timeout: 240_000 });
   }
   const name = `jen-live-${randomBytes(4).toString("hex")}`;
@@ -83,7 +83,7 @@ test.skipIf(!apiKey)("the agent's published UI shows, and a click in it asks the
     quiet(["rm", "-f", `${name}-runtime`, ...containers]);
     const volumes = quiet(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).stdout.split("\n").filter(Boolean);
     if (volumes.length > 0) quiet(["volume", "rm", ...volumes]);
-    quiet(["network", "rm", name]);
+    quiet(["network", "rm", name, `${name}-out`]);
   }
 });
 

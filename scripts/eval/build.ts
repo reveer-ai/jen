@@ -12,11 +12,11 @@
 // other evaluation, and none of the user's jen, shares them.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const TARGETS = ["agent", "runtime", "workspace"] as const;
+export const TARGETS = ["agent", "runtime", "workspace", "egress"] as const;
 export type Target = (typeof TARGETS)[number];
 
 export interface Build {
@@ -87,9 +87,10 @@ export async function identify(repo: string, ref: string | null): Promise<Build>
 // The image tag of a target for an evaluation's side.
 export const tag = (target: Target, id: string, side: string) => `jen-${target}:eval-${id}-${side}`;
 
-// Builds the three images of build for the evaluation's side. A ref builds
-// from a temporary checkout, removed whether the build succeeds, fails or is
-// aborted.
+// Builds the images of build for the evaluation's side: every target its
+// Dockerfile defines, since a build from before JEN-41 has no egress target,
+// and its runtime starts no proxy. A ref builds from a temporary checkout,
+// removed whether the build succeeds, fails or is aborted.
 export async function buildImages(repo: string, build: Build, id: string, side: string, signal?: AbortSignal): Promise<void> {
   let dir = repo;
   let checkout: string | undefined;
@@ -99,7 +100,8 @@ export async function buildImages(repo: string, build: Build, id: string, side: 
       await git(repo, ["worktree", "add", "--detach", checkout, build.commit]);
       dir = checkout;
     }
-    for (const target of TARGETS) {
+    const dockerfile = readFileSync(join(dir, "Dockerfile"), "utf8");
+    for (const target of TARGETS.filter((t) => new RegExp(`^FROM .* AS ${t}$`, "m").test(dockerfile))) {
       signal?.throwIfAborted();
       await command("docker", ["build", "--target", target, "-t", tag(target, id, side), dir], { timeoutMs: 600_000, signal });
     }

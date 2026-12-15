@@ -39,10 +39,10 @@ function random(seed: number) {
 // The tree: a root with spawn and workspace, two sub-agents, one of which has
 // a sub-agent of its own.
 const TREE: { id: string; parent: string; grant: Grant }[] = [
-  { id: "root", parent: "owner", grant: { spawn: true, workspace: true } },
-  { id: "a1", parent: "root", grant: { spawn: true, workspace: true } },
-  { id: "a2", parent: "root", grant: { spawn: false, workspace: true } },
-  { id: "b1", parent: "a1", grant: { spawn: false, workspace: true } },
+  { id: "root", parent: "owner", grant: { spawn: true, workspace: true, internet: false } },
+  { id: "a1", parent: "root", grant: { spawn: true, workspace: true, internet: false } },
+  { id: "a2", parent: "root", grant: { spawn: false, workspace: true, internet: false } },
+  { id: "b1", parent: "a1", grant: { spawn: false, workspace: true, internet: false } },
 ];
 
 let dir: string;
@@ -411,7 +411,7 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
   let boot: (() => Promise<void>) | undefined;
   const nudges: string[] = [];
   const runtime = new Runtime({
-    docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: "m", maxDepth: 3, maxAgents: 10,
+    docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model: "m", maxDepth: 3, maxAgents: 10,
     agentURL: (container) => urls.get(container) ?? "http://127.0.0.1:1",
     ready: async () => { await boot?.(); },
     nudge: async (url, token) => {

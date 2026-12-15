@@ -58,10 +58,15 @@ export function workspaceTools(identity: Identity, runtime: RuntimeClient, jobs:
   if (!identity.grant.workspace) return [];
   // Each running job's request, by its ID, so stop_command can end it.
   const running = new Map<string, AbortController>();
-  return [runCommand(runtime, jobs, running), stopCommand(jobs, running), readFile(runtime), writeFile(runtime), editFile(runtime)];
+  return [runCommand(runtime, jobs, running, identity.grant.internet), stopCommand(jobs, running), readFile(runtime), writeFile(runtime), editFile(runtime)];
 }
 
-function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: Map<string, AbortController>): Tool {
+// What the workspace's commands reach, as the agent's grant has it.
+export const ONLINE =
+  "Commands reach public internet addresses over TCP and UDP, with DNS, but not ping or IPv6. Private and local network addresses are refused: a refused connection closes with no reply, and a refused UDP packet gets no answer.";
+export const OFFLINE = "There's no network beyond its own localhost, and no way to install anything.";
+
+function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: Map<string, AbortController>, internet: boolean): Tool {
   return {
     name: "run_command",
     description:
@@ -71,7 +76,8 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
       "Set background to true to get the job's ID at once and carry on with other work while the command runs; its output then comes to you as a message from its job. " +
       "Commands in one response run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
       "Each command starts in your home directory, /home/agent, which keeps its files for as long as you exist; a cd doesn't carry over to the next command. " +
-      "The workspace has Node, git, python3, curl, ripgrep (rg) and jq, no network beyond its own localhost, and no way to install anything. " +
+      "The workspace has Node, git, python3 with pip, curl, ssh, ripgrep (rg) and jq. " +
+      `${internet ? ONLINE : OFFLINE} ` +
       "A command is killed after 10 minutes unless you set timeout, up to 60 minutes. " +
       "A job ends when the command's shell exits, so start anything meant to keep running, such as a server, detached with & and its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
       "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the output names. " +

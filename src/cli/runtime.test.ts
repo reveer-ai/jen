@@ -19,6 +19,7 @@ describe("ensureRuntime", () => {
     ["jen-runtime", "runtime"],
     ["jen-agent", "agent"],
     ["jen-workspace", "workspace"],
+    ["jen-egress", "egress"],
   ])("a missing %s is named with its docker build command, and nothing is started", async (image, target) => {
     const { docker, ctx } = await setup();
     docker.images.delete(image);
@@ -34,11 +35,11 @@ describe("ensureRuntime", () => {
     const [run] = runtimeRuns(docker);
     expect(run!.args).toEqual([
       "-d", "--name", "jen-runtime", "--label", "jen.runtime=jen", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-p", "127.0.0.1::8080",
-      "-e", "JEN_OWNER_TOKEN", "-e", "JEN_MODEL", "-e", "JEN_API_KEY", "-e", "JEN_BASE_URL", "-e", "JEN_RUNTIME_NAME", "-e", "JEN_AGENT_IMAGE", "-e", "JEN_WORKSPACE_IMAGE",
+      "-e", "JEN_OWNER_TOKEN", "-e", "JEN_MODEL", "-e", "JEN_API_KEY", "-e", "JEN_BASE_URL", "-e", "JEN_RUNTIME_NAME", "-e", "JEN_AGENT_IMAGE", "-e", "JEN_WORKSPACE_IMAGE", "-e", "JEN_EGRESS_IMAGE",
       "jen-runtime",
     ]);
     expect(run!.options.secrets).toEqual({ JEN_OWNER_TOKEN: SETTINGS.ownerToken, JEN_API_KEY: SETTINGS.apiKey });
-    expect(run!.options.env).toMatchObject({ JEN_MODEL: "openai/gpt-6-luna", JEN_BASE_URL: "https://api.test/v1", JEN_RUNTIME_NAME: "jen", JEN_AGENT_IMAGE: "jen-agent", JEN_WORKSPACE_IMAGE: "jen-workspace" });
+    expect(run!.options.env).toMatchObject({ JEN_MODEL: "openai/gpt-6-luna", JEN_BASE_URL: "https://api.test/v1", JEN_RUNTIME_NAME: "jen", JEN_AGENT_IMAGE: "jen-agent", JEN_WORKSPACE_IMAGE: "jen-workspace", JEN_EGRESS_IMAGE: "jen-egress" });
     expect(client.base).toBe(`http://127.0.0.1:${api.port}`);
     expect(docker.settings().port).toBe(api.port);
     expect(docker.find("jen-runtime")!.state).toBe("running");
@@ -252,6 +253,45 @@ describe("a new image", () => {
     expect(api.agents.get(home.id)!.state).toBe("stopped");
     expect(err).toEqual(["stopped 1 root agent and everything under it. Each starts again at its next message."]);
   });
+
+  // The proxy, as the runtime starts it.
+  const proxy = (docker: Awaited<ReturnType<typeof harness>>["docker"], image: string) =>
+    docker.add({ name: "jen-egress", image, labels: { "jen.runtime": "jen", "jen.egress": "" } });
+
+  test("a proxy on a rebuilt image is removed once the roots are stopped, so the next command stops nothing", async () => {
+    const { docker, ctx, api, err } = await setup();
+    await ensureRuntime(ctx);
+    const home = api.add({ name: "home" });
+    const old = proxy(docker, docker.images.get("jen-egress")!);
+    const order: string[] = [];
+    docker.onRemove = async (c) => void order.push(`remove ${c.name}`);
+    const intercept = api.intercept;
+    api.intercept = (method, path) => {
+      if (path.endsWith("/stop")) order.push("stop");
+      return intercept(method, path);
+    };
+    docker.build("jen-egress");
+    await ensureRuntime(ctx);
+    expect(order).toEqual(["stop", "remove jen-egress"]);
+    expect(docker.find(old.id)).toBeUndefined();
+    expect(api.agents.get(home.id)!.state).toBe("stopped");
+    expect(err).toEqual(["stopped 1 root agent and everything under it. Each starts again at its next message."]);
+    err.length = 0;
+    api.requests.length = 0;
+    await ensureRuntime(ctx);
+    expect(api.requests.filter((r) => r.endsWith("/stop"))).toEqual([]);
+    expect(err).toEqual([]);
+  });
+
+  test("a proxy on its current image is left running", async () => {
+    const { docker, ctx, api } = await setup();
+    await ensureRuntime(ctx);
+    const home = api.add({ name: "home" });
+    const current = proxy(docker, docker.images.get("jen-egress")!);
+    await ensureRuntime(ctx);
+    expect(docker.find(current.id)!.state).toBe("running");
+    expect(api.agents.get(home.id)!.state).toBe("running");
+  });
 });
 
 describe("an installed jen's images", () => {
@@ -261,11 +301,11 @@ describe("an installed jen's images", () => {
   test("missing ones are pulled from the registry, saying so, before the runtime starts on them", async () => {
     const { docker, ctx, err } = await setup({ version: V });
     await ensureRuntime(ctx);
-    expect(err).toEqual(["pulling images: runtime, agent, workspace..."]);
+    expect(err).toEqual(["pulling images: runtime, agent, workspace, egress..."]);
     expect(docker.calls.indexOf("pull")).toBeLessThan(docker.calls.indexOf("run"));
     const [run] = runtimeRuns(docker);
     expect(run!.args.at(-1)).toBe(image("runtime"));
-    expect(run!.options.env).toMatchObject({ JEN_AGENT_IMAGE: image("agent"), JEN_WORKSPACE_IMAGE: image("workspace") });
+    expect(run!.options.env).toMatchObject({ JEN_AGENT_IMAGE: image("agent"), JEN_WORKSPACE_IMAGE: image("workspace"), JEN_EGRESS_IMAGE: image("egress") });
     // Once pulled, they're used as they are.
     err.length = 0;
     await ensureRuntime(ctx);
@@ -276,7 +316,7 @@ describe("an installed jen's images", () => {
     const { docker, ctx, err } = await setup({ version: V });
     docker.images.set(image("agent"), "sha256:agent");
     await ensureRuntime(ctx);
-    expect(err).toEqual(["pulling images: runtime, workspace..."]);
+    expect(err).toEqual(["pulling images: runtime, workspace, egress..."]);
   });
 
   test("a missing image that isn't pulled fails before any pull", async () => {
@@ -337,7 +377,7 @@ describe("an installed jen's images", () => {
     await ensureRuntime(ctx);
     expect(old.api.agents.get(home.id)!.state).toBe("stopped");
     expect(old.docker.find("jen-runtime")!.image).toBe(old.docker.images.get(image("runtime")));
-    expect([...old.docker.images.keys()].sort()).toEqual([image("agent"), "ghcr.io/reveer-ai/jen-other:0.0.9", image("runtime"), image("workspace"), "postgres"].sort());
+    expect([...old.docker.images.keys()].sort()).toEqual([image("agent"), "ghcr.io/reveer-ai/jen-other:0.0.9", image("runtime"), image("workspace"), image("egress"), "postgres"].sort());
   });
 
   test("an upgrade with nothing running removes the other versions' images once it pulls its own", async () => {
@@ -345,7 +385,7 @@ describe("an installed jen's images", () => {
     docker.images.set(image("agent", "0.0.9"), "sha256:old-agent");
     docker.images.set(image("workspace", "0.0.9"), "sha256:old-workspace");
     await ensureRuntime(ctx);
-    expect([...docker.images.keys()].sort()).toEqual([image("agent"), image("runtime"), image("workspace")]);
+    expect([...docker.images.keys()].sort()).toEqual([image("agent"), image("egress"), image("runtime"), image("workspace")]);
   });
 
   test("an old version's image a container still uses is passed over", async () => {
@@ -358,9 +398,9 @@ describe("an installed jen's images", () => {
   });
 
   test("a checkout, or an installed jen whose images the environment names, removes no registry image", async () => {
-    for (const options of [{}, { version: V, env: { JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t" } }]) {
+    for (const options of [{}, { version: V, env: { JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t", JEN_EGRESS_IMAGE: "e:t" } }]) {
       const { docker, ctx } = await setup(options);
-      for (const name of ["r:t", "a:t", "w:t"]) docker.build(name);
+      for (const name of ["r:t", "a:t", "w:t", "e:t"]) docker.build(name);
       docker.images.set(image("agent", "0.0.9"), "sha256:old");
       docker.build("jen-agent");
       await ensureRuntime(ctx);
@@ -520,5 +560,39 @@ describe("jen stop all", () => {
     expect(runtimeRuns(docker)).toHaveLength(1);
     expect(api.agents.get(home.id)!.state).toBe("stopped");
     expect(docker.find("jen-runtime")).toBeUndefined();
+  });
+
+  const proxy = (docker: Awaited<ReturnType<typeof harness>>["docker"]) =>
+    docker.add({ name: "jen-egress", image: docker.images.get("jen-egress")!, labels: { "jen.runtime": "jen", "jen.egress": "" }, volumes: ["jen-egress"] });
+
+  test("the proxy is removed after the runtime, keeping its volume", async () => {
+    const { docker, ctx, api, out } = await setup();
+    await ensureRuntime(ctx);
+    api.add({ name: "home" });
+    proxy(docker);
+    docker.volumes_.set("jen-egress", { labels: { "jen.runtime": "jen" }, files: new Map() });
+    const order: string[] = [];
+    docker.onRemove = async (c) => void order.push(c.name);
+    await stopAll(ctx);
+    expect(order).toEqual(["jen-runtime", "jen-egress"]);
+    expect(docker.volumes_.has("jen-egress")).toBe(true);
+    expect(out).toEqual(["stopped 1 root agent and everything under it, and the runtime. Their conversations and files are kept."]);
+  });
+
+  test("a proxy left running without its runtime is removed, and jen says it stopped it", async () => {
+    const { docker, ctx, out } = await setup();
+    proxy(docker);
+    await stopAll(ctx);
+    expect(docker.find("jen-egress")).toBeUndefined();
+    expect(docker.runs).toEqual([]);
+    expect(out).toEqual(["stopped jen's egress proxy."]);
+  });
+
+  test("a proxy that exited is removed, and jen says nothing of jen's was running", async () => {
+    const { docker, ctx, out } = await setup();
+    proxy(docker).state = "exited";
+    await stopAll(ctx);
+    expect(docker.find("jen-egress")).toBeUndefined();
+    expect(out).toEqual(["nothing of jen's is running."]);
   });
 });

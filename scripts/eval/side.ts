@@ -35,6 +35,7 @@ export async function startSide({ id, side, model, apiKey, baseURL, inFlight }: 
     JEN_MAX_AGENTS: String(inFlight * AGENTS_PER_RUN),
     JEN_AGENT_IMAGE: tag("agent", id, side),
     JEN_WORKSPACE_IMAGE: tag("workspace", id, side),
+    JEN_EGRESS_IMAGE: tag("egress", id, side),
     ...(baseURL ? { JEN_BASE_URL: baseURL } : {}),
   };
   const env = { ...process.env, ...settings };
@@ -65,7 +66,7 @@ export async function removeSide(id: string, side: string): Promise<void> {
   if (containers.length > 0) await quiet(["rm", "-f", ...containers]);
   const volumes = await list(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]);
   if (volumes.length > 0) await quiet(["volume", "rm", "-f", ...volumes]);
-  await quiet(["network", "rm", name]);
+  await quiet(["network", "rm", name, `${name}-out`]);
   await quiet(["image", "rm", ...TARGETS.map((target) => tag(target, id, side))]);
 }
 

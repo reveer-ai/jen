@@ -23,6 +23,7 @@ const runtime = new Runtime({
   name: process.env.JEN_RUNTIME_NAME || "jen",
   image: process.env.JEN_AGENT_IMAGE || "jen-agent",
   workspaceImage: process.env.JEN_WORKSPACE_IMAGE || "jen-workspace",
+  egressImage: process.env.JEN_EGRESS_IMAGE || "jen-egress",
   model: process.env.JEN_MODEL!,
   maxDepth: count("JEN_MAX_DEPTH", 3),
   maxAgents: count("JEN_MAX_AGENTS", 10),

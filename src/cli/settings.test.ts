@@ -7,9 +7,9 @@ import { askSettings, IMAGE_KEYS, mask, namesFrom, pulls, readSettings, runningR
 const names = namesFrom({});
 
 test("in a checkout, the names are the images it builds, and the environment overrides each", () => {
-  expect(names).toEqual({ name: "jen", runtimeImage: "jen-runtime", agentImage: "jen-agent", workspaceImage: "jen-workspace", overridden: [] });
-  expect(namesFrom({ JEN_RUNTIME_NAME: "t", JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t" })).toEqual({
-    name: "t", runtimeImage: "r:t", agentImage: "a:t", workspaceImage: "w:t", overridden: ["runtimeImage", "agentImage", "workspaceImage"],
+  expect(names).toEqual({ name: "jen", runtimeImage: "jen-runtime", agentImage: "jen-agent", workspaceImage: "jen-workspace", egressImage: "jen-egress", overridden: [] });
+  expect(namesFrom({ JEN_RUNTIME_NAME: "t", JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t", JEN_EGRESS_IMAGE: "e:t" })).toEqual({
+    name: "t", runtimeImage: "r:t", agentImage: "a:t", workspaceImage: "w:t", egressImage: "e:t", overridden: ["runtimeImage", "agentImage", "workspaceImage", "egressImage"],
   });
   expect(IMAGE_KEYS.some((key) => pulls(names, key))).toBe(false);
 });
@@ -21,13 +21,14 @@ test("installed, the names are the registry's images at its own version, and the
     runtimeImage: "ghcr.io/reveer-ai/jen-runtime:0.1.0",
     agentImage: "ghcr.io/reveer-ai/jen-agent:0.1.0",
     workspaceImage: "ghcr.io/reveer-ai/jen-workspace:0.1.0",
+    egressImage: "ghcr.io/reveer-ai/jen-egress:0.1.0",
     version: "0.1.0",
     overridden: [],
   });
   expect(IMAGE_KEYS.every((key) => pulls(installed, key))).toBe(true);
   const overridden = namesFrom({ JEN_AGENT_IMAGE: "a:t" }, "0.1.0");
   expect(overridden).toMatchObject({ runtimeImage: "ghcr.io/reveer-ai/jen-runtime:0.1.0", agentImage: "a:t", overridden: ["agentImage"] });
-  expect(IMAGE_KEYS.filter((key) => pulls(overridden, key))).toEqual(["runtimeImage", "workspaceImage"]);
+  expect(IMAGE_KEYS.filter((key) => pulls(overridden, key))).toEqual(["runtimeImage", "workspaceImage", "egressImage"]);
 });
 
 test("the command's own version is undefined in a checkout", () => {

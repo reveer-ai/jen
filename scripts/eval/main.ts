@@ -50,7 +50,7 @@ export class UsageError extends Error {
 const USAGE = `Usage:
   npm run eval -- [--tasks <a,b>] [--runs <n>] [--model <id>] [--build <ref>]
                   [--against <ref>] [--against-model <id>]
-                  [--prompt <text> [--grant <spawn,workspace>]] [--parallel <n>]
+                  [--prompt <text> [--grant <spawn,workspace,internet>]] [--parallel <n>]
   npm run eval -- report <evaluation>
   npm run eval -- record <evaluation>
 
@@ -108,7 +108,7 @@ export function parse(argv: string[], env: NodeJS.ProcessEnv): Command {
     if (values.prompt.trim() === "") throw new UsageError("--prompt is empty");
     const grant: Grant = {};
     for (const key of (values.grant ?? "spawn").split(",").map((k) => k.trim()).filter(Boolean)) {
-      if (key !== "spawn" && key !== "workspace") throw new UsageError(`--grant takes spawn and workspace, not ${JSON.stringify(key)}`);
+      if (key !== "spawn" && key !== "workspace" && key !== "internet") throw new UsageError(`--grant takes spawn, workspace and internet, not ${JSON.stringify(key)}`);
       grant[key] = true;
     }
     tasks.push(promptTask(values.prompt, grant));

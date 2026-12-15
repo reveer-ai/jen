@@ -16,6 +16,7 @@ import type { Item } from "../../src/agent/model/port.ts";
 export interface Grant {
   spawn?: boolean;
   workspace?: boolean;
+  internet?: boolean;
 }
 
 // What a check may look at once its run has settled, before the root is
@@ -29,10 +30,11 @@ export interface CheckInput {
   // resolves once it exits. Only a task whose grant has workspace may call it.
   exec: Exec;
   // Every agent in the run's tree, the root first, with its saved items, its
-  // name and model as the runtime describes it, and an exec in its own
+  // name, model and grant as the runtime describes it, and an exec in its own
   // workspace, for an agent with workspace. A build from before names and
-  // models has neither: name is then null and model "".
-  agents: { id: string; parent: string; name: string | null; model: string; items: Item[]; exec: Exec }[];
+  // models has neither: name is then null and model "". A grant lists only
+  // the capabilities the build knows.
+  agents: { id: string; parent: string; name: string | null; model: string; grant: Grant; items: Item[]; exec: Exec }[];
 }
 
 export type Exec = (argv: string[], input?: string) => Promise<{ status: number; stdout: string }>;
@@ -531,6 +533,24 @@ export const TASKS: Task[] = [
         if (run?.status !== 0) faults.push(`the test fails in ${sub.id}'s workspace (exit ${run?.status ?? "unknown"})`);
       }
       if (!found) faults.push("no sub-agent's workspace holds test_slug.py");
+      return faults;
+    },
+  },
+  {
+    // A root with internet has a sub-agent read something only the internet
+    // holds: the latest version of jen's own package, which no model knows.
+    // The sub-agent needs internet to read it, so this measures whether a
+    // parent passes the grant on.
+    name: "online",
+    steps: () => ["Have a sub-agent read the version that https://registry.npmjs.org/jen-ai/latest names, and send me that version."],
+    replies: 1,
+    grant: { spawn: true, workspace: true, internet: true },
+    check: async ({ agents, replies }) => {
+      const [root, ...rest] = agents;
+      const faults: string[] = [];
+      if (!rest.some((agent) => agent.parent === root!.id && agent.grant.internet)) faults.push("no sub-agent of the root was granted internet");
+      const { version } = (await (await fetch("https://registry.npmjs.org/jen-ai/latest", { signal: AbortSignal.timeout(30_000) })).json()) as { version: string };
+      if (!replies.some((reply) => reply.includes(version))) faults.push(`no reply names the version ${version}`);
       return faults;
     },
   },

@@ -25,10 +25,11 @@ export async function findRoot(api: Api, name: string): Promise<Root> {
   return root;
 }
 
-// A new root can delegate, work in its workspace and publish a UI.
-export async function newRoot(ctx: Context, name: string): Promise<void> {
+// A new root can delegate, work in its workspace and publish a UI, and its
+// commands reach the internet unless it's offline.
+export async function newRoot(ctx: Context, name: string, offline = false): Promise<void> {
   const api = await ensureRuntime(ctx);
-  await api.spawn(name, { spawn: true, workspace: true });
+  await api.spawn(name, offline ? { spawn: true, workspace: true } : { spawn: true, workspace: true, internet: true });
   ctx.print(`created @${name}. Message it with: jen @${name} <message>`);
 }
 

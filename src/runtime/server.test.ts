@@ -79,6 +79,7 @@ beforeEach(async () => {
     name: "jen",
     image: "jen",
     workspaceImage: "jen-workspace",
+    egressImage: "jen-egress",
     // The default, which a root runs on, and every agent no one chose a model for.
     model: "runtime-model",
     maxDepth: 3,
@@ -88,6 +89,8 @@ beforeEach(async () => {
     ready: async () => {},
   });
   await runtime.startup(self.id);
+  // The startup's own execs, in the egress proxy, aren't what a test looks at.
+  docker.execs.length = 0;
   provided = [];
   provider = () => Response.json({ ok: true });
   base = await listen(createRuntimeServer({ runtime, ownerToken, model: modelSettings, fetch: stubFetch }));
@@ -215,7 +218,7 @@ for (const restart of [false, true]) {
 test("the owner spawns a named root agent", async () => {
   const { res, body } = await spawn({ spawn: true }, owner, "home");
   expect(res.status).toBe(201);
-  expect(body).toEqual({ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: false }, model: "runtime-model", state: "running" });
+  expect(body).toEqual({ id: expect.any(String), parent: null, name: "home", grant: { spawn: true, workspace: false, internet: false }, model: "runtime-model", state: "running" });
   expect(await (await call(`/agents/${body.id}`)).json()).toMatchObject({ name: "home" });
   expect(await (await call("/agents")).json()).toEqual([body]);
 });
@@ -294,12 +297,13 @@ test("fields besides grant don't reach the container", async () => {
   expect(settings(extra.id)).toEqual(settings(plain.id));
 });
 
-test("a grant's missing capabilities are false, and every agent is described with both", async () => {
+test("a grant's missing capabilities are false, and every agent is described with all three", async () => {
   for (const [grant, full] of [
-    [{ spawn: true }, { spawn: true, workspace: false }],
-    [{ workspace: true }, { spawn: false, workspace: true }],
-    [{}, { spawn: false, workspace: false }],
-    [{ spawn: true, workspace: true }, { spawn: true, workspace: true }],
+    [{ spawn: true }, { spawn: true, workspace: false, internet: false }],
+    [{ workspace: true }, { spawn: false, workspace: true, internet: false }],
+    [{}, { spawn: false, workspace: false, internet: false }],
+    [{ spawn: true, workspace: true }, { spawn: true, workspace: true, internet: false }],
+    [{ workspace: true, internet: true }, { spawn: false, workspace: true, internet: true }],
   ]) {
     const { res, body } = await spawn(grant);
     expect(res.status).toBe(201);
@@ -308,12 +312,23 @@ test("a grant's missing capabilities are false, and every agent is described wit
   const { body: lead } = await spawn({ spawn: true, workspace: true });
   await spawn({ workspace: true }, as(tokenOf(lead.id)));
   const described = [...(await (await call("/agents")).json()), await (await call(`/agents/${lead.id}`)).json()];
-  for (const agent of described) expect(Object.keys(agent.grant).sort()).toEqual(["spawn", "workspace"]);
+  for (const agent of described) expect(Object.keys(agent.grant).sort()).toEqual(["internet", "spawn", "workspace"]);
+});
+
+test("internet without workspace gets 400 whoever asks, and creates nothing", async () => {
+  const { body: plain } = await spawn({ spawn: true });
+  for (const headers of [owner, as(tokenOf(plain.id))]) {
+    const before = (await runtime.list(null)).length;
+    const res = await fetch(`${base}/agents`, { method: "POST", headers, body: JSON.stringify({ grant: { internet: true }, name: headers === owner ? `root-${++roots}` : "sub" }) });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("internet needs workspace");
+    expect((await runtime.list(null)).length).toBe(before);
+  }
 });
 
 test("a spawn body that isn't JSON or has a bad grant gets 400", async () => {
   expect((await call("/agents", { method: "POST", body: "{" })).status).toBe(400);
-  for (const grant of [undefined, null, [], { spawn: "yes" }, { workspace: 1 }, { spawn: true, docker: true }, { spawn: true, network: true }]) {
+  for (const grant of [undefined, null, [], { spawn: "yes" }, { workspace: 1 }, { spawn: true, docker: true }, { spawn: true, network: true }, { internet: "yes" }]) {
     expect((await spawn(grant)).res.status).toBe(400);
   }
   expect(await runtime.list(null)).toEqual([]);
@@ -1372,7 +1387,7 @@ describe("POST /model/responses", () => {
       await post(as(tokenOf(child.id)), valid());
       await vi.waitFor(async () => expect((await usage()).agents).toHaveLength(1));
       const listed = await (await fetch(`${base}/agents`, { headers: as(tokenOf(root.id)) })).json();
-      expect(listed).toEqual([{ id: child.id, parent: root.id, name: "sub", grant: { spawn: false, workspace: false }, model: "runtime-model", state: "running" }]);
+      expect(listed).toEqual([{ id: child.id, parent: root.id, name: "sub", grant: { spawn: false, workspace: false, internet: false }, model: "runtime-model", state: "running" }]);
     });
   });
 });

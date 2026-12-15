@@ -8,7 +8,9 @@ import type { Terminal as Screen } from "./view.ts";
 test.each([
   [[], { kind: "watch" }],
   [["@home"], { kind: "watch", name: "home" }],
-  [["new", "home"], { kind: "new", name: "home" }],
+  [["new", "home"], { kind: "new", name: "home", offline: false }],
+  [["new", "home", "--offline"], { kind: "new", name: "home", offline: true }],
+  [["new", "--offline", "home"], { kind: "new", name: "home", offline: true }],
   [["list"], { kind: "list" }],
   [["stop", "@home"], { kind: "stop", name: "home" }],
   [["stop", "all"], { kind: "stop-all" }],
@@ -26,7 +28,7 @@ test.each([
   expect(parse(args)).toEqual(command);
 });
 
-test.each([[["start"]], [["new"]], [["new", "a", "b"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@"]], [["help", "me"]], [["update", "x"]], [["config", "x"]], [["config", "set", "x"]], [["delete"]], [["delete", "home"]], [["delete", "@"]], [["delete", "@home", "now"]]])("%j prints the usage", (args) => {
+test.each([[["start"]], [["new"]], [["new", "a", "b"]], [["new", "--offline"]], [["new", "home", "--offline", "--offline"]], [["list", "--offline"]], [["stop", "@home", "--offline"]], [["--offline"]], [["list", "x"]], [["stop"]], [["stop", "home"]], [["@"]], [["help", "me"]], [["update", "x"]], [["config", "x"]], [["config", "set", "x"]], [["delete"]], [["delete", "home"]], [["delete", "@"]], [["delete", "@home", "now"]]])("%j prints the usage", (args) => {
   expect(parse(args)).toEqual({ kind: "usage" });
 });
 
@@ -73,7 +75,8 @@ test("jen help prints the usage in its groups, and exits 0 without Docker", asyn
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
-  jen new <name>            create a root agent named <name>
+  jen new <name>            create a root agent named <name>, whose commands reach the internet
+  jen new <name> --offline  create one whose commands reach nothing beyond its workspace
   jen list                  list the roots and whether each is running
   jen stop @<name>          stop that root and everything under it
   jen stop all              stop every agent and the runtime, and on a Mac jen's machine

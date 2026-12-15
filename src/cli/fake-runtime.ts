@@ -69,7 +69,7 @@ export class FakeRuntime {
 
   // Adds an agent directly, on DEFAULT_MODEL unless given another.
   add(agent: Partial<Agent> & { name?: string | null } = {}): Agent {
-    const added: Agent = { id: randomBytes(6).toString("hex"), parent: null, name: null, grant: { spawn: true, workspace: true }, model: DEFAULT_MODEL, state: "running", ...agent };
+    const added: Agent = { id: randomBytes(6).toString("hex"), parent: null, name: null, grant: { spawn: true, workspace: true, internet: true }, model: DEFAULT_MODEL, state: "running", ...agent };
     this.agents.set(added.id, added);
     this.conversations.set(added.id, []);
     return added;
@@ -127,7 +127,8 @@ export class FakeRuntime {
       const { grant, name } = JSON.parse(body) as { grant: Grant; name?: string };
       if (typeof name !== "string" || !NAME.test(name)) return json(400, { error: "a root agent's name must be 1 to 32 lowercase letters, digits and hyphens, starting with a letter" });
       if ([...this.agents.values()].some((a) => a.parent === null && a.name === name)) return json(409, { error: `a root agent is already named ${name}` });
-      return json(201, this.add({ name, grant: { spawn: !!grant.spawn, workspace: !!grant.workspace } }));
+      if (grant.internet && !grant.workspace) return json(400, { error: "internet needs workspace" });
+      return json(201, this.add({ name, grant: { spawn: !!grant.spawn, workspace: !!grant.workspace, internet: !!grant.internet } }));
     }
     if (!agent) return json(404, { error: `no agent ${id}` });
     if (action === undefined && method === "GET") return json(200, agent);

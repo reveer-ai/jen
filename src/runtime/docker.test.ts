@@ -125,6 +125,76 @@ test("creates a sandboxed container with every setting it's given", async () => 
   });
 });
 
+test("creates a helper sharing another container's network, confined, with a read-only subpath of a volume, a device and a command", async () => {
+  replies.push({ status: 201, body: { Id: "c3" } });
+  await docker.createContainer("jen-net-a1", {
+    image: "jen-egress",
+    env: [],
+    labels: { "jen.net": "a1" },
+    volume: { name: "jen-egress", path: "/run/jen-egress", subpath: "agents/a1", readOnly: true },
+    network: "container:jen-workspace-a1",
+    restart: "no",
+    cmd: ["node", "/app/egress/helper.ts"],
+    devices: ["/dev/net/tun"],
+    confined: { user: "root", capAdd: ["NET_ADMIN"], memoryBytes: 256 * 2 ** 20, nanoCpus: 5e8, pids: 64 },
+  });
+  expect(seen[0]!.body).toEqual({
+    Image: "jen-egress",
+    Env: [],
+    Labels: { "jen.net": "a1" },
+    User: "root",
+    Cmd: ["node", "/app/egress/helper.ts"],
+    HostConfig: {
+      Mounts: [{ Type: "volume", Source: "jen-egress", Target: "/run/jen-egress", ReadOnly: true, VolumeOptions: { Subpath: "agents/a1" } }],
+      NetworkMode: "container:jen-workspace-a1",
+      RestartPolicy: { Name: "no" },
+      Devices: [{ PathOnHost: "/dev/net/tun", PathInContainer: "/dev/net/tun", CgroupPermissions: "rwm" }],
+      CapDrop: ["ALL"],
+      CapAdd: ["NET_ADMIN"],
+      SecurityOpt: ["no-new-privileges"],
+      ReadonlyRootfs: true,
+      PidsLimit: 64,
+      Memory: 268435456,
+      NanoCpus: 500000000,
+    },
+  });
+});
+
+test("creates a confined container with no capability added, and one naming its resolvers", async () => {
+  replies.push({ status: 201, body: { Id: "c4" } }, { status: 201, body: { Id: "c5" } });
+  await docker.createContainer("jen-egress", {
+    image: "jen-egress",
+    env: [],
+    labels: { "jen.egress": "" },
+    volume: { name: "jen-egress", path: "/egress" },
+    network: "jen-out",
+    restart: "unless-stopped",
+    confined: { user: "node", capAdd: [], memoryBytes: 512 * 2 ** 20, nanoCpus: 1e9, pids: 256 },
+  });
+  expect(seen[0]!.body.HostConfig).toEqual({
+    Mounts: [{ Type: "volume", Source: "jen-egress", Target: "/egress" }],
+    NetworkMode: "jen-out",
+    RestartPolicy: { Name: "unless-stopped" },
+    CapDrop: ["ALL"],
+    SecurityOpt: ["no-new-privileges"],
+    ReadonlyRootfs: true,
+    PidsLimit: 256,
+    Memory: 536870912,
+    NanoCpus: 1000000000,
+  });
+  expect(seen[0]!.body.User).toBe("node");
+  await docker.createContainer("jen-workspace-a1", {
+    image: "jen-workspace",
+    env: [],
+    labels: {},
+    volume: { name: "jen-workspace-a1", path: "/home/agent" },
+    network: "none",
+    restart: "unless-stopped",
+    dns: { servers: ["8.8.8.8"], search: ["."] },
+  });
+  expect(seen[1]!.body.HostConfig).toMatchObject({ Dns: ["8.8.8.8"], DnsSearch: ["."] });
+});
+
 test("starts, renames and force-removes a container", async () => {
   await docker.startContainer("c1");
   await docker.renameContainer("c1", "jen-runtime");
@@ -197,6 +267,12 @@ test("creates, inspects and connects networks", async () => {
     { method: "GET", url: "/v1.47/networks/jen", body: undefined },
     { method: "POST", url: "/v1.47/networks/jen/connect", body: { Container: "c1", EndpointConfig: { Aliases: ["runtime"] } } },
   ]);
+});
+
+test("creates a plain bridge, with no IPv6 and a gateway on the host", async () => {
+  replies.push({ status: 201, body: { Id: "n2" } });
+  await docker.createNetwork("jen-out", { "jen.runtime": "jen" }, { internal: false });
+  expect(seen[0]).toEqual({ method: "POST", url: "/v1.47/networks/create", body: { Name: "jen-out", Driver: "bridge", Internal: false, EnableIPv6: false, Labels: { "jen.runtime": "jen" } } });
 });
 
 test("inspecting a network that doesn't exist gives undefined", async () => {
