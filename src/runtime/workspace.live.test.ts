@@ -630,9 +630,12 @@ describe("an agent with internet reaches the public internet and nothing private
     }
   }, 60_000);
 
-  test("socket(AF_VSOCK) fails in the workspace, and under the helper's and the proxy's settings", async () => {
-    const script = "import socket\ntry:\n    socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM).connect((2, 1024))\n    print('connected')\nexcept OSError:\n    print('failed')\n";
-    expect(await output(`python3 - <<'EOF'\n${script}EOF`, onlineAgent())).toBe("failed\n");
+  test("socket(AF_VSOCK) is refused in both workspaces, and under the helper's and the proxy's settings", async () => {
+    // The socket alone, never a connection, which fails with nothing
+    // listening even where the socket opens. EPERM is the seccomp profile's
+    // refusal: a kernel without vsock answers EAFNOSUPPORT.
+    const script = "import errno, socket\ntry:\n    socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n    print('opened')\nexcept OSError as e:\n    print(errno.errorcode[e.errno])\n";
+    for (const agent of [onlineAgent(), agentContainer()]) expect(await output(`python3 - <<'EOF'\n${script}EOF`, agent), agent).toBe("EPERM\n");
     // The egress image has no Python, so the workspace's runs with each one's settings.
     const settings = {
       helper: ["--network", `container:${onlineWorkspace()}`, "--user", "root", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--security-opt", "no-new-privileges"],
@@ -640,7 +643,7 @@ describe("an agent with internet reaches the public internet and nothing private
       proxy: ["--network", `${name}-out`, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"],
     };
     for (const [whose, args] of Object.entries(settings)) {
-      expect(docker(["run", "--rm", ...args, "--entrypoint", "python3", "jen-workspace", "-c", script], { timeout: 60_000 }), whose).toBe("failed\n");
+      expect(docker(["run", "--rm", ...args, "--entrypoint", "python3", "jen-workspace", "-c", script], { timeout: 60_000 }), whose).toBe("EPERM\n");
     }
   }, 120_000);
 

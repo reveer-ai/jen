@@ -4,7 +4,7 @@
 
 The experiment on 2026-12-15 showed transparent capture on Linux, on Engine 29.10.2 (see the design's Evidence). Earlier, on 2026-12-14, a review showed that a Unix socket in a read-only `Subpath` mount connects from a `--network none` container with no capabilities, and that `socket(AF_VSOCK)` gets `EPERM` under the default seccomp profile.
 
-- [ ] 1.1 In jen's machine on a Mac, show that a helper with `NET_ADMIN` and `/dev/net/tun` brings up `tun0` in a workspace's namespace once `tun` is in `src/machine/system/etc/modules`, and that `socket(AF_VSOCK)` fails in a container. Write the results in the design's Evidence, with the engine's version. If `AF_VSOCK` opens there, stop and bring it to the maintainer before going on.
+- [x] 1.1 In jen's machine on a Mac, show that a helper with `NET_ADMIN` and `/dev/net/tun` brings up `tun0` in a workspace's namespace once `tun` is in `src/machine/system/etc/modules`, and that `socket(AF_VSOCK)` fails in a container. Write the results in the design's Evidence, with the engine's version. If `AF_VSOCK` opens there, stop and bring it to the maintainer before going on.
 - [x] 1.2 Build a first `jen-egress` image with the pinned tun2proxy and the forwarder, and run one helper from it beside a workspace, with a read-only root filesystem. Show the experiment's probes still pass and the tamper attempts still fail. Show that tun2proxy without `--setup`, with `tun0` brought up by the entry point, leaves `/etc/resolv.conf` naming only `8.8.8.8`, and that its timeout and session flags hold. Measure the helper's memory, and how many DNS lookups a minute a workspace can make before one is dropped. Correct the design where any of it differs.
 
 ## 2. The grant
@@ -36,7 +36,7 @@ The experiment on 2026-12-15 showed transparent capture on Linux, on Engine 29.1
 
 - [x] 6.1 In `src/runtime/workspace.live.test.ts`, spawn the granted agent beside the offline one, keep every existing probe on the offline one, and add the probes the design's Checks lists, counting a refused TCP connection as one that gets no byte back, and whose address, where the check listens, sees no connection. Update the file's header comment.
 - [x] 6.2 Make every other runtime a check starts build and name the egress image and remove `<name>-out`: `src/runtime/runtime.live.test.ts`, `ui.live.test.ts`, `src/cli/jen.live.test.ts`, and `scripts/eval/side.ts` and `build.ts`. Update the hand-check recipe in `edda/environment.md` the same way.
-- [ ] 6.3 Run the boundary check against jen's machine on a Mac by hand, with `DOCKER_HOST` at its engine socket, and say so in the pull request.
+- [x] 6.3 Run the boundary check against jen's machine on a Mac by hand, with `DOCKER_HOST` at its engine socket, and say so in the pull request.
 - [x] 6.4 Add the evaluation task `online` to `scripts/eval/tasks.ts`, as the design's Checks says. Run every task against `main` on luna, commit the run to `evals/`, and act on what it shows.
 - [x] 6.5 Run `npm run check`, `npm test` and `npm run test:live`.
 

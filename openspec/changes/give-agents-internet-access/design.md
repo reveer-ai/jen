@@ -158,7 +158,7 @@ Only one kernel module differs inside jen's machine. The helper needs `/dev/net/
 
 The proxy's traffic leaves `<name>-out` through the machine's `eth0` and Virtualization.framework's NAT. The runtime's calls to the provider already take that route from a bridge network. The Mac's side of the NAT and its LAN addresses are private, so the proxy refuses them.
 
-The machine's relays listen on vsock, and Docker's default seccomp profile is expected to refuse `socket(AF_VSOCK)` in every container. The boundary check proves it rather than assuming it.
+The machine's relays listen on vsock, and Docker's default seccomp profile refuses `socket(AF_VSOCK)` in every container jen runs (shown by task 1.1, see Evidence). The boundary check proves it on every run rather than assuming it.
 
 ### Evidence
 
@@ -204,6 +204,13 @@ Task 1.2 repeated it on 2026-12-15 with jen's own pieces on Linux, Docker Engine
 - The helper used about 29 MiB of memory, and the proxy about 31 MiB.
 - DNS lookups, each on a fresh socket as libc makes them, to `8.8.8.8` for a minute at a time: 300, 600 and 900 a minute lost 1, 1 and 0 (the losses look like the network's). At 1,200 a minute, 950 of 1,200 went unanswered, and at 1,800, 1,789: the proxy refused `udpgw` streams past its 1024, as tun2proxy opens about two per lookup and holds each 30 seconds. Its 512 flows were never reached.
 
+Task 1.1 showed it in jen's machine on a Mac on 2026-12-15: Docker Engine 29.9.3 on Linux 6.18.68-0-virt, built from this branch, with jen's own runtime starting the agents.
+
+- `tun` was loaded at boot. The helper, with `NET_ADMIN` alone, `/dev/net/tun` and a read-only root filesystem, brought `tun0` up in the workspace's namespace as `10.0.0.2/24` with the default route. The workspace had no `/dev/net/tun`, its `/etc/resolv.conf` named only `8.8.8.8`, and it fetched `https://example.com`.
+- The Mac's side of the machine's NAT and the Mac's Tailscale address, in `100.64/10`, were refused and recorded.
+- `socket(AF_VSOCK)` got `EPERM` in a granted workspace, in an offline one, and under the helper's and the proxy's settings. With seccomp off, as a control, the socket opened, so the profile is what refuses it.
+- The boundary check passed against the machine, all 53 probes (task 6.3). Its `AF_VSOCK` probe had also passed with seccomp off, since it counted a failed connection as a refused socket, and it left out the offline workspace. It now checks the socket alone, for `EPERM`, in both, and the check passed again.
+
 ### Checks
 
 **Unit tests**
@@ -245,7 +252,7 @@ Task 1.2 repeated it on 2026-12-15 with jen's own pieces on Linux, Docker Engine
 - A SOCKS5 `CONNECT` to `10.0.0.1:80` sent straight to `127.0.0.1:1080` is refused.
 - As `agent`, a command can't take `tun0` down, readdress it or change a route. `/dev/net/tun` isn't there, and no process of the helper's is visible.
 - No `JEN_*` variable, key or token is in the processes of the granted workspace, the helper or the proxy, nor in the configuration or environment of either container.
-- `socket(AF_VSOCK)` fails in the granted workspace, the helper and the proxy.
+- `socket(AF_VSOCK)` gets `EPERM` in both workspaces, and under the helper's and the proxy's settings. The probe opens the socket and connects nowhere, since a connection fails with nothing listening even where the socket opens.
 - The record holds the fetch of `example.com` and a DNS line naming it.
 - The offline workspace has no `tun0` and no helper, and gets no answer to a DNS query to `8.8.8.8`.
 - After `docker restart` of the granted workspace, its next command reaches `https://example.com`.
