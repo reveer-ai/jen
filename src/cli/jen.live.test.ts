@@ -50,7 +50,7 @@ let engine: Record<string, string> = {};
 test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and uninstalls a root", { timeout: 900_000 }, async () => {
   const tag = `live-${randomBytes(4).toString("hex")}`;
   const name = `jen-${tag}`;
-  const images = { runtime: `jen-runtime:${tag}`, agent: `jen-agent:${tag}`, workspace: `jen-workspace:${tag}` };
+  const images = { runtime: `jen-runtime:${tag}`, agent: `jen-agent:${tag}`, workspace: `jen-workspace:${tag}`, egress: `jen-egress:${tag}` };
   // The package, installed as npm install -g installs it, into a prefix of
   // the check's own.
   const temp = mkdtempSync(join(tmpdir(), "jen-live-"));
@@ -77,7 +77,7 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
   // platform package holds a copy of, so the installed jen finds it running.
   const machine = mac ? new Machine(name) : undefined;
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-  const env: NodeJS.ProcessEnv = { ...process.env, JEN_RUNTIME_NAME: name, JEN_RUNTIME_IMAGE: images.runtime, JEN_AGENT_IMAGE: images.agent, JEN_WORKSPACE_IMAGE: images.workspace };
+  const env: NodeJS.ProcessEnv = { ...process.env, JEN_RUNTIME_NAME: name, JEN_RUNTIME_IMAGE: images.runtime, JEN_AGENT_IMAGE: images.agent, JEN_WORKSPACE_IMAGE: images.workspace, JEN_EGRESS_IMAGE: images.egress };
   // No browser is opened: on Linux there's no display, and on macOS, where
   // open would launch one, the opener fails, which leaves the printed URL too.
   delete env.DISPLAY;
@@ -162,7 +162,7 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
   const left = () => ({
     containers: docker(["ps", "-aq", "--filter", `label=jen.runtime=${name}`]).trim() + docker(["ps", "-aq", "--filter", `name=^${name}-runtime$`]).trim(),
     volumes: docker(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).trim(),
-    network: docker(["network", "ls", "-q", "--filter", `name=^${name}$`]).trim(),
+    network: docker(["network", "ls", "-q", "--filter", `name=^${name}$`, "--filter", `name=^${name}-out$`]).trim(),
     images: Object.values(images).filter((image) => spawnSync("docker", ["image", "inspect", image], { env: { ...process.env, ...engine }, timeout: 30_000 }).status === 0),
   });
 
@@ -309,7 +309,7 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
       quiet(["rm", "-f", `${name}-runtime`, ...containers]);
       const volumes = ids(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]);
       if (volumes.length > 0) quiet(["volume", "rm", ...volumes]);
-      quiet(["network", "rm", name]);
+      quiet(["network", "rm", name, `${name}-out`]);
       quiet(["image", "rm", ...Object.values(images)]);
     }
     rmSync(temp, { recursive: true, force: true });

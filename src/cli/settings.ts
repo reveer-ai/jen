@@ -22,7 +22,7 @@ export interface Settings {
 }
 
 // The Dockerfile target each image is built from.
-export const TARGETS = { runtimeImage: "runtime", agentImage: "agent", workspaceImage: "workspace" } as const;
+export const TARGETS = { runtimeImage: "runtime", agentImage: "agent", workspaceImage: "workspace", egressImage: "egress" } as const;
 export type ImageKey = keyof typeof TARGETS;
 export const IMAGE_KEYS = Object.keys(TARGETS) as ImageKey[];
 
@@ -36,6 +36,7 @@ export interface Names {
   runtimeImage: string;
   agentImage: string;
   workspaceImage: string;
+  egressImage: string;
   // The release, whose images an installed jen pulls from the registry, or
   // undefined in a checkout, which uses the images it builds.
   version?: string;
@@ -47,13 +48,14 @@ export interface Names {
 // An installed jen names its own release's images in the registry, and a
 // checkout the images it builds. The environment overrides either.
 export function namesFrom(env: NodeJS.ProcessEnv, version: string | undefined = VERSION): Names {
-  const given = { runtimeImage: env.JEN_RUNTIME_IMAGE, agentImage: env.JEN_AGENT_IMAGE, workspaceImage: env.JEN_WORKSPACE_IMAGE };
+  const given = { runtimeImage: env.JEN_RUNTIME_IMAGE, agentImage: env.JEN_AGENT_IMAGE, workspaceImage: env.JEN_WORKSPACE_IMAGE, egressImage: env.JEN_EGRESS_IMAGE };
   const image = (key: ImageKey) => given[key] || (version === undefined ? `jen-${TARGETS[key]}` : `${registryRepository(key)}:${version}`);
   return {
     name: env.JEN_RUNTIME_NAME || "jen",
     runtimeImage: image("runtimeImage"),
     agentImage: image("agentImage"),
     workspaceImage: image("workspaceImage"),
+    egressImage: image("egressImage"),
     ...(version === undefined ? {} : { version }),
     overridden: IMAGE_KEYS.filter((key) => given[key]),
   };
@@ -64,6 +66,10 @@ export const pulls = (names: Names, key: ImageKey) => names.version !== undefine
 
 export const settingsVolume = (name: string) => `${name}-settings`;
 export const runtimeContainer = (name: string) => `${name}-runtime`;
+// The runtime's egress proxy, which it starts on its own network for the
+// agents granted the internet.
+export const egressContainer = (name: string) => `${name}-egress`;
+export const egressNetwork = (name: string) => `${name}-out`;
 
 // An image jen needs that isn't there and doesn't pull, named with the
 // command that builds it, into the engine at host when it isn't the user's

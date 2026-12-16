@@ -20,8 +20,9 @@ jobs:
       - run: npm run check
       - run: npm test
 
-  # The workspace's boundary on a plain Linux kernel. It needs Docker and no
-  # credentials, unlike the other live checks, which CI has no secrets for.
+  # The workspace's boundary on a plain Linux kernel. It needs Docker and the
+  # internet, and no credentials, unlike the other live checks, which CI has
+  # no secrets for.
   boundary:
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +35,7 @@ jobs:
       - run: docker build --target agent -t jen-agent .
       - run: docker build --target runtime -t jen-runtime .
       - run: docker build --target workspace -t jen-workspace .
+      - run: docker build --target egress -t jen-egress .
       - run: npx vitest run --config vitest.live.config.ts src/runtime/workspace.live.test.ts
 
   # jen's machine for an Apple silicon Mac, built on arm64 as a release builds

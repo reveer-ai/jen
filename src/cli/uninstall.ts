@@ -8,7 +8,7 @@ import type { Runner } from "./docker.ts";
 import type { Machine } from "./machine.ts";
 import { installedWithNpm, PACKAGE } from "./npm.ts";
 import type { Context } from "./runtime.ts";
-import { IMAGE_KEYS, Refusal, REGISTRY, registryRepository, runtimeContainer } from "./settings.ts";
+import { egressNetwork, IMAGE_KEYS, Refusal, REGISTRY, registryRepository, runtimeContainer } from "./settings.ts";
 
 export const QUESTION = "this deletes every agent's conversation and files, and can't be undone. Continue? [y/N] ";
 
@@ -78,7 +78,9 @@ async function removeFromDocker(ctx: Context, step: (what: string, act: () => Pr
   await step("listing jen's volumes", async () => {
     for (const v of await docker.volumes([label])) await step(`removing volume ${v}`, () => docker.removeVolume(v));
   });
-  await step(`removing network ${names.name}`, () => docker.removeNetwork(names.name));
+  // The networks after the containers on them: the agents' and the egress
+  // proxy's.
+  for (const network of [names.name, egressNetwork(names.name)]) await step(`removing network ${network}`, () => docker.removeNetwork(network));
   // The images by their current names, and every version of the registry's
   // that the environment doesn't name others in place of, such as one an
   // earlier version left.

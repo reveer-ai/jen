@@ -9,7 +9,7 @@ import { Agent } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Inbound, type Store } from "./store.ts";
-import { MAX_COMMAND_BODY, workspaceTools, type Jobs } from "./workspace.ts";
+import { MAX_COMMAND_BODY, OFFLINE, ONLINE, workspaceTools, type Jobs } from "./workspace.ts";
 
 // A runtime that records each request, with its body's size as sent, and
 // answers from answer, which may wait. closed records each request whose
@@ -55,7 +55,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const worker: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const worker: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: false, workspace: true, internet: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
 const signal = new AbortController().signal;
 // The job tools' view of the agent: the store, and an inbox that records.
 const jobs: Jobs = {
@@ -130,7 +130,7 @@ describe("run_command starts a job", () => {
   });
 
   test("an agent without workspace has no workspace tools", () => {
-    expect(workspaceTools({ ...worker, grant: { spawn: true, workspace: false } }, client, jobs)).toEqual([]);
+    expect(workspaceTools({ ...worker, grant: { spawn: true, workspace: false, internet: false } }, client, jobs)).toEqual([]);
   });
 });
 
@@ -329,6 +329,22 @@ describe("the job tools' descriptions say how the workspace works", () => {
     expect(description).toMatch(/64 KB as sent/);
     expect(description).toMatch(/write_file or edit_file/);
     expect(description).toMatch(/stop_command/);
+    expect(description).toMatch(/python3 with pip, curl, ssh/);
+  });
+
+  test("run_command says the workspace is offline without internet", () => {
+    const { description } = tools()[0]!;
+    expect(description).toContain(OFFLINE);
+    expect(description).not.toContain(ONLINE);
+  });
+
+  test("run_command says what reaches the internet, and what a refusal looks like, with it", () => {
+    const { description } = workspaceTools({ ...worker, grant: { spawn: false, workspace: true, internet: true } }, client, jobs)[0]!;
+    expect(description).toContain(ONLINE);
+    expect(description).toMatch(/TCP and UDP, with DNS, but not ping or IPv6/);
+    expect(description).toMatch(/a refused connection closes with no reply, and a refused UDP packet gets no answer/);
+    expect(description).not.toMatch(/no network/);
+    expect(description).not.toMatch(/no way to install anything/);
   });
 
   test("stop_command says it kills a job and that a stopped job sends no message", () => {

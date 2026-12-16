@@ -15,7 +15,7 @@ How work is done on this project. These apply to anyone working on it.
 
 ## Feature work (OpenSpec)
 
-- **Virtually all feature work goes through an OpenSpec change.** Write the proposal first and align on it with the maintainer before writing anything else. Then write the design, specs and tasks, and only then implement. Name the change for what it builds. Its Linear issue goes in the proposal.
+- **Virtually all feature work goes through an OpenSpec change.** Write the proposal first, as the change's `proposal.md` from the start, never as a separate document, and align on it with the maintainer before writing anything else. Then write the design, specs and tasks, and only then implement. Name the change for what it builds. Its Linear issue goes in the proposal.
 - **The maintainer opens the proposal discussion.** Before drafting, ask for the maintainer's view of the problem and what needs doing. Then discuss it: compare it with your own view, and disagree where you see it differently. Their view goes first to check you're on the same page, not because it wins. Draft the proposal only once you've aligned.
 - **A bug fix trims its artifacts, not its review.** Write a spec delta unless a requirement already forbade what the code did; requirements that were silent are the bug. Write a proposal only if the fix had a real alternative to reject. Skip the design and put the mechanism in `tasks.md`. A change with no delta needs `skip_specs: true` in its `.openspec.yaml`.
 - **Keep `docs/` current.** A change that alters what a view in `docs/` describes updates that view in the same pull request.

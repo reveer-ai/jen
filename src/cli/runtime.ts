@@ -10,6 +10,7 @@ import {
   alive,
   askSettings,
   checkModel,
+  egressContainer,
   IMAGE_KEYS,
   mask,
   MissingImage,
@@ -106,6 +107,10 @@ export async function ensureRuntime(ctx: Context): Promise<Api> {
   // says, and only when a root was running.
   let api = running ? await connect(ctx) : await start(ctx);
   const stopped = await stopRoots(api);
+  // A proxy on an earlier image is removed once nothing goes through it, and
+  // the runtime starts it again on the current one when it's next needed.
+  const proxy = theirs.find((c) => "jen.egress" in c.labels);
+  if (proxy && proxy.image !== ids.egressImage) await docker.remove(proxy.id);
   if (running && runtime.image !== ids.runtimeImage) {
     await docker.remove(runtimeContainer(names.name));
     api = await start(ctx);
@@ -135,7 +140,12 @@ async function removeOtherVersions(ctx: Context) {
 // Whether a running container of jen's isn't on its image any more.
 function stale(ids: Record<ImageKey, string>, runtime: ContainerInfo | undefined, theirs: ContainerInfo[]): boolean {
   if (runtime && runtime.image !== ids.runtimeImage) return true;
-  return theirs.some((c) => ("jen.agent" in c.labels && c.image !== ids.agentImage) || ("jen.workspace" in c.labels && c.image !== ids.workspaceImage));
+  return theirs.some(
+    (c) =>
+      ("jen.agent" in c.labels && c.image !== ids.agentImage) ||
+      ("jen.workspace" in c.labels && c.image !== ids.workspaceImage) ||
+      ("jen.egress" in c.labels && c.image !== ids.egressImage),
+  );
 }
 
 // Stops every root, which stops everything under it, and answers how many
@@ -216,11 +226,11 @@ export async function start(ctx: Context): Promise<Api> {
         "/var/run/docker.sock:/var/run/docker.sock",
         "-p",
         port === undefined ? "127.0.0.1::8080" : `127.0.0.1:${port}:8080`,
-        ...["JEN_OWNER_TOKEN", "JEN_MODEL", "JEN_API_KEY", "JEN_BASE_URL", "JEN_RUNTIME_NAME", "JEN_AGENT_IMAGE", "JEN_WORKSPACE_IMAGE"].flatMap((n) => ["-e", n]),
+        ...["JEN_OWNER_TOKEN", "JEN_MODEL", "JEN_API_KEY", "JEN_BASE_URL", "JEN_RUNTIME_NAME", "JEN_AGENT_IMAGE", "JEN_WORKSPACE_IMAGE", "JEN_EGRESS_IMAGE"].flatMap((n) => ["-e", n]),
         names.runtimeImage,
       ],
       {
-        env: { JEN_MODEL: settings.model, JEN_BASE_URL: settings.baseURL, JEN_RUNTIME_NAME: names.name, JEN_AGENT_IMAGE: names.agentImage, JEN_WORKSPACE_IMAGE: names.workspaceImage },
+        env: { JEN_MODEL: settings.model, JEN_BASE_URL: settings.baseURL, JEN_RUNTIME_NAME: names.name, JEN_AGENT_IMAGE: names.agentImage, JEN_WORKSPACE_IMAGE: names.workspaceImage, JEN_EGRESS_IMAGE: names.egressImage },
         secrets: { JEN_OWNER_TOKEN: settings.ownerToken, JEN_API_KEY: settings.apiKey },
       },
     );
@@ -287,28 +297,37 @@ export async function setConfig(ctx: Context): Promise<void> {
   }
 }
 
-// Stops every agent through the runtime, then removes the runtime. Every
-// volume is kept. A running runtime is used as it is, whatever its image,
-// since it's removed right after: stopping needs only its list and stop. Only
-// agents running without one need a runtime started first. Answers how many
-// roots it stopped, or undefined when nothing of jen's was running. Once the
-// runtime is removed, nothing of jen's runs on another version's images, so
-// they're removed too: the runtime stopped here may have been an earlier
-// version's, which no later command would find stale.
-async function stopEverything(ctx: Context): Promise<number | undefined> {
+// Stops every agent through the runtime, then removes the runtime and the
+// egress proxy. Every volume is kept. A running runtime is used as it is,
+// whatever its image, since it's removed right after: stopping needs only its
+// list and stop. Only agents running without one need a runtime started
+// first. Answers how many roots it stopped, or undefined when no agent or
+// runtime was running, and whether a proxy was running, which is removed on
+// every path, such as one left running when the engine restarted without the
+// runtime. Once the runtime is removed, nothing of jen's runs on another
+// version's images, so they're removed too: the runtime stopped here may have
+// been an earlier version's, which no later command would find stale.
+async function stopEverything(ctx: Context): Promise<{ roots: number | undefined; proxy: boolean }> {
   const { docker, names } = ctx;
   const runtime = await docker.inspect(runtimeContainer(names.name));
   const running = runtime !== undefined && alive(runtime.state);
   const agents = (await docker.containers([`jen.runtime=${names.name}`, "jen.agent"])).filter((c) => alive(c.state));
+  const removeProxy = async () => {
+    const found = await docker.inspect(egressContainer(names.name));
+    if (found) await docker.remove(egressContainer(names.name));
+    return found !== undefined && alive(found.state);
+  };
   if (!running && agents.length === 0) {
     if (runtime) await docker.remove(runtimeContainer(names.name));
-    return undefined;
+    return { roots: undefined, proxy: await removeProxy() };
   }
   const api = running ? await connect(ctx) : await ensureRuntime(ctx);
-  const stopped = await stopRoots(api);
+  const roots = await stopRoots(api);
+  // The runtime before the proxy, so it starts no proxy again.
   await docker.remove(runtimeContainer(names.name));
+  const proxy = await removeProxy();
   await removeOtherVersions(ctx);
-  return stopped;
+  return { roots, proxy };
 }
 
 const rootsUnder = (stopped: number) => (stopped === 1 ? "1 root agent and everything under it" : `${stopped} root agents and everything under them`);
@@ -317,8 +336,8 @@ const stoppedRoots = (stopped: number) => `stopped ${rootsUnder(stopped)}. Each 
 // jen stop all: stops every agent and the runtime, and on macOS then jen's
 // machine.
 export async function stopAll(ctx: Context, machine?: Machine): Promise<void> {
-  const stopped = await stopEverything(ctx);
-  ctx.print(stopped === undefined ? "nothing of jen's is running." : stopped === 0 ? "stopped the runtime. Every conversation and file is kept." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
+  const { roots: stopped, proxy } = await stopEverything(ctx);
+  ctx.print(stopped === undefined ? (proxy ? "stopped jen's egress proxy." : "nothing of jen's is running.") : stopped === 0 ? "stopped the runtime. Every conversation and file is kept." : `stopped ${rootsUnder(stopped)}, and the runtime. Their conversations and files are kept.`);
   if (machine && (await machine.stop(ctx))) ctx.print("stopped jen's machine.");
 }
 
@@ -328,7 +347,7 @@ export async function stopAll(ctx: Context, machine?: Machine): Promise<void> {
 export async function upgradeMachine(ctx: Context, machine: Machine): Promise<void> {
   if (!(await machine.outdated())) return;
   ctx.say("updating jen's machine...");
-  const stopped = await stopEverything(ctx);
+  const { roots: stopped } = await stopEverything(ctx);
   if (stopped) ctx.say(stoppedRoots(stopped));
   await machine.stop(ctx);
   await machine.ensure({ start: true, say: ctx.say, sleep: ctx.sleep, now: ctx.now });

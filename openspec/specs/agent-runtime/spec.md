@@ -71,6 +71,14 @@ A new agent's grant SHALL be a subset of its parent's, where the owner has every
 - **WHEN** an agent whose grant has `spawn` and not `workspace` posts `{"grant": {"workspace": true}}`
 - **THEN** it gets `403` and no agent is created
 
+#### Scenario: A caller without internet
+- **WHEN** an agent whose grant has `spawn` and `workspace` and not `internet` posts `{"grant": {"workspace": true, "internet": true}}`
+- **THEN** it gets `403` and no agent is created
+
+#### Scenario: A caller passing internet on
+- **WHEN** an agent with all three capabilities posts `{"grant": {"workspace": true, "internet": true}}`
+- **THEN** it gets `201`, and the child's workspace reaches the internet
+
 ### Requirement: The tree is bounded
 The runtime SHALL refuse with `403`, creating nothing, a spawn that would put an agent deeper than `JEN_MAX_DEPTH` (default 3, where a root agent is at depth 1) or make the number of agents exceed `JEN_MAX_AGENTS` (default 10). Every agent that hasn't been deleted counts, whether running or stopped.
 
@@ -348,19 +356,27 @@ Each time an agent starts, the runtime SHALL give it `JEN_AGENT_ID` (its ID), `J
 - **THEN** the child's container has `JEN_AGENT_ID` set to the child's ID, `JEN_PARENT` to the root's ID, and `JEN_GRANT` to `{"spawn":false,"workspace":false}`
 
 ### Requirement: A grant is an object of known capabilities
-A grant SHALL be a JSON object whose keys are known capabilities, `spawn` and `workspace`, each with a boolean value. A key that's missing SHALL mean `false`, so `{"spawn": true}` grants `spawn` alone. A grant with any other key, or a value that isn't a boolean, SHALL get `400`. The runtime SHALL always describe an agent's grant with both keys.
+A grant SHALL be a JSON object whose keys are known capabilities, `spawn`, `workspace` and `internet`, each with a boolean value. A key that's missing SHALL mean `false`, so `{"spawn": true}` grants `spawn` alone. A grant with any other key, or a value that isn't a boolean, SHALL get `400`. A grant with `internet` and not `workspace` SHALL get `400`, `internet needs workspace`, whoever asks. The runtime SHALL always describe an agent's grant with all three keys.
 
 #### Scenario: A missing key
 - **WHEN** the owner posts `{"grant": {"spawn": true}}` to `/agents`
-- **THEN** it gets `201` with an agent whose grant is `{"spawn": true, "workspace": false}`
+- **THEN** it gets `201` with an agent whose grant is `{"spawn": true, "workspace": false, "internet": false}`
 
 #### Scenario: An unknown key
 - **WHEN** the owner posts `{"grant": {"spawn": true, "network": true}}` to `/agents`
 - **THEN** it gets `400` and no agent is created
 
+#### Scenario: Internet without a workspace
+- **WHEN** the owner posts `{"grant": {"internet": true}}` to `/agents`
+- **THEN** it gets `400` naming `internet needs workspace`, and no agent is created
+
 #### Scenario: An agent saved before workspaces
 - **WHEN** the runtime recovers an agent whose stored grant has no `workspace`
-- **THEN** the agent's grant reads `{"spawn": <as stored>, "workspace": false}`, and it has no workspace
+- **THEN** the agent's grant reads `{"spawn": <as stored>, "workspace": false, "internet": false}`, and it has no workspace
+
+#### Scenario: An agent saved before internet
+- **WHEN** the runtime recovers an agent whose stored grant is `{"spawn": true, "workspace": true}`
+- **THEN** the agent's grant reads `{"spawn": true, "workspace": true, "internet": false}`, and its workspace has no internet
 
 ### Requirement: A workspace's exit is never an agent's
 A workspace container exiting, restarting or being removed SHALL NOT be reported to any agent's parent, and SHALL NOT change any agent's state.

@@ -20,7 +20,7 @@ const model = process.env.JEN_LIVE_MODEL;
 const baseURL = process.env.JEN_LIVE_BASE_URL;
 
 test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", { timeout: 600_000 }, async () => {
-  for (const target of ["agent", "runtime"]) {
+  for (const target of ["agent", "runtime", "egress"]) {
     docker(["build", "--target", target, "-t", `jen-${target}`, join(import.meta.dirname, "../..")], { timeout: 240_000 });
   }
   const name = `jen-live-${randomBytes(4).toString("hex")}`;
@@ -178,7 +178,7 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
     quiet(["rm", "-f", `${name}-runtime`, `${name}-second`, ...agents]);
     const volumes = quiet(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).stdout.split("\n").filter(Boolean);
     if (volumes.length > 0) quiet(["volume", "rm", ...volumes]);
-    quiet(["network", "rm", name]);
+    quiet(["network", "rm", name, `${name}-out`]);
   }
 });
 
@@ -187,7 +187,7 @@ test.skipIf(!apiKey || !model)("the runtime keeps a tree of agents on Docker", {
 // describes the work, not how agents talk: following the system instructions
 // is up to the model. Each agent's conversation is printed at the end.
 test.skipIf(!apiKey || !model)("an agent delegates and converses in both directions", { timeout: 600_000 }, async () => {
-  for (const target of ["agent", "runtime"]) {
+  for (const target of ["agent", "runtime", "egress"]) {
     docker(["build", "--target", target, "-t", `jen-${target}`, join(import.meta.dirname, "../..")], { timeout: 240_000 });
   }
   const name = `jen-live-${randomBytes(4).toString("hex")}`;
@@ -253,7 +253,7 @@ test.skipIf(!apiKey || !model)("an agent delegates and converses in both directi
     quiet(["rm", "-f", `${name}-runtime`, ...containers]);
     const volumes = quiet(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).stdout.split("\n").filter(Boolean);
     if (volumes.length > 0) quiet(["volume", "rm", ...volumes]);
-    quiet(["network", "rm", name]);
+    quiet(["network", "rm", name, `${name}-out`]);
   }
 });
 

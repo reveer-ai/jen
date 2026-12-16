@@ -20,12 +20,19 @@ async function setup(options: Partial<RuntimeOptions> = {}) {
     const c = [...docker.containers.values()].find((c) => url === `http://${c.name}:8080` && c.env.includes(`JEN_TOKEN=${token}`))!;
     nudged.push(c.labels["jen.agent"]!);
   };
-  const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {}, nudge, ...options });
+  const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {}, nudge, ...options });
   await runtime.startup(self.id);
+  // The startup's own execs, in the egress proxy, aren't what a test looks at.
+  docker.execs.length = 0;
   // An agent as a caller, with its current token.
   const as = (id: string) => ({ id, credential: sha256(tokenOf(docker, id)) });
   return { docker, runtime, self, as, nudged };
 }
+
+// How many volumes and containers there are besides the egress proxy's,
+// which every runtime keeps.
+const volumes = (docker: FakeDocker) => [...docker.volumes.keys()].filter((v) => !v.endsWith("-egress")).length;
+const containers = (docker: FakeDocker) => [...docker.containers.values()].filter((c) => c.labels["jen.egress"] === undefined).length;
 
 const envOf = (env: string[], name: string) => env.find((e) => e.startsWith(`${name}=`))?.slice(name.length + 1);
 const wakeOf = (docker: FakeDocker, id: string) => envOf(container(docker, id)!.env, "JEN_WAKE");
@@ -50,14 +57,14 @@ describe("spawn", () => {
   test("the owner spawns a running root agent with fixed settings", async () => {
     const { docker, runtime } = await setup();
     const agent = await runtime.spawn(null, { spawn: true }, "home");
-    expect(agent).toEqual({ id: expect.stringMatching(/^[0-9a-f]{12}$/), parent: null, name: "home", grant: { spawn: true, workspace: false }, model: "m", state: "running" });
+    expect(agent).toEqual({ id: expect.stringMatching(/^[0-9a-f]{12}$/), parent: null, name: "home", grant: { spawn: true, workspace: false, internet: false }, model: "m", state: "running" });
 
     expect(docker.volumes.get(`jen-agent-${agent.id}`)!.labels).toEqual({
       "jen.runtime": "jen",
       "jen.agent": agent.id,
       "jen.parent": "",
       "jen.name": "home",
-      "jen.grant": '{"spawn":true,"workspace":false}',
+      "jen.grant": '{"spawn":true,"workspace":false,"internet":false}',
     });
     const c = container(docker, agent.id)!;
     const token = tokenOf(docker, agent.id);
@@ -72,7 +79,7 @@ describe("spawn", () => {
         "JEN_RUNTIME_URL=http://runtime:8080",
         `JEN_AGENT_ID=${agent.id}`,
         "JEN_PARENT=owner",
-        'JEN_GRANT={"spawn":true,"workspace":false}',
+        'JEN_GRANT={"spawn":true,"workspace":false,"internet":false}',
       ],
       labels: { "jen.runtime": "jen", "jen.agent": agent.id, "jen.credential": sha256(token) },
       volume: { name: `jen-agent-${agent.id}`, path: "/state" },
@@ -112,25 +119,50 @@ describe("spawn", () => {
   test("a caller without spawn is refused and nothing is created", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: false }, named());
-    const before = [docker.volumes.size, docker.containers.size];
+    const before = [volumes(docker), containers(docker)];
     await refused(runtime.spawn(as(root.id), { spawn: false }, "sub"), 403);
-    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+    expect([volumes(docker), containers(docker)]).toEqual(before);
   });
 
   test("a caller without workspace can't pass it on, and nothing is created", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, named());
-    const before = [docker.volumes.size, docker.containers.size];
+    const before = [volumes(docker), containers(docker)];
     const error = await refused(runtime.spawn(as(root.id), { workspace: true }, "sub"), 403);
     expect(error.message).toBe("the grant exceeds the caller's: workspace");
-    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+    expect([volumes(docker), containers(docker)]).toEqual(before);
   });
 
   test("a caller with workspace passes it on, and a missing capability is false", async () => {
     const { runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
-    expect(root.grant).toEqual({ spawn: true, workspace: true });
-    expect((await runtime.spawn(as(root.id), { workspace: true }, "sub")).grant).toEqual({ spawn: false, workspace: true });
+    expect(root.grant).toEqual({ spawn: true, workspace: true, internet: false });
+    expect((await runtime.spawn(as(root.id), { workspace: true }, "sub")).grant).toEqual({ spawn: false, workspace: true, internet: false });
+  });
+
+  test("internet without workspace is refused with 400 before the caller's grant, and nothing is created", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true }, named());
+    const before = [volumes(docker), containers(docker)];
+    expect((await refused(runtime.spawn(null, { internet: true }, named()), 400)).message).toBe("internet needs workspace");
+    // The caller lacks workspace and internet, and still gets 400, not 403.
+    expect((await refused(runtime.spawn(as(root.id), { internet: true }, "sub"), 400)).message).toBe("internet needs workspace");
+    expect([volumes(docker), containers(docker)]).toEqual(before);
+  });
+
+  test("a caller without internet can't pass it on, and nothing is created", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
+    const before = [volumes(docker), containers(docker)];
+    const error = await refused(runtime.spawn(as(root.id), { workspace: true, internet: true }, "sub"), 403);
+    expect(error.message).toBe("the grant exceeds the caller's: internet");
+    expect([volumes(docker), containers(docker)]).toEqual(before);
+  });
+
+  test("an agent stored before internet reads it as false", async () => {
+    const { docker, runtime } = await setup();
+    docker.volumes.set("jen-agent-cccccccccccc", { name: "jen-agent-cccccccccccc", labels: { "jen.runtime": "jen", "jen.agent": "cccccccccccc", "jen.parent": "", "jen.name": "old", "jen.grant": '{"spawn":true,"workspace":true}' } });
+    expect((await runtime.get(null, "cccccccccccc")).grant).toEqual({ spawn: true, workspace: true, internet: false });
   });
 
   test("a spawn deeper than the maximum depth is refused", async () => {
@@ -162,8 +194,8 @@ describe("spawn", () => {
     expect(error.agent).toBeUndefined();
     expect(error.message).toContain("cannot start");
     expect(await runtime.list(null)).toEqual([]);
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1); // the runtime's own
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1); // the runtime's own
   });
 
   test("a spawn whose start response is lost removes the container it started", async () => {
@@ -175,8 +207,8 @@ describe("spawn", () => {
     });
     await refused(runtime.spawn(null, { spawn: false }, named()), 500);
     expect(await runtime.list(null)).toEqual([]);
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1);
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1);
   });
 
   test("a spawn whose cleanup also fails names the agent it left", async () => {
@@ -185,7 +217,7 @@ describe("spawn", () => {
     vi.spyOn(docker, "removeVolume").mockRejectedValueOnce(new DockerError(500, "cannot remove"));
     const error = await refused(runtime.spawn(null, { spawn: false }, "home"), 500);
     expect(error.agent).toMatch(/^[0-9a-f]{12}$/);
-    expect(await runtime.list(null)).toEqual([{ id: error.agent, parent: null, name: "home", grant: { spawn: false, workspace: false }, model: "m", state: "stopped" }]);
+    expect(await runtime.list(null)).toEqual([{ id: error.agent, parent: null, name: "home", grant: { spawn: false, workspace: false, internet: false }, model: "m", state: "stopped" }]);
   });
 
   test("a caller deleted while its spawn waited is refused", async () => {
@@ -208,7 +240,7 @@ describe("a caller's token is checked when the operation runs", () => {
       await runtime.stop(null, root.id);
       await runtime.start(null, child.id);
       if (restart) await runtime.start(null, root.id);
-      const before = [docker.volumes.size, docker.containers.size];
+      const before = [volumes(docker), containers(docker)];
       await refused(runtime.spawn(stale, { spawn: false }, "sub"), 401);
       await refused(runtime.stop(stale, child.id), 401);
       await refused(runtime.start(stale, child.id), 401);
@@ -217,7 +249,7 @@ describe("a caller's token is checked when the operation runs", () => {
       await refused(runtime.messageTarget(stale, child.id), 401);
       await refused(runtime.get(stale, child.id), 401);
       await refused(runtime.list(stale), 401);
-      expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+      expect([volumes(docker), containers(docker)]).toEqual(before);
       expect((await runtime.get(null, child.id)).state).toBe("running");
     }
   });
@@ -347,8 +379,8 @@ describe("stop, start and delete", () => {
     await runtime.spawn(as(root.id), { spawn: false }, "sub");
     await runtime.delete(null, root.id);
     expect(await runtime.list(null)).toEqual([]);
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1);
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1);
     await runtime.spawn(null, { spawn: false }, named());
     await runtime.spawn(null, { spawn: false }, named());
   });
@@ -413,7 +445,7 @@ describe("roots' names", () => {
     }
     expect(await runtime.spawn(null, { spawn: false }, "a")).toMatchObject({ name: "a" });
     expect(await runtime.spawn(null, { spawn: false }, `a${"-1".repeat(15)}0`)).toMatchObject({ state: "running" });
-    expect(docker.volumes.size).toBe(2);
+    expect(volumes(docker)).toBe(2);
   });
 
   test("a name another root has is refused, creating nothing", async () => {
@@ -421,7 +453,7 @@ describe("roots' names", () => {
     await runtime.spawn(null, { spawn: true }, "home");
     const error = await refused(runtime.spawn(null, { spawn: true }, "home"), 409);
     expect(error.message).toMatch(/home/);
-    expect(docker.volumes.size).toBe(1);
+    expect(volumes(docker)).toBe(1);
   });
 
   test("of two spawns of one name at once, only one passes", async () => {
@@ -429,13 +461,13 @@ describe("roots' names", () => {
     const results = await Promise.allSettled([runtime.spawn(null, { spawn: false }, "home"), runtime.spawn(null, { spawn: false }, "home")]);
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason as RuntimeError).status).toBe(409);
-    expect(docker.volumes.size).toBe(1);
+    expect(volumes(docker)).toBe(1);
   });
 
   test("a name survives a runtime started again, and still blocks the name", async () => {
     const { docker, runtime, self } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, "home");
-    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     await again.startup(self.id);
     expect(await again.get(null, root.id)).toMatchObject({ name: "home" });
     await refused(again.spawn(null, { spawn: false }, "home"), 409);
@@ -465,7 +497,7 @@ describe("sub-agents' names", () => {
   test("a missing, empty, too long, unprintable or invisible name is refused, saying which, creating nothing", async () => {
     const { docker, runtime, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, "home");
-    const before = [docker.volumes.size, docker.containers.size];
+    const before = [volumes(docker), containers(docker)];
     for (const name of [undefined, "", "   "]) {
       const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
       expect(error.message).toMatch(/^name is required/);
@@ -475,7 +507,7 @@ describe("sub-agents' names", () => {
       const error = await refused(runtime.spawn(as(root.id), { spawn: false }, name), 400);
       expect(error.message, JSON.stringify(name)).toBe("name must be 1 to 64 characters on one line, with something visible and no control or format characters, saying what the sub-agent is for");
     }
-    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+    expect([volumes(docker), containers(docker)]).toEqual(before);
   });
 
   test("a name of 64 characters, emoji with a joiner and a subdivision flag, and any script are accepted", async () => {
@@ -500,7 +532,7 @@ describe("sub-agents' names", () => {
     const { docker, runtime, self, as } = await setup();
     const root = await runtime.spawn(null, { spawn: true }, "home");
     const child = await runtime.spawn(as(root.id), { spawn: false }, "Writer");
-    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     await again.startup(self.id);
     expect(await again.get(null, child.id)).toMatchObject({ name: "Writer" });
   });
@@ -536,21 +568,21 @@ describe("models", () => {
     const { docker, runtime, as } = await setup({ model: LUNA });
     const all = await runtime.spawn(null, { spawn: true }, "all");
     const one = await runtime.spawn(null, { spawn: true }, "one", { models: [LUNA] });
-    const before = [docker.volumes.size, docker.containers.size];
+    const before = [volumes(docker), containers(docker)];
     const error = await refused(runtime.spawn(as(all.id), { spawn: false }, "x", { model: "openai/gpt-6-luna-pro" }), 400);
     expect(error.message).toBe(`model must be one of ${LUNA}, ${TERRA}, ${SOL}`);
     const narrowed = await refused(runtime.spawn(as(one.id), { spawn: false }, "x", { model: SOL }), 400);
     expect(narrowed.message).toBe(`model must be one of ${LUNA}`);
-    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+    expect([volumes(docker), containers(docker)]).toEqual(before);
   });
 
   test("the owner's spawn may not choose a model, and an agent's may not set the models offered", async () => {
     const { docker, runtime, as } = await setup({ model: LUNA });
     await refused(runtime.spawn(null, { spawn: true }, "home", { model: SOL }), 400);
     const root = await runtime.spawn(null, { spawn: true }, "home");
-    const before = [docker.volumes.size, docker.containers.size];
+    const before = [volumes(docker), containers(docker)];
     await refused(runtime.spawn(as(root.id), { spawn: true }, "x", { models: [LUNA] }), 400);
-    expect([docker.volumes.size, docker.containers.size]).toEqual(before);
+    expect([volumes(docker), containers(docker)]).toEqual(before);
   });
 
   test("the owner's models must be allowed and hold the default, or nothing is created", async () => {
@@ -559,7 +591,7 @@ describe("models", () => {
       const error = await refused(runtime.spawn(null, { spawn: true }, "home", { models }), 400);
       expect(error.message).toContain(LUNA);
     }
-    expect(docker.volumes.size).toBe(0);
+    expect(volumes(docker)).toBe(0);
     const root = await runtime.spawn(null, { spawn: true }, "home", { models: [LUNA, SOL, LUNA] });
     expect(docker.volumes.get(`jen-agent-${root.id}`)!.labels["jen.models"]).toBe(JSON.stringify([LUNA, SOL]));
   });
@@ -591,7 +623,7 @@ describe("models", () => {
     const root = await runtime.spawn(null, { spawn: true }, "home");
     const plain = await runtime.spawn(as(root.id), { spawn: false }, "Plain");
     const chosen = await runtime.spawn(as(root.id), { spawn: false }, "Chosen", { model: SOL });
-    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     await again.startup(self.id);
     const models = Object.fromEntries((await again.list(null)).map((a) => [a.name, a.model]));
     expect(models).toEqual({ home: TERRA, Plain: TERRA, Chosen: SOL });
@@ -614,7 +646,7 @@ describe("models", () => {
     expect(env(docker, sub.id, "JEN_MODELS")).toBe(offered(LUNA, SOL));
 
     // The default moves to one the root's models don't hold.
-    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model: TERRA, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     await again.startup(self.id);
     for (const id of [two.id, sub.id]) {
       await again.stop(null, id);
@@ -643,7 +675,7 @@ describe("runtimes with different names", () => {
     const docker = new FakeDocker();
     const make = async (name: string) => {
       const self = docker.add({ name: `${name}-runtime` });
-      const runtime = new Runtime({ docker, name, image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+      const runtime = new Runtime({ docker, name, image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
       await runtime.startup(self.id);
       return runtime;
     };
@@ -662,7 +694,7 @@ describe("startup", () => {
   function engine() {
     const docker = new FakeDocker();
     const self = docker.add({ name: "eager_turing" });
-    const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     return { docker, self, runtime };
   }
 
@@ -686,7 +718,7 @@ describe("startup", () => {
     await runtime.startup(self.id);
     const connect = vi.spyOn(docker, "connectNetwork");
     const rename = vi.spyOn(docker, "renameContainer");
-    await new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
+    await new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
     expect(connect).not.toHaveBeenCalled();
     expect(rename).not.toHaveBeenCalled();
   });
@@ -698,8 +730,8 @@ describe("startup", () => {
     await expect(runtime.startup(self.id)).rejects.toThrow(`another runtime named jen is running, in container ${holder.id.slice(0, 12)}`);
     expect(self.name).toBe("eager_turing");
     expect(docker.networks.size).toBe(0);
-    expect(docker.volumes.size).toBe(1);
-    expect(docker.containers.size).toBe(3);
+    expect(volumes(docker)).toBe(1);
+    expect(containers(docker)).toBe(3);
   });
 
   test("a restarting holder counts as live", async () => {
@@ -757,7 +789,7 @@ describe("startup", () => {
     const { docker, self, runtime } = engine();
     agent(docker, "aaaaaaaaaaaa", null, "running");
     await runtime.startup(self.id);
-    expect((await runtime.get(null, "aaaaaaaaaaaa")).grant).toEqual({ spawn: true, workspace: false });
+    expect((await runtime.get(null, "aaaaaaaaaaaa")).grant).toEqual({ spawn: true, workspace: false, internet: false });
   });
 
   test("removes a container whose agent has no volume", async () => {
@@ -775,9 +807,19 @@ describe("startup", () => {
     agent(docker, "dddddddddddd", null, "running");
     await runtime.startup(self.id);
     expect((await runtime.list(null)).map((a) => a.id)).toEqual(["dddddddddddd"]);
-    expect([...docker.volumes.keys()]).toEqual(["jen-agent-dddddddddddd"]);
+    expect([...docker.volumes.keys()].filter((v) => v !== "jen-egress")).toEqual(["jen-agent-dddddddddddd"]);
     expect(container(docker, "aaaaaaaaaaaa")).toBeUndefined();
     expect(container(docker, "bbbbbbbbbbbb")).toBeUndefined();
+  });
+
+  test("a detached agent with internet is deleted even while the proxy is broken, and the rest serve", async () => {
+    const { docker, self, runtime } = engine();
+    agent(docker, "bbbbbbbbbbbb", "aaaaaaaaaaaa");
+    docker.volumes.get("jen-agent-bbbbbbbbbbbb")!.labels["jen.grant"] = '{"spawn":true,"workspace":true,"internet":true}';
+    agent(docker, "dddddddddddd", null, "running");
+    docker.onExec = (e) => e.end();
+    await runtime.startup(self.id);
+    expect((await runtime.list(null)).map((a) => a.id)).toEqual(["dddddddddddd"]);
   });
 
   test("ignores volumes and containers of other runtimes and unlabelled volumes", async () => {
@@ -806,8 +848,8 @@ describe("readiness", () => {
     const { docker, runtime } = await setup({ ready: async () => Promise.reject(new Error("never came up")) });
     const error = await refused(runtime.spawn(null, { spawn: false }, named()), 500);
     expect(error.message).toContain("never came up");
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1);
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1);
   });
 
   test("a start whose agent never comes up leaves it stopped with its state", async () => {
@@ -851,7 +893,7 @@ describe("each agent is told who it is", () => {
     const env = container(docker, child.id)!.env;
     expect(envOf(env, "JEN_AGENT_ID")).toBe(child.id);
     expect(envOf(env, "JEN_PARENT")).toBe(root.id);
-    expect(envOf(env, "JEN_GRANT")).toBe('{"spawn":false,"workspace":false}');
+    expect(envOf(env, "JEN_GRANT")).toBe('{"spawn":false,"workspace":false,"internet":false}');
     expect(envOf(env, "JEN_WAKE")).toBeUndefined();
   });
 
@@ -1247,7 +1289,7 @@ describe("the workspace follows what's done to its agent", () => {
       restart: "unless-stopped",
       sandbox: { user: "agent", tmp: { path: "/tmp", bytes: 512 * 2 ** 20 }, shmBytes: 64 * 2 ** 20, memoryBytes: 2 * 2 ** 30, nanoCpus: 2e9, pids: 512 },
     });
-    expect(envOf(container(docker, id)!.env, "JEN_GRANT")).toBe('{"spawn":false,"workspace":true}');
+    expect(envOf(container(docker, id)!.env, "JEN_GRANT")).toBe('{"spawn":false,"workspace":true,"internet":false}');
   });
 
   test("an agent without workspace touches no workspace object", async () => {
@@ -1294,8 +1336,8 @@ describe("the workspace follows what's done to its agent", () => {
     const calls = record(docker);
     await runtime.delete(null, root.id);
     expect(calls).toEqual([`removeContainer ${agentName(root.id)}`, `removeContainer ${ws(root.id)}`, `removeVolume ${ws(root.id)}`, `removeVolume ${agentName(root.id)}`]);
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1);
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1);
   });
 
   test("an interrupted delete still finds the agent by its record, and repeating it finishes", async () => {
@@ -1305,7 +1347,7 @@ describe("the workspace follows what's done to its agent", () => {
     await expect(runtime.delete(null, root.id)).rejects.toThrow("interrupted");
     expect((await runtime.list(null)).map((a) => a.id)).toEqual([root.id]);
     await runtime.delete(null, root.id);
-    expect(docker.volumes.size).toBe(0);
+    expect(volumes(docker)).toBe(0);
   });
 
   test.each([
@@ -1321,8 +1363,8 @@ describe("the workspace follows what's done to its agent", () => {
     }) as any);
     await refused(runtime.spawn(null, { workspace: true }, named()), 500);
     expect(await runtime.list(null)).toEqual([]);
-    expect(docker.volumes.size).toBe(0);
-    expect(docker.containers.size).toBe(1);
+    expect(volumes(docker)).toBe(0);
+    expect(containers(docker)).toBe(1);
   });
 
   test("a spawn whose workspace start is lost, or whose agent fails after the workspace started, leaves nothing", async () => {
@@ -1335,8 +1377,8 @@ describe("the workspace follows what's done to its agent", () => {
       });
       await refused(runtime.spawn(null, { workspace: true }, named()), 500);
       expect(await runtime.list(null)).toEqual([]);
-      expect(docker.volumes.size).toBe(0);
-      expect(docker.containers.size).toBe(1);
+      expect(volumes(docker)).toBe(0);
+      expect(containers(docker)).toBe(1);
     }
   });
 
@@ -1394,7 +1436,7 @@ describe("the workspace follows what's done to its agent", () => {
   test("startup removes workspaces left behind, and keeps a running agent's", async () => {
     const docker = new FakeDocker();
     const self = docker.add({ name: "eager_turing" });
-    const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    const runtime = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
     const labels = (id: string) => ({ "jen.runtime": "jen", "jen.workspace": id });
     const agentVolume = (id: string) =>
       docker.volumes.set(agentName(id), { name: agentName(id), labels: { "jen.runtime": "jen", "jen.agent": id, "jen.parent": "", "jen.grant": '{"spawn":false,"workspace":true}' } });
@@ -1917,13 +1959,13 @@ describe("only a running root with workspace has a page and a UI", () => {
     const bare = await runtime.spawn(null, { spawn: false }, named());
     const stopped = await runtime.spawn(null, { spawn: false, workspace: true }, named());
     await runtime.stop(null, stopped.id);
-    const containers = docker.containers.size;
+    const before = containers(docker);
     for (const id of [sub.id, bare.id, stopped.id, "0123456789ab", "owner", "runtime"]) {
       const error = (await runtime.pageTarget(id).catch((e) => e)) as RuntimeError;
       expect(error, id).toBeInstanceOf(RuntimeError);
       expect(error).toMatchObject({ status: 404, message: `no UI for agent ${id}` });
     }
-    expect(docker.containers.size).toBe(containers);
+    expect(containers(docker)).toBe(before);
     expect((await runtime.get(null, stopped.id)).state).toBe("stopped");
   });
 
@@ -1940,5 +1982,296 @@ describe("only a running root with workspace has a page and a UI", () => {
     await refused(runtime.uiTarget(null, bare.id), 403);
     await runtime.stop(null, root.id);
     await refused(runtime.uiTarget(null, root.id), 409);
+  });
+});
+
+describe("the egress proxy and each granted workspace's helper", () => {
+  const ws = (id: string) => `jen-workspace-${id}`;
+  const net = (id: string) => `jen-net-${id}`;
+  const GRANTED = { spawn: true, workspace: true, internet: true };
+  // Records each engine call that creates, starts or removes something, and
+  // each exec, in order.
+  function record(docker: FakeDocker) {
+    const calls: string[] = [];
+    for (const method of ["createVolume", "createContainer", "startContainer", "removeContainer", "removeVolume", "createNetwork"] as const) {
+      const original = (docker[method] as (...args: any[]) => Promise<unknown>).bind(docker);
+      vi.spyOn(docker, method).mockImplementation((async (...args: any[]) => {
+        calls.push(`${method} ${args[0]}`);
+        return original(...args);
+      }) as any);
+    }
+    const original = docker.exec.bind(docker);
+    vi.spyOn(docker, "exec").mockImplementation((container, spec, read) => {
+      calls.push(`exec ${container} ${spec.cmd.join(" ")}`);
+      return original(container, spec, read);
+    });
+    return calls;
+  }
+  const run = (runtime: Runtime, caller: ReturnType<Awaited<ReturnType<typeof setup>>["as"]>) => runtime.runCommand(caller, "true", 10, new AbortController().signal).catch((e) => e);
+
+  test("a first start creates the proxy's network, volume and running container, on that network alone", async () => {
+    const { docker } = await setup();
+    expect(docker.networks.get("jen-out")).toMatchObject({ labels: { "jen.runtime": "jen" }, internal: false });
+    expect(docker.volumes.get("jen-egress")!.labels).toEqual({ "jen.runtime": "jen" });
+    const proxy = docker.find("jen-egress")!;
+    expect(proxy.state).toBe("running");
+    expect(proxy.networks).toEqual(["jen-out"]);
+    expect(proxy.spec).toEqual({
+      image: "jen-egress",
+      env: [],
+      labels: { "jen.runtime": "jen", "jen.egress": "" },
+      volume: { name: "jen-egress", path: "/egress" },
+      network: "jen-out",
+      restart: "unless-stopped",
+      confined: { user: "node", capAdd: [], memoryBytes: 512 * 2 ** 20, nanoCpus: 1e9, pids: 256 },
+    });
+  });
+
+  test("a runtime started again finds the proxy and keeps it, and starts it if it's stopped", async () => {
+    const { docker, self } = await setup();
+    const first = docker.find("jen-egress")!.id;
+    const again = () => new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
+    await again();
+    expect(docker.find("jen-egress")!.id).toBe(first);
+    docker.find("jen-egress")!.state = "exited";
+    await again();
+    expect(docker.find("jen-egress")).toMatchObject({ id: first, state: "running" });
+  });
+
+  test("a proxy removed while the runtime runs is created again before a granted workspace", async () => {
+    const { docker, runtime } = await setup();
+    await docker.removeContainer("jen-egress");
+    const calls = record(docker);
+    const agent = await runtime.spawn(null, GRANTED, named());
+    expect(calls.indexOf("createContainer jen-egress")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("createContainer jen-egress")).toBeLessThan(calls.indexOf(`createContainer ${ws(agent.id)}`));
+    expect(docker.find("jen-egress")!.state).toBe("running");
+  });
+
+  test("a granted start serves the agent's folder, runs the workspace naming only 8.8.8.8, then its helper, and waits for the route", async () => {
+    const { docker, runtime } = await setup();
+    const calls = record(docker);
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const steps = calls.filter((c) => !c.startsWith("createVolume") && !c.includes("jen-agent-"));
+    expect(steps.map((c) => (c.startsWith("exec ") ? c.split(" ").slice(0, 3).join(" ") : c))).toEqual([
+      "exec jen-egress sh",
+      "exec jen-egress node",
+      `createContainer ${ws(id)}`,
+      `startContainer ${ws(id)}`,
+      `removeContainer ${net(id)}`,
+      `createContainer ${net(id)}`,
+      `startContainer ${net(id)}`,
+      `exec ${ws(id)} bash`,
+    ]);
+    expect(steps[0]).toBe(`exec jen-egress sh -c mkdir -p /egress/agents/${id} && echo ok`);
+    expect(steps[7]).toContain("grep -q '^tun0[[:space:]]00000000' /proc/net/route");
+    const socketCheck = docker.execs.find((e) => e.spec.cmd[0] === "node")!;
+    expect(socketCheck.spec).toMatchObject({ user: "node" });
+    expect(socketCheck.spec.cmd.at(-1)).toBe(`/egress/agents/${id}/proxy.sock`);
+    expect(docker.execs.find((e) => e.container === ws(id))!.spec.user).toBe("agent");
+    expect(docker.find(ws(id))!.spec).toMatchObject({ network: "none", dns: { servers: ["8.8.8.8"], search: ["."] }, sandbox: { user: "agent" } });
+    expect(docker.find(net(id))!.spec).toEqual({
+      image: "jen-egress",
+      cmd: ["node", "/app/egress/helper.ts"],
+      env: [],
+      labels: { "jen.runtime": "jen", "jen.net": id },
+      volume: { name: "jen-egress", path: "/run/jen-egress", subpath: `agents/${id}`, readOnly: true },
+      network: `container:${ws(id)}`,
+      devices: ["/dev/net/tun"],
+      restart: "no",
+      confined: { user: "root", capAdd: ["NET_ADMIN"], memoryBytes: 256 * 2 ** 20, nanoCpus: 5e8, pids: 64 },
+    });
+    expect(docker.find(net(id))!.state).toBe("running");
+  });
+
+  test("an offline workspace gets no helper, no resolver and nothing from the proxy", async () => {
+    const { docker, runtime } = await setup();
+    const { id } = await runtime.spawn(null, { spawn: true, workspace: true }, named());
+    expect(docker.find(net(id))).toBeUndefined();
+    expect(docker.find(ws(id))!.spec!.dns).toBeUndefined();
+    expect(docker.execs).toEqual([]);
+  });
+
+  test("an agent with all three passes internet on, and its child's workspace gets a helper", async () => {
+    const { docker, runtime, as } = await setup();
+    const root = await runtime.spawn(null, GRANTED, named());
+    const child = await runtime.spawn(as(root.id), { workspace: true, internet: true }, "sub");
+    expect(child.grant).toEqual({ spawn: false, workspace: true, internet: true });
+    expect(docker.find(net(child.id))!.state).toBe("running");
+  });
+
+  test.each([
+    ["the proxy can't make the folder", (e: FakeExec) => e.spec.cmd.join(" ").includes("mkdir")],
+    ["the proxy doesn't serve the socket", (e: FakeExec) => e.spec.cmd[0] === "node"],
+    ["the route through tun0 never comes", (e: FakeExec) => e.spec.cmd.join(" ").includes("/proc/net/route")],
+  ])("a start fails as any start does when %s, leaving the agent stopped and no helper or workspace", async (_, failing) => {
+    const { docker, runtime } = await setup();
+    docker.onExec = (e) => (failing(e) ? e.end() : docker.egressExec(e) || e.end());
+    const error = await refused(runtime.spawn(null, GRANTED, named()), 500);
+    expect(error.message).toMatch(/^spawning failed: /);
+    expect([...docker.containers.values()].filter((c) => c.labels["jen.net"] !== undefined || c.labels["jen.workspace"] !== undefined)).toEqual([]);
+  });
+
+  test("a helper that can't be created fails the start, and the start removes what it made", async () => {
+    const { docker, runtime } = await setup();
+    const original = docker.createContainer.bind(docker);
+    vi.spyOn(docker, "createContainer").mockImplementation(async (name, spec) => {
+      if (name.startsWith("jen-net-")) throw new DockerError(500, "no /dev/net/tun");
+      return original(name, spec);
+    });
+    const root = await runtime.spawn(null, { spawn: true, workspace: true }, named());
+    await runtime.stop(null, root.id);
+    const error = await refused(runtime.spawn(null, GRANTED, named()), 500);
+    expect(error.message).toContain("no /dev/net/tun");
+    expect([...docker.containers.values()].filter((c) => c.labels["jen.workspace"] !== undefined || c.labels["jen.net"] !== undefined)).toEqual([]);
+  });
+
+  test("stopping removes the agent, then the helper, then the workspace", async () => {
+    const { docker, runtime } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const calls = record(docker);
+    await runtime.stop(null, id);
+    expect(calls.filter((c) => c.startsWith("removeContainer"))).toEqual([`removeContainer jen-agent-${id}`, `removeContainer ${net(id)}`, `removeContainer ${ws(id)}`]);
+  });
+
+  test("an agent whose process exits for good loses its helper, then its workspace", async () => {
+    const { docker, runtime } = await setup();
+    runtime.watch();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const calls = record(docker);
+    docker.exit(`jen-agent-${id}`, { restart: false });
+    await vi.waitFor(() => expect(docker.find(ws(id))).toBeUndefined());
+    expect(calls.filter((c) => c.startsWith("removeContainer"))).toEqual([`removeContainer ${net(id)}`, `removeContainer ${ws(id)}`]);
+  });
+
+  test("deleting removes the agent's folder in the proxy's volume before its record", async () => {
+    const { docker, runtime } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const calls = record(docker);
+    await runtime.delete(null, id);
+    const rm = calls.indexOf(`exec jen-egress sh -c rm -rf /egress/agents/${id} && echo ok`);
+    expect(rm).toBeGreaterThan(calls.indexOf(`removeContainer ${ws(id)}`));
+    expect(rm).toBeLessThan(calls.indexOf(`removeVolume jen-agent-${id}`));
+    expect(docker.execs.at(-1)!.spec.user).toBe("node");
+  });
+
+  test("deleting an offline agent asks nothing of the proxy", async () => {
+    const { docker, runtime } = await setup();
+    const { id } = await runtime.spawn(null, { workspace: true }, named());
+    await runtime.delete(null, id);
+    expect(docker.execs).toEqual([]);
+  });
+
+  test.each([
+    ["missing", (docker: FakeDocker, id: string) => docker.removeContainer(net(id))],
+    ["stopped", (docker: FakeDocker, id: string) => void (docker.find(net(id))!.state = "exited")],
+    ["older than its workspace, which the engine restarted", (docker: FakeDocker, id: string) => docker.restarted(ws(id))],
+  ])("a helper that's %s is recreated before a command or file call goes on", async (_, breakIt) => {
+    const { docker, runtime, as } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const before = docker.find(net(id))?.id;
+    await breakIt(docker, id);
+    const calls = record(docker);
+    await run(runtime, as(id));
+    expect(calls.indexOf(`createContainer ${net(id)}`)).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf(`createContainer ${net(id)}`)).toBeLessThan(calls.findIndex((c) => c.startsWith(`exec ${ws(id)} bash -c`) && !c.includes("/proc/net/route")));
+    expect(docker.find(net(id))).toMatchObject({ state: "running" });
+    expect(docker.find(net(id))!.id).not.toBe(before);
+    // Whole again, so the next call leaves it.
+    const now = docker.find(net(id))!.id;
+    await runtime.readFile(as(id), "x", new AbortController().signal).catch(() => {});
+    expect(docker.find(net(id))!.id).toBe(now);
+  });
+
+  test("a whole pair is left alone", async () => {
+    const { docker, runtime, as } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    const calls = record(docker);
+    await run(runtime, as(id));
+    expect(calls.some((c) => c.includes(net(id)))).toBe(false);
+  });
+
+  test("two calls that find the pair broken at once recreate the helper once", async () => {
+    const { docker, runtime, as } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    docker.restarted(ws(id));
+    const calls = record(docker);
+    await Promise.all([run(runtime, as(id)), runtime.readFile(as(id), "x", new AbortController().signal).catch(() => {})]);
+    expect(calls.filter((c) => c === `createContainer ${net(id)}`)).toHaveLength(1);
+  });
+
+  test("a repair never follows a stop, and leaves no helper", async () => {
+    const { docker, runtime, as } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    await docker.removeContainer(net(id));
+    const command = run(runtime, as(id));
+    await runtime.stop(null, id);
+    expect(await command).toMatchObject({ status: expect.any(Number) });
+    expect(docker.find(net(id))).toBeUndefined();
+    expect(docker.find(ws(id))).toBeUndefined();
+  });
+
+  test("a repair that fails removes the helper it made, and the call gets 502", async () => {
+    const { docker, runtime, as } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    docker.restarted(ws(id));
+    docker.onExec = (e) => (e.spec.cmd.join(" ").includes("/proc/net/route") ? e.end() : docker.egressExec(e) || e.end());
+    const error = (await run(runtime, as(id))) as RuntimeError;
+    expect(error).toBeInstanceOf(RuntimeError);
+    expect(error.status).toBe(502);
+    expect(error.message).toMatch(/^the workspace's way out couldn't be restored: /);
+    expect(docker.find(net(id))).toBeUndefined();
+  });
+
+  test("startup recreates a running granted workspace's missing helper, and removes helpers of agents that are gone", async () => {
+    const { docker, runtime, self } = await setup();
+    const { id } = await runtime.spawn(null, GRANTED, named());
+    await docker.removeContainer(net(id));
+    docker.add({ name: "jen-net-0123456789ab", labels: { "jen.runtime": "jen", "jen.net": "0123456789ab" } });
+    await new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
+    expect(docker.find(net(id))!.state).toBe("running");
+    expect(docker.find("jen-net-0123456789ab")).toBeUndefined();
+  });
+
+  test("startup removes a helper whose agent stopped, and one whose workspace isn't running", async () => {
+    const { docker, runtime, self } = await setup();
+    const stopped = await runtime.spawn(null, GRANTED, named());
+    const running = await runtime.spawn(null, GRANTED, named());
+    docker.find(`jen-agent-${stopped.id}`)!.state = "exited";
+    docker.find(ws(running.id))!.state = "exited";
+    await new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
+    expect(docker.find(net(stopped.id))).toBeUndefined();
+    expect(docker.find(net(running.id))).toBeUndefined();
+  });
+
+  test("startup removes the folders of agents that don't exist, keeping granted agents' and leaving the record alone", async () => {
+    const { docker, runtime, self } = await setup();
+    const granted = await runtime.spawn(null, GRANTED, named());
+    const stopped = await runtime.spawn(null, GRANTED, named());
+    await runtime.stop(null, stopped.id);
+    await runtime.spawn(null, { workspace: true }, named());
+    docker.execs.length = 0;
+    await new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} }).startup(self.id);
+    const cleanup = docker.execs.find((e) => e.container === "jen-egress" && e.spec.cmd.join(" ").includes("rm -rf"))!;
+    expect(cleanup.spec.user).toBe("node");
+    expect(cleanup.spec.cmd.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(cleanup.spec.cmd[2]).toMatch(/^cd \/egress\/agents && /);
+    expect(cleanup.spec.cmd[2]).not.toContain("log");
+    expect(cleanup.spec.cmd.slice(3).sort()).toEqual(["sh", granted.id, stopped.id].sort());
+  });
+  test.each([
+    ["its network can't be made", (docker: FakeDocker) => vi.spyOn(docker, "createNetwork").mockRejectedValue(new Error("no address pool left"))],
+    ["its execs fail", (docker: FakeDocker) => void (docker.onExec = (e) => e.end())],
+  ])("a proxy that's broken at startup because %s costs offline agents nothing, and a granted start fails", async (_, breakIt) => {
+    const { docker, runtime, self } = await setup();
+    const offline = await runtime.spawn(null, { workspace: true }, named());
+    await runtime.stop(null, offline.id);
+    await docker.removeContainer("jen-egress");
+    docker.networks.delete("jen-out");
+    breakIt(docker);
+    const again = new Runtime({ docker, name: "jen", image: "jen", workspaceImage: "jen-workspace", egressImage: "jen-egress", model, maxDepth: 3, maxAgents: 10, ready: async () => {} });
+    await again.startup(self.id);
+    await again.start(null, offline.id);
+    await expect(again.spawn(null, GRANTED, named())).rejects.toThrow();
   });
 });

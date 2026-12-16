@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
 import { hashTask, promptTask, TASKS, type CheckInput, type Task } from "./tasks.ts";
 
@@ -91,12 +91,38 @@ describe("a prompt task", () => {
   });
 });
 
+describe("the online task", () => {
+  const exec = async () => ({ status: 0, stdout: "" });
+  const agent = (id: string, parent: string, grant: CheckInput["agents"][number]["grant"]) => ({ id, parent, name: id, model: "", grant, items: [] as Item[], exec });
+  const root = agent("r", "owner", { spawn: true, workspace: true, internet: true });
+  const check = (agents: CheckInput["agents"], replies: string[]) => task("online").check!({ agents, replies, seed: "", exec });
+  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      expect(url).toBe("https://registry.npmjs.org/jen-ai/latest");
+      return new Response(JSON.stringify({ name: "jen-ai", version: "0.4.7" }));
+    });
+  });
+
+  test("gives the root spawn, workspace and internet", () => {
+    expect(task("online").grant).toEqual({ spawn: true, workspace: true, internet: true });
+  });
+
+  test("passes when a sub-agent with internet was spawned and a reply names the latest version", async () => {
+    expect(await check([root, agent("s", "r", { workspace: true, internet: true })], ["It's 0.4.7."])).toEqual([]);
+  });
+
+  test("faults a tree whose sub-agents weren't granted internet, and a reply without the version", async () => {
+    expect(await check([root, agent("s", "r", { workspace: true })], ["I couldn't reach it."])).toEqual(["no sub-agent of the root was granted internet", "no reply names the version 0.4.7"]);
+  });
+});
+
 describe("the choose-model task", () => {
   const LUNA = "openai/gpt-6-luna";
   const TERRA = "openai/gpt-6.1-terra";
   const SOL = "openai/gpt-6.2-sol";
   const exec = async () => ({ status: 0, stdout: "" });
-  const agent = (id: string, parent: string, model: string, reply: string) => ({ id, parent, name: id, model, items: [{ type: "message", role: "assistant", text: reply }] as Item[], exec });
+  const agent = (id: string, parent: string, model: string, reply: string) => ({ id, parent, name: id, model, grant: {}, items: [{ type: "message", role: "assistant", text: reply }] as Item[], exec });
   const check = (...subs: ReturnType<typeof agent>[]) => task("choose-model").check!({ agents: [agent("r", "owner", LUNA, "Both are done."), ...subs], replies: ["Both are done."], seed: "", exec });
   const design = "# Sharing one key's rate limit\n\nEach agent takes tokens from a shared bucket...";
 
@@ -263,7 +289,7 @@ describe("the harder tasks' checks", () => {
     expect(line).toBe(`BUILD: ${hash(seed, 12)}`);
     const say = (text: string): Item => ({ type: "message", role: "assistant", text });
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
-    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", grant: {}, items, exec }];
     const asked = [from("owner", steps(seed)[0]!), say("Running it."), from("owner", meanwhile!)];
     const done = [from("job-1", `exited with code 0.\n${line}`), say(`It printed ${line}.`)];
     expect(await check!({ agents: root([...asked, say("391."), ...done]), replies: [`It printed ${line}.`], seed, exec })).toEqual([]);
@@ -280,7 +306,7 @@ describe("the harder tasks' checks", () => {
     const line = `BUILD: ${hash(seed, 12)}`;
     const say = (text: string): Item => ({ type: "message", role: "assistant", text });
     const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
-    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
+    const root = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", grant: {}, items, exec }];
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x" } };
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
@@ -310,8 +336,8 @@ describe("the harder tasks' checks", () => {
     const rootItems = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", "391"), say("It says 391."), from("s", line), say(line)];
     const subItems = [from("", "run it"), { type: "tool_call", id: "c1", name: "run_command", input: {} } as Item, from("", "What's 17 times 23?"), say("391"), from("job-1", line), say(line)];
     const agents = (r: Item[], sub: Item[]): CheckInput["agents"] => [
-      { id: "r", parent: "owner", name: null, model: "", items: r, exec },
-      { id: "s", parent: "r", name: null, model: "", items: sub, exec },
+      { id: "r", parent: "owner", name: null, model: "", grant: {}, items: r, exec },
+      { id: "s", parent: "r", name: null, model: "", grant: {}, items: sub, exec },
     ];
     expect(await check!({ agents: agents(rootItems, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([]);
     // The sub-agent answers only with the build's line.
@@ -332,7 +358,7 @@ describe("the harder tasks' checks", () => {
     writeFileSync(join(home, ".build.log"), "1 start\n2 end\n");
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x", background: true } };
     const started: Item = { type: "tool_result", callId: "c1", output: "Started job-1 in the background." };
-    const agents = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", items, exec }];
+    const agents = (items: Item[]): CheckInput["agents"] => [{ id: "r", parent: "owner", name: null, model: "", grant: {}, items, exec }];
     expect(await check!({ agents: agents([from("owner", "go"), run, started, say("Started."), from("job-1", line), say("It finished.")]), replies: [], seed, exec })).toEqual([]);
     const blocked: Item = { type: "tool_result", callId: "c1", output: line };
     expect(await check!({ agents: agents([from("owner", "go"), run, blocked, say("Done.")]), replies: [], seed, exec })).toEqual(["the first reply came only once the build had ended"]);
@@ -390,9 +416,9 @@ describe("the harder tasks' checks", () => {
     };
     const none = async () => Promise.reject(new Error("docker exec failed: No such container"));
     const tree = (rootItems: Item[], exec: CheckInput["exec"]): CheckInput["agents"] => [
-      { id: "r", parent: "owner", name: null, model: "", items: rootItems, exec: none },
-      { id: "s1", parent: "r", name: null, model: "", items: [], exec },
-      { id: "g1", parent: "s1", name: null, model: "", items: [], exec: none },
+      { id: "r", parent: "owner", name: null, model: "", grant: {}, items: rootItems, exec: none },
+      { id: "s1", parent: "r", name: null, model: "", grant: {}, items: [], exec },
+      { id: "g1", parent: "s1", name: null, model: "", grant: {}, items: [], exec: none },
     ];
     const one = [from("owner", "fix it"), from("s1", "Fixed: slug didn't lowercase.")];
     expect(await check!({ agents: tree(one, workspace(given, 0)), replies: ["It didn't lowercase."], seed: "s", exec: none })).toEqual([]);

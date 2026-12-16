@@ -10,6 +10,16 @@
 // it. It's labelled jen.workspace, not jen.agent, so nothing that reads the
 // tree mistakes it for an agent.
 //
+// A workspace whose agent also has the internet grant keeps no network of its
+// own. Beside it runs a helper, a container sharing only its network
+// namespace, which routes everything but loopback into a TUN device and on,
+// through a socket in the agent's folder of the egress volume, to the egress
+// proxy: one container per runtime, on a network of its own, that connects
+// only to public addresses and records what it carries (src/egress/). A
+// helper joins the namespace its workspace had when it started, so the pair
+// is checked wherever a granted workspace is used, and the helper recreated
+// when the workspace has restarted since.
+//
 // A caller is the owner (null) or an agent, named by its ID and the hash of
 // the token it authenticated with. The owner is every agent's ancestor and has
 // every capability; a root agent's parent is the owner. On the wire the
@@ -43,14 +53,16 @@ import {
 
 export type Caller = { id: string; credential: string } | null;
 
-// What an agent may do: start sub-agents, and run commands in a workspace of
-// its own. Each key is a capability, and a key that's missing means false.
+// What an agent may do: start sub-agents, run commands in a workspace of its
+// own, and have those commands reach the internet, which needs a workspace.
+// Each key is a capability, and a key that's missing means false.
 export interface Grant {
   spawn: boolean;
   workspace: boolean;
+  internet: boolean;
 }
 
-const CAPABILITIES = ["spawn", "workspace"] as const satisfies readonly (keyof Grant)[];
+const CAPABILITIES = ["spawn", "workspace", "internet"] as const satisfies readonly (keyof Grant)[];
 
 export interface Agent {
   id: string;
@@ -86,6 +98,9 @@ export interface RuntimeOptions {
   image: string;
   // The workspace image, run with its default command.
   workspaceImage: string;
+  // The egress image: the proxy, with its default command, and each granted
+  // workspace's helper.
+  egressImage: string;
   // The default model, JEN_MODEL: what a root runs on, and every agent no
   // one chose a model for. The runtime's server holds the key and the
   // endpoint, which no agent is given.
@@ -122,13 +137,26 @@ export class RuntimeError extends Error {
 }
 
 // The owner's grant: every capability.
-const OWNER_GRANT: Grant = { spawn: true, workspace: true };
+const OWNER_GRANT: Grant = { spawn: true, workspace: true, internet: true };
 const MAX_RETRIES = 3;
 // The address agents reach the runtime at, by its alias on their network.
 const RUNTIME_URL = "http://runtime:8080";
 const READY_MS = 30_000;
 // The jen.mode label of a container that only serves reads of a stopped agent.
 const READ_MODE = "read";
+// The egress proxy's container, fixed: the proxy holds no secret and runs as
+// node, bounded, apart from the workspaces whose traffic it carries.
+const EGRESS = { user: "node", capAdd: [], memoryBytes: 512 * 2 ** 20, nanoCpus: 1e9, pids: 256 };
+// A helper processes its workspace's traffic outside the workspace's limits,
+// so it has fixed ones of its own. It runs as root with NET_ADMIN, which
+// reaches only the workspace's namespace.
+const HELPER = { user: "root", capAdd: ["NET_ADMIN"], memoryBytes: 256 * 2 ** 20, nanoCpus: 5e8, pids: 64 };
+// The only resolver a granted workspace names, with no search domain of the
+// host's. Its lookups go out as UDP through the proxy like any datagram.
+const WORKSPACE_DNS = { servers: ["8.8.8.8"], search: ["."] };
+// How long the proxy may take to serve an agent's socket, and a helper to
+// route the workspace through tun0.
+const EGRESS_MS = 5_000;
 // What a root's name may be, so it can follow @ on a command line unquoted.
 export const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 // The most characters a sub-agent's name may hold, once trimmed.
@@ -203,6 +231,10 @@ export class Runtime {
         }
       }
       if (!self.networks.includes(name)) await docker.connectNetwork(name, self.id, ["runtime"]);
+      // The proxy's steps here are best-effort, so a proxy that can't be made
+      // or reached costs offline agents nothing. Each granted start ensures it
+      // again, and fails there.
+      await this.#ensureEgress().catch(() => {});
 
       const { nodes, containers } = await this.#read();
       for (const c of containers) {
@@ -212,13 +244,19 @@ export class Runtime {
       for (const node of nodes.values()) {
         if (node.parent !== null && !nodes.has(node.parent) && nodes.has(node.id)) {
           for (const gone of subtree(nodes, node.id)) {
-            await this.#remove(gone);
+            await this.#remove(gone, { proxy: "best-effort" });
             nodes.delete(gone.id);
           }
         }
       }
       // A workspace is left running only beside its running agent, and kept
-      // only while its agent exists.
+      // only while its agent exists. Its helper goes first.
+      const granted = (node: Node | undefined): node is Node => !!node && running(node) && node.grant.workspace && node.grant.internet;
+      const helpers = [`jen.runtime=${name}`, "jen.net"];
+      for (const c of await docker.listContainers(helpers)) {
+        const node = nodes.get(c.labels["jen.net"]);
+        if (!granted(node) || c.name !== this.#helper(node.id)) await docker.removeContainer(c.id);
+      }
       const workspaces = [`jen.runtime=${name}`, "jen.workspace"];
       for (const c of await docker.listContainers(workspaces)) {
         const node = nodes.get(c.labels["jen.workspace"]);
@@ -227,6 +265,21 @@ export class Runtime {
       for (const v of await docker.listVolumes(workspaces)) {
         if (!nodes.has(v.labels["jen.workspace"])) await docker.removeVolume(v.name);
       }
+      // A running granted workspace gets its helper back if it needs one. A
+      // repair that fails here is left to the workspace's next call.
+      for (const node of nodes.values()) {
+        if (!granted(node)) continue;
+        const workspace = await docker.inspectContainer(this.#workspace(node.id));
+        if (!workspace || workspace.state !== "running") {
+          await docker.removeContainer(this.#helper(node.id));
+          continue;
+        }
+        if (!(await this.#pairWhole(node, workspace))) await this.#runHelper(node).catch(() => {});
+      }
+      // Folders in the proxy's volume of agents that are gone, and nothing
+      // else there: the record stays.
+      const keep = [...nodes.values()].filter((n) => n.grant.internet).map((n) => n.id);
+      await this.#egressExec(["sh", "-c", 'cd /egress/agents && for d in *; do [ -d "$d" ] || continue; k=; for a in "$@"; do [ "$d" = "$a" ] && k=1; done; [ -n "$k" ] || rm -rf -- "$d"; done; echo ok', "sh", ...keep], "the proxy couldn't remove the folders of agents that are gone").catch(() => {});
     });
   }
 
@@ -259,6 +312,8 @@ export class Runtime {
   // of one root name can't both pass.
   spawn(caller: Caller, requested: Partial<Grant>, name?: string, choice: Choice = {}): Promise<Agent> {
     const grant = fullGrant(requested);
+    // The same answer whoever asks, so it comes before the caller's grant.
+    if (grant.internet && !grant.workspace) return Promise.reject(new RuntimeError(400, "internet needs workspace"));
     return this.#serial(async () => {
       const { nodes } = await this.#read();
       const parentId = authorize(nodes, caller);
@@ -630,6 +685,21 @@ export class Runtime {
     const { docker } = this.#o;
     const before = await docker.inspectContainer(container);
     if (!before || before.state !== "running") throw new RuntimeError(409, "the workspace isn't running");
+    if (node.grant.internet && !(await this.#pairWhole(node, before))) {
+      // Repaired in the queue, so two calls don't both recreate the helper,
+      // and only while the workspace is still the one inspected, so a repair
+      // can't follow a stop and leave a helper behind.
+      await this.#serial(async () => {
+        const now = await docker.inspectContainer(container);
+        if (!now || now.id !== before.id || now.state !== "running" || now.startedAt !== before.startedAt) throw new RuntimeError(409, "the workspace isn't running");
+        if (await this.#pairWhole(node, now)) return;
+        try {
+          await this.#runHelper(node);
+        } catch (error) {
+          throw new RuntimeError(502, `the workspace's way out couldn't be restored: ${message(error)}`);
+        }
+      });
+    }
     const stopped = async () => {
       for (const deadline = Date.now() + STOPPED_MS; ; ) {
         const now = await docker.inspectContainer(container).catch(() => undefined);
@@ -749,6 +819,7 @@ export class Runtime {
       // and a reader's exit isn't the agent stopping.
       if (!node || node.container?.id !== details.id || reading(node)) return;
       // The agent counts as stopped now, and so its workspace stops too.
+      if (node.grant.internet) await this.#o.docker.removeContainer(this.#helper(node.id));
       if (node.grant.workspace) await this.#o.docker.removeContainer(this.#workspace(node.id));
       return runningParent(nodes, node);
     });
@@ -818,10 +889,12 @@ export class Runtime {
   }
 
   // Creates and starts a new workspace container for the agent, on its
-  // workspace volume, with the fixed sandbox and no network.
+  // workspace volume, with the fixed sandbox and no network. A granted one
+  // gets the proxy ready for it first, and its helper after.
   async #runWorkspace(node: Node) {
     const { docker, name, workspaceImage } = this.#o;
     const resource = this.#workspace(node.id);
+    if (node.grant.internet) await this.#serveAgent(node);
     await docker.createContainer(resource, {
       image: workspaceImage,
       env: [],
@@ -831,21 +904,155 @@ export class Runtime {
       // A workspace whose first process dies comes back with its files.
       restart: "unless-stopped",
       sandbox: SANDBOX,
+      ...(node.grant.internet ? { dns: WORKSPACE_DNS } : {}),
     });
     await docker.startContainer(resource);
+    if (node.grant.internet) await this.#runHelper(node, false);
   }
 
-  // Removes an agent's container, then its workspace's, keeping both volumes.
+  // Creates the proxy's network, volume and container if any is missing, and
+  // starts the container if it's stopped. It never compares images: jen
+  // replaces a proxy on another image.
+  async #ensureEgress() {
+    const { docker, name, egressImage } = this.#o;
+    const labels = { "jen.runtime": name };
+    const out = `${name}-out`;
+    if (!(await docker.inspectNetwork(out))) {
+      try {
+        await docker.createNetwork(out, labels, { internal: false });
+      } catch (error) {
+        if (!(error instanceof DockerError && error.status === 409)) throw error;
+      }
+    }
+    const egress = this.#egress();
+    await docker.createVolume(egress, labels);
+    let proxy = await docker.inspectContainer(egress);
+    if (!proxy) {
+      try {
+        await docker.createContainer(egress, {
+          image: egressImage,
+          // A fixed list, never the runtime's own.
+          env: [],
+          labels: { ...labels, "jen.egress": "" },
+          volume: { name: egress, path: "/egress" },
+          network: out,
+          restart: "unless-stopped",
+          confined: EGRESS,
+        });
+      } catch (error) {
+        if (!(error instanceof DockerError && error.status === 409)) throw error;
+      }
+      proxy = await docker.inspectContainer(egress);
+    }
+    if (!proxy || !alive(proxy.state)) await docker.startContainer(egress);
+  }
+
+  // Makes sure the proxy serves the agent: its folder, which the helper's
+  // mount needs, and a socket in it that accepts a connection. A socket file
+  // a dead proxy left accepts none.
+  async #serveAgent(node: Node) {
+    await this.#ensureEgress();
+    const socket = `/egress/agents/${node.id}/proxy.sock`;
+    await this.#egressExec(["sh", "-c", `mkdir -p /egress/agents/${node.id} && echo ok`], "the proxy couldn't make the agent's folder");
+    const connect = `const net = require("net"), end = Date.now() + ${EGRESS_MS}; (function t() { const s = net.connect(process.argv[1]); s.on("connect", () => { console.log("ok"); process.exit(0); }); s.on("error", () => (Date.now() > end ? process.exit(1) : setTimeout(t, 100))); })();`;
+    await this.#egressExec(["node", "-e", connect, socket], `the proxy didn't serve the agent within ${EGRESS_MS / 1000} seconds`);
+  }
+
+  // Runs cmd in the proxy as its user, and fails with what unless it prints ok.
+  async #egressExec(cmd: string[], what: string) {
+    if (!(await this.#execOk(this.#egress(), EGRESS.user, cmd, EGRESS_MS + 5_000))) throw new Error(what);
+  }
+
+  // Whether cmd, run in container as user, prints a line "ok" within ms.
+  async #execOk(container: string, user: string, cmd: string[], ms: number): Promise<boolean> {
+    let output = "";
+    const stream = new AbortController();
+    const timer = setTimeout(() => stream.abort(), ms);
+    try {
+      await this.#o.docker.exec(container, { user, workdir: "/", cmd }, {
+        bound: 4096,
+        signal: stream.signal,
+        onOutput: (chunk) => {
+          output += chunk.toString("utf8");
+          if (/^ok$/m.test(output)) stream.abort();
+        },
+      });
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+    return /^ok$/m.test(output);
+  }
+
+  // Creates and starts the agent's helper beside its running workspace, after
+  // removing any left, and waits until the workspace's default route goes
+  // through tun0. One that fails is removed. ensure first makes sure the proxy
+  // serves the agent, which a fresh start has just done.
+  async #runHelper(node: Node, ensure = true) {
+    const { docker, name, egressImage } = this.#o;
+    const helper = this.#helper(node.id);
+    await docker.removeContainer(helper);
+    try {
+      if (ensure) await this.#serveAgent(node);
+      await docker.createContainer(helper, {
+        image: egressImage,
+        cmd: ["node", "/app/egress/helper.ts"],
+        // A fixed list, never the runtime's own.
+        env: [],
+        labels: { "jen.runtime": name, "jen.net": node.id },
+        volume: { name: this.#egress(), path: "/run/jen-egress", subpath: `agents/${node.id}`, readOnly: true },
+        network: `container:${this.#workspace(node.id)}`,
+        devices: ["/dev/net/tun"],
+        // One restarted into a namespace that's gone does nothing useful:
+        // the runtime recreates it instead.
+        restart: "no",
+        confined: HELPER,
+      });
+      await docker.startContainer(helper);
+      // tun2proxy creates tun0 down and unaddressed, so the device alone
+      // isn't enough: the route through it is.
+      const ready = `for i in $(seq ${EGRESS_MS / 100}); do grep -q '^tun0[[:space:]]00000000' /proc/net/route && echo ok && exit 0; sleep 0.1; done; exit 1`;
+      if (!(await this.#execOk(this.#workspace(node.id), SANDBOX.user, ["bash", "-c", ready], EGRESS_MS + 5_000))) {
+        throw new Error(`the workspace's route through its helper wasn't there within ${EGRESS_MS / 1000} seconds`);
+      }
+    } catch (error) {
+      await docker.removeContainer(helper).catch(() => {});
+      throw error;
+    }
+  }
+
+  // Whether the granted workspace, as inspected, has its helper running in
+  // its namespace: one started no earlier than the workspace last did.
+  async #pairWhole(node: Node, workspace: { startedAt: string }): Promise<boolean> {
+    const helper = await this.#o.docker.inspectContainer(this.#helper(node.id));
+    return !!helper && helper.state === "running" && startTime(helper.startedAt) >= startTime(workspace.startedAt);
+  }
+
+  // Removes an agent's container, then its workspace's helper and its
+  // workspace's, keeping every volume.
   async #halt(node: Node) {
     await this.#o.docker.removeContainer(this.#resource(node.id));
+    if (node.grant.internet) await this.#o.docker.removeContainer(this.#helper(node.id));
     if (node.grant.workspace) await this.#o.docker.removeContainer(this.#workspace(node.id));
   }
 
-  // Removes an agent's containers, then its workspace volume, and its own
-  // volume, its record, last. Each step succeeds when there's nothing to
-  // remove, so an interrupted removal can be repeated and still finds the agent.
-  async #remove(node: Node) {
+  // Removes an agent's containers, then its folder in the proxy's volume, its
+  // workspace volume, and its own volume, its record, last. Each step
+  // succeeds when there's nothing to remove, so an interrupted removal can be
+  // repeated and still finds the agent.
+  // At startup the proxy's part is best-effort, as the rest of startup's is:
+  // a folder left behind goes with a later startup's sweep.
+  async #remove(node: Node, { proxy = "required" }: { proxy?: "required" | "best-effort" } = {}) {
     await this.#halt(node);
+    if (node.grant.internet) {
+      const folder = async () => {
+        await this.#ensureEgress();
+        await this.#egressExec(["sh", "-c", `rm -rf /egress/agents/${node.id} && echo ok`], "the proxy couldn't remove the agent's folder");
+      };
+      if (proxy === "best-effort") await folder().catch(() => {});
+      else await folder();
+    }
     if (node.grant.workspace) await this.#o.docker.removeVolume(this.#workspace(node.id));
     await this.#o.docker.removeVolume(this.#resource(node.id));
   }
@@ -921,6 +1128,16 @@ export class Runtime {
   // And its workspace's volume and container share this one.
   #workspace(id: string) {
     return `${this.#o.name}-workspace-${id}`;
+  }
+
+  // A granted workspace's helper.
+  #helper(id: string) {
+    return `${this.#o.name}-net-${id}`;
+  }
+
+  // The egress proxy's volume and container.
+  #egress() {
+    return `${this.#o.name}-egress`;
   }
 
   #serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -1048,7 +1265,7 @@ function subtree(nodes: Map<string, Node>, id: string): Node[] {
 
 // Every capability, with only a true value granting it.
 function fullGrant(grant: Partial<Record<keyof Grant, unknown>>): Grant {
-  return { spawn: grant.spawn === true, workspace: grant.workspace === true };
+  return { spawn: grant.spawn === true, workspace: grant.workspace === true, internet: grant.internet === true };
 }
 
 // A grant stored before a capability existed reads that capability as false.
@@ -1093,6 +1310,13 @@ export function subAgentName(name: string): string | undefined {
   }
   if (chars.every((c) => EMOJI_PART(c.codePointAt(0)!) || /\s/u.test(c))) return undefined;
   return trimmed;
+}
+
+// A container's start time, comparable as text: the engine gives it in
+// nanoseconds with trailing zeros dropped, so the fraction is padded.
+function startTime(startedAt: string): string {
+  const m = /^(.*?)(?:\.(\d+))?Z$/.exec(startedAt);
+  return m ? `${m[1]}.${(m[2] ?? "").padEnd(9, "0")}Z` : startedAt;
 }
 
 function sha256(value: string): string {

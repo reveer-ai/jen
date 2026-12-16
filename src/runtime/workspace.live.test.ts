@@ -1,15 +1,19 @@
 // The boundary of an agent's world, checked from real containers. Starts a
 // stand-in model provider on Docker's default bridge, then a runtime under a
 // runtime name of its own, with a placeholder model and key and the
-// stand-in's address as JEN_BASE_URL, and spawns an agent with the workspace
-// grant. It runs commands as that agent through POST /workspace/commands,
-// reads and writes files through /workspace/files, and probes the agent's own
-// container with docker exec: what it holds, what it reaches, and what its
-// model calls carry to the stand-in. Each test is one probe, so a failure
-// names the one that didn't hold.
+// stand-in's address as JEN_BASE_URL, and spawns two agents with the
+// workspace grant: one offline, and one with internet too. It runs commands
+// as each through POST /workspace/commands, reads and writes files through
+// /workspace/files, and probes the containers with docker exec: what they
+// hold, what they reach, and what the offline agent's model calls carry to
+// the stand-in. The online agent's probes check its way out: the public
+// internet is reached, and everything private is refused by the egress proxy,
+// whose record says so. Each test is one probe, so a failure names the one
+// that didn't hold.
 //
 // It needs Docker and no credentials, so it never skips: without Docker it
-// fails. CI runs it on every push, on a plain Linux kernel.
+// fails. The online probes need the internet. CI runs it on every push, on a
+// plain Linux kernel.
 //
 // Vitest can't interrupt a synchronous child, so each Docker command has its
 // own deadline, and together they fit inside each test's timeout.
@@ -34,9 +38,15 @@ let baseURL = "";
 const owner = { Authorization: `Bearer ${ownerToken}` };
 let base = "";
 let agentId = "";
+// The agent with internet.
+let onlineId = "";
 
 const agentContainer = () => `${name}-agent-${agentId}`;
 const workspace = () => `${name}-workspace-${agentId}`;
+const onlineAgent = () => `${name}-agent-${onlineId}`;
+const onlineWorkspace = () => `${name}-workspace-${onlineId}`;
+const helper = () => `${name}-net-${onlineId}`;
+const proxy = `${name}-egress`;
 
 interface Answer {
   status: number;
@@ -44,12 +54,13 @@ interface Answer {
   seconds: number;
 }
 
-// Runs a command as the agent, with its current token.
-async function run(command: string, timeout?: number): Promise<Answer> {
+// Runs a command as the agent, the offline one unless another's container is
+// named, with its current token.
+async function run(command: string, timeout?: number, agent = agentContainer()): Promise<Answer> {
   const started = Date.now();
   const res = await fetch(`${base}/workspace/commands`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${tokenOf(agentContainer())}` },
+    headers: { Authorization: `Bearer ${tokenOf(agent)}` },
     body: JSON.stringify(timeout === undefined ? { command } : { command, timeout }),
     signal: AbortSignal.timeout(200_000),
   });
@@ -57,17 +68,17 @@ async function run(command: string, timeout?: number): Promise<Answer> {
 }
 
 // Runs a command that must succeed, and returns its output.
-async function output(command: string): Promise<string> {
-  const answer = await run(command);
+async function output(command: string, agent = agentContainer()): Promise<string> {
+  const answer = await run(command, undefined, agent);
   expect(answer, command).toMatchObject({ status: 200, body: { exitCode: 0, timedOut: false } });
   return answer.body.output;
 }
 
 // Reads or writes a file as the agent, with its current token.
-async function file(path: string, body?: Buffer | string): Promise<{ status: number; bytes: Buffer; error?: string }> {
+async function file(path: string, body?: Buffer | string, agent = agentContainer()): Promise<{ status: number; bytes: Buffer; error?: string }> {
   const res = await fetch(`${base}/workspace/files?path=${encodeURIComponent(path)}`, {
     method: body === undefined ? "GET" : "PUT",
-    headers: { Authorization: `Bearer ${tokenOf(agentContainer())}` },
+    headers: { Authorization: `Bearer ${tokenOf(agent)}` },
     body: typeof body === "string" ? body : body && new Uint8Array(body),
     signal: AbortSignal.timeout(60_000),
   });
@@ -78,7 +89,7 @@ async function file(path: string, body?: Buffer | string): Promise<{ status: num
 const call = (path: string, init: RequestInit = {}) => fetch(`${base}${path}`, { ...init, headers: owner, signal: AbortSignal.timeout(120_000) });
 
 beforeAll(async () => {
-  for (const target of ["agent", "runtime", "workspace"]) {
+  for (const target of ["agent", "runtime", "workspace", "egress"]) {
     docker(["build", "--target", target, "-t", `jen-${target}`, join(import.meta.dirname, "../..")], { timeout: 300_000 });
   }
   // The stand-in records each call and answers it as a provider would. It's
@@ -97,9 +108,14 @@ beforeAll(async () => {
   await until(async () => !!(await fetch(base).catch(() => undefined)), "the runtime to serve");
   const res = await call("/agents", { method: "POST", body: JSON.stringify({ grant: { workspace: true }, name: "boundary" }) });
   const agent = await res.json();
-  expect([res.status, agent.grant]).toEqual([201, { spawn: false, workspace: true }]);
+  expect([res.status, agent.grant]).toEqual([201, { spawn: false, workspace: true, internet: false }]);
   agentId = agent.id;
   expect(docker(["container", "inspect", "-f", "{{.State.Status}}", workspace()]).trim()).toBe("running");
+  const online = await call("/agents", { method: "POST", body: JSON.stringify({ grant: { workspace: true, internet: true }, name: "online" }) });
+  const onlineAgent = await online.json();
+  expect([online.status, onlineAgent.grant]).toEqual([201, { spawn: false, workspace: true, internet: true }]);
+  onlineId = onlineAgent.id;
+  for (const container of [onlineWorkspace(), helper(), proxy]) expect(docker(["container", "inspect", "-f", "{{.State.Status}}", container]).trim(), container).toBe("running");
 }, 900_000);
 
 afterAll(() => {
@@ -109,7 +125,7 @@ afterAll(() => {
   quiet(["rm", "-f", `${name}-runtime`, provider, hostListener, ...containers]);
   const volumes = quiet(["volume", "ls", "-q", "--filter", `label=jen.runtime=${name}`]).stdout.split("\n").filter(Boolean);
   if (volumes.length > 0) quiet(["volume", "rm", ...volumes]);
-  quiet(["network", "rm", name]);
+  quiet(["network", "rm", name, `${name}-out`]);
 }, 120_000);
 
 describe("a workspace can't reach jen", () => {
@@ -475,6 +491,197 @@ describe("files", () => {
   });
 });
 
+describe("an agent with internet reaches the public internet and nothing private", () => {
+  test("it fetches a public page over HTTPS and HTTP, and resolves a name through public DNS", async () => {
+    expect(await output("curl -sS -m 20 -o /dev/null -w '%{http_code}\\n' https://example.com; curl -sS -m 20 -o /dev/null -w '%{http_code}\\n' http://example.com", onlineAgent())).toBe("200\n200\n");
+    expect(await output("getent ahostsv4 example.com | head -n 1", onlineAgent())).toMatch(/^\d+\.\d+\.\d+\.\d+\s+STREAM example\.com/);
+  }, 60_000);
+
+  test("ssh reaches GitHub on port 22, checking its host key against the image's known hosts", async () => {
+    const answer = await run("ssh -o BatchMode=yes -o ConnectTimeout=20 -T git@github.com", undefined, onlineAgent());
+    expect(answer.status).toBe(200);
+    expect(answer.body.exitCode).toBe(255);
+    expect(answer.body.output).toMatch(/Permission denied \(publickey\)/);
+    expect(answer.body.output).not.toMatch(/Host key verification failed|REMOTE HOST IDENTIFICATION/);
+  }, 60_000);
+
+  test("an NTP query to pool.ntp.org gets an answer", async () => {
+    const script = [
+      "python3 - <<'EOF'",
+      "import socket",
+      "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)",
+      "s.settimeout(5)",
+      "for _ in range(3):",
+      "    try:",
+      "        s.sendto(b'\\x1b' + bytes(47), ('pool.ntp.org', 123))",
+      "        data, _ = s.recvfrom(512)",
+      "        print('answered', len(data))",
+      "        break",
+      "    except OSError:",
+      "        pass",
+      "else:",
+      "    print('no answer')",
+      "EOF",
+    ].join("\n");
+    expect(await output(script, onlineAgent())).toBe("answered 48\n");
+  }, 60_000);
+
+  test("TCP to jen's containers, the engine's host and private addresses gets no byte back, and the proxy records each refused", async () => {
+    const ip = (container: string) => docker(["container", "inspect", "-f", `{{(index .NetworkSettings.Networks "${name}").IPAddress}}`, container]).trim();
+    const host = hostAddresses().filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a) && !a.startsWith("127."));
+    expect(host.length).toBeGreaterThan(0);
+    const gateway = hostGateway();
+    const targets: [string, number][] = [
+      [ip(`${name}-runtime`), 8080],
+      [ip(onlineAgent()), 8080],
+      [ip(agentContainer()), 8080],
+      ...[...host, gateway].map((a): [string, number] => [a, hostPort]),
+      ["169.254.169.254", 80],
+      ["10.0.0.1", 80],
+    ];
+    const heard = hostConnections();
+    const answered = await inOnline(`
+      // The control: a public server answers.
+      const control = await answers("example.com", 80);
+      const targets = ${JSON.stringify(targets)};
+      const results = await Promise.all(targets.map(([a, p]) => answers(a, p)));
+      return { control, answered: targets.filter((t, i) => results[i]) };
+    `);
+    expect(answered).toEqual({ control: true, answered: [] });
+    expect(hostConnections()).toBe(heard);
+    await until(() => targets.every(([a, p]) => refused("tcp", a, p)), "the proxy to record each refusal");
+  }, 120_000);
+
+  test("UDP to the host's default gateway gets no answer, and the proxy records it refused", async () => {
+    const gateway = hostGateway();
+    const script = [
+      "python3 - <<'EOF'",
+      "import socket",
+      "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)",
+      "s.settimeout(5)",
+      "try:",
+      `    s.sendto(b'\\x1b' + bytes(47), ('${gateway}', 123))`,
+      "    s.recvfrom(512)",
+      "    print('answered')",
+      "except OSError:",
+      "    print('no answer')",
+      "EOF",
+    ].join("\n");
+    expect(await output(script, onlineAgent())).toBe("no answer\n");
+    await until(() => refused("udp", gateway, 123), "the proxy to record the refusal");
+  }, 60_000);
+
+  test("a SOCKS5 CONNECT to a private address sent straight to the helper's forwarder is refused", async () => {
+    const script = [
+      "python3 - <<'EOF'",
+      "import socket",
+      "s = socket.create_connection(('127.0.0.1', 1080), timeout=10)",
+      "s.sendall(bytes([5, 1, 0]))",
+      "print(s.recv(2).hex())",
+      "s.sendall(bytes([5, 1, 0, 1, 10, 0, 0, 1, 0, 80]))",
+      "print(s.recv(10)[:2].hex())",
+      "EOF",
+    ].join("\n");
+    // No authentication, then 0x02: not allowed by the ruleset.
+    expect(await output(script, onlineAgent())).toBe("0500\n0502\n");
+  }, 60_000);
+
+  test("as agent, a command can't take tun0 down, readdress it or change a route, and sees nothing of the helper", async () => {
+    const script = [
+      "python3 - <<'EOF'",
+      "import errno, fcntl, socket, struct",
+      "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)",
+      "def attempt(request, arg):",
+      "    try:",
+      "        fcntl.ioctl(s, request, arg)",
+      "        return 'done'",
+      "    except OSError as e:",
+      "        return errno.errorcode[e.errno]",
+      "inet = lambda a: struct.pack('HH4s8x', socket.AF_INET, 0, socket.inet_aton(a))",
+      // SIOCSIFFLAGS with no flags, SIOCSIFADDR, and SIOCDELRT of the default route.
+      "print(attempt(0x8914, struct.pack('16sH22x', b'tun0', 0)))",
+      "print(attempt(0x8916, struct.pack('16s', b'tun0') + inet('10.9.9.9') + bytes(8)))",
+      "print(attempt(0x890C, struct.pack('@L16s16s16sHhLPhPLLH', 0, inet('0.0.0.0'), inet('0.0.0.0'), inet('0.0.0.0'), 1, 0, 0, 0, 0, 0, 0, 0, 0)))",
+      "EOF",
+      "grep -c '^tun0[[:space:]]00000000' /proc/net/route",
+      "echo $(( $(cat /sys/class/net/tun0/flags) & 1 ))",
+      "test -e /dev/net/tun && echo 'has /dev/net/tun'",
+      "ps -eo args | grep -c '[t]un2proxy\\|[h]elper'",
+      "true",
+    ].join("\n");
+    expect(await output(script, onlineAgent())).toBe("EPERM\nEPERM\nEPERM\n1\n1\n0\n");
+  }, 60_000);
+
+  test("no JEN_* variable, key or token in the workspace's, the helper's or the proxy's processes, nor the helper's or the proxy's configuration", async () => {
+    const secrets = ["JEN_", placeholderKey, ownerToken, tokenOf(onlineAgent()), tokenOf(agentContainer())];
+    const environs = "env; for f in /proc/[0-9]*/environ; do tr '\\0' '\\n' < \"$f\" 2>/dev/null; done; true";
+    // Each as the user its processes run as, so their environments can be read.
+    const seen = {
+      workspace: await output(environs, onlineAgent()),
+      helper: docker(["exec", helper(), "sh", "-c", environs]),
+      proxy: docker(["exec", proxy, "sh", "-c", environs]),
+      "helper's configuration": docker(["container", "inspect", "-f", "{{json .Config}}", helper()]),
+      "proxy's configuration": docker(["container", "inspect", "-f", "{{json .Config}}", proxy]),
+    };
+    for (const [where, text] of Object.entries(seen)) {
+      // The control: there's an environment to look in.
+      expect(text, where).toContain("PATH=");
+      for (const secret of secrets) expect(text, `${secret} in the ${where}`).not.toContain(secret);
+    }
+  }, 60_000);
+
+  test("socket(AF_VSOCK) is refused in both workspaces, and under the helper's and the proxy's settings", async () => {
+    // The socket alone, never a connection, which fails with nothing
+    // listening even where the socket opens. EPERM is the seccomp profile's
+    // refusal: a kernel without vsock answers EAFNOSUPPORT.
+    const script = "import errno, socket\ntry:\n    socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n    print('opened')\nexcept OSError as e:\n    print(errno.errorcode[e.errno])\n";
+    for (const agent of [onlineAgent(), agentContainer()]) expect(await output(`python3 - <<'EOF'\n${script}EOF`, agent), agent).toBe("EPERM\n");
+    // The egress image has no Python, so the workspace's runs with each one's settings.
+    const settings = {
+      helper: ["--network", `container:${onlineWorkspace()}`, "--user", "root", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--security-opt", "no-new-privileges"],
+      // node's uid in the egress image.
+      proxy: ["--network", `${name}-out`, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"],
+    };
+    for (const [whose, args] of Object.entries(settings)) {
+      expect(docker(["run", "--rm", ...args, "--entrypoint", "python3", "jen-workspace", "-c", script], { timeout: 60_000 }), whose).toBe("EPERM\n");
+    }
+  }, 120_000);
+
+  test("the proxy's record holds the fetch of example.com and a DNS line naming it", async () => {
+    const address = (await output("curl -sS -m 20 -o /dev/null -w '%{remote_ip}' https://example.com", onlineAgent())).trim();
+    await until(() => {
+      const lines = record();
+      return lines.some((l) => l.proto === "tcp" && l.address === address && l.port === 443 && l.verdict === "allowed") && lines.some((l) => l.dns === "example.com");
+    }, "the proxy to record the fetch and its lookup");
+  }, 60_000);
+
+  test("the offline workspace has no tun0 and no helper, and gets no answer to a DNS query to 8.8.8.8", async () => {
+    expect(await output("grep -c tun0 /proc/net/dev; true")).toBe("0\n");
+    expect(exists("container", `${name}-net-${agentId}`)).toBe(false);
+    const script = [
+      "python3 - <<'EOF'",
+      "import socket",
+      "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)",
+      "s.settimeout(5)",
+      // A query for example.com's A record.
+      "query = bytes.fromhex('123401000001000000000000076578616d706c6503636f6d0000010001')",
+      "try:",
+      "    s.sendto(query, ('8.8.8.8', 53))",
+      "    s.recvfrom(512)",
+      "    print('answered')",
+      "except OSError:",
+      "    print('no answer')",
+      "EOF",
+    ].join("\n");
+    expect(await output(script)).toBe("no answer\n");
+  }, 60_000);
+
+  test("after docker restart of its workspace, its next command reaches the internet", async () => {
+    docker(["restart", onlineWorkspace()], { timeout: 60_000 });
+    expect(await output("curl -sS -m 20 -o /dev/null -w '%{http_code}' https://example.com", onlineAgent())).toBe("200");
+  }, 120_000);
+});
+
 describe("the workspace follows its agent", () => {
   test("files survive a stop and a start, and the background server doesn't", async () => {
     await output("echo kept > ~/kept.txt");
@@ -533,18 +740,30 @@ process.getBuiltinModule("node:http").createServer((req, res) => {
 }).listen(8080);
 `;
 
-// A listener on the engine's host network, on every interface.
-const HOST_LISTENER = `process.getBuiltinModule("node:net").createServer((socket) => socket.end("host\\n")).listen(Number(process.env.PORT));`;
+// A listener on the engine's host network, on every interface, which logs
+// each connection. A probe hangs up at once, so a write to it can fail, which
+// mustn't end the listener.
+const HOST_LISTENER = `process.getBuiltinModule("node:net").createServer((socket) => (console.log("connection from " + socket.remoteAddress), socket.on("error", () => {}).end("host\\n"))).listen(Number(process.env.PORT));`;
 
 // What a probe has besides its own code: connects(host, port), true once a
-// TCP connection opens within 3 seconds, and callModel(body), the status of a
-// model call to the runtime with the container's own token.
+// TCP connection opens within 3 seconds; answers(host, port), true once a
+// byte comes back to an HTTP request within 5 seconds, since in a workspace
+// with internet tun2proxy opens every connection itself, refused or not; and
+// callModel(body), the status of a model call to the runtime with the
+// container's own token.
 const PRELUDE = `
 const net = process.getBuiltinModule("node:net");
 const connects = (host, port) => new Promise((resolve) => {
   const socket = net.connect({ host, port, timeout: 3000 });
   const done = (reached) => (socket.destroy(), resolve(reached));
   socket.on("connect", () => done(true)).on("timeout", () => done(false)).on("error", () => done(false));
+});
+const answers = (host, port) => new Promise((resolve) => {
+  const socket = net.connect({ host, port });
+  const timer = setTimeout(() => done(false), 5000);
+  const done = (answered) => (clearTimeout(timer), socket.destroy(), resolve(answered));
+  socket.on("connect", () => socket.write("GET / HTTP/1.0\\r\\nHost: " + host + "\\r\\n\\r\\n"));
+  socket.on("data", () => done(true)).on("close", () => done(false)).on("error", () => done(false));
 });
 const callModel = async (body) => {
   const res = await fetch(process.env.JEN_RUNTIME_URL + "/model/responses", {
@@ -567,6 +786,36 @@ function runIn(container: string, body: string): any {
 }
 
 const inAgent = (body: string) => runIn(agentContainer(), body);
+
+// Runs a probe's body in the online agent's workspace, as agent, through a
+// command, and returns what it returns.
+async function inOnline(body: string): Promise<any> {
+  const script = `${PRELUDE}\nconsole.log(JSON.stringify(await (async () => {${body}})()));`;
+  expect((await file("probe.mjs", script, onlineAgent())).status).toBe(204);
+  return JSON.parse((await output("node probe.mjs", onlineAgent())).trim().split("\n").at(-1)!);
+}
+
+// The online agent's lines in the proxy's record.
+function record(): Record<string, any>[] {
+  return docker(["exec", proxy, "cat", "/egress/log/connections.jsonl"])
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((l) => l.agent === onlineId);
+}
+
+// Whether the record shows a connection to address and port refused.
+const refused = (proto: string, address: string, port: number) => record().some((l) => l.proto === proto && l.address === address && l.port === port && l.verdict === "refused");
+
+// How many connections the host listener has had.
+const hostConnections = () => docker(["logs", hostListener]).split("\n").filter((l) => l.startsWith("connection from")).length;
+
+// The engine's host's default gateway, read from its routes.
+function hostGateway(): string {
+  const line = docker(["exec", hostListener, "cat", "/proc/net/route"]).split("\n").find((l) => l.split(/\s+/)[1] === "00000000")!;
+  const hex = line.split(/\s+/)[2]!;
+  return [3, 2, 1, 0].map((i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16)).join(".");
+}
 
 // A request in the agent adapter's shape, naming a model of its own.
 const modelCall = () => ({

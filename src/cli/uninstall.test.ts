@@ -42,8 +42,8 @@ function stubNpm(root: string) {
   return { calls, npm };
 }
 
-// jen with two roots, a sub-agent and a workspace, the runtime, its network
-// and the settings.
+// jen with two roots, a sub-agent and a workspace, the runtime, its network,
+// the egress proxy and the settings.
 async function populated(answers: string[]) {
   const h = await harness({ answers });
   close = () => h.api.close();
@@ -55,7 +55,11 @@ async function populated(answers: string[]) {
   }
   docker.add({ name: "jen-workspace-home", labels: { "jen.runtime": "jen", "jen.workspace": "home" }, volumes: ["jen-workspace-home"] });
   docker.volumes_.set("jen-workspace-home", { labels: { "jen.runtime": "jen", "jen.workspace": "home" }, files: new Map() });
+  // The egress proxy, its volume and its own network.
+  docker.add({ name: "jen-egress", labels: { "jen.runtime": "jen", "jen.egress": "" }, volumes: ["jen-egress"] });
+  docker.volumes_.set("jen-egress", { labels: { "jen.runtime": "jen" }, files: new Map() });
   docker.networks.add("jen");
+  docker.networks.add("jen-out");
   // Someone else's, which stays.
   docker.add({ name: "postgres", labels: {}, volumes: ["pgdata"] });
   docker.volumes_.set("pgdata", { labels: {}, files: new Map() });
@@ -73,7 +77,7 @@ test("on y, every container, volume and network of jen's goes, with the settings
   expect([...docker.volumes_.keys()]).toEqual(["pgdata"]);
   expect(docker.networks.size).toBe(0);
   expect([...docker.images.keys()]).toEqual(["postgres"]);
-  expect(out[0]).toBe("removed 3 agents with their conversations and files, the runtime, the settings and the images jen-runtime, jen-agent, jen-workspace.");
+  expect(out[0]).toBe("removed 3 agents with their conversations and files, the runtime, the settings and the images jen-runtime, jen-agent, jen-workspace, jen-egress.");
 });
 
 test("the runtime is removed before any agent", async () => {
@@ -137,7 +141,7 @@ test("every version of the registry's images goes, with an earlier version's, an
   const h = await harness({ answers: ["y"], version: "0.1.1" });
   close = () => h.api.close();
   const { docker, ctx, out } = h;
-  for (const image of ["runtime:0.1.1", "agent:0.1.1", "workspace:0.1.1", "agent:0.1.0", "workspace:0.1.0"]) docker.build(`ghcr.io/reveer-ai/jen-${image}`);
+  for (const image of ["runtime:0.1.1", "agent:0.1.1", "workspace:0.1.1", "egress:0.1.1", "agent:0.1.0", "workspace:0.1.0", "egress:0.1.0"]) docker.build(`ghcr.io/reveer-ai/jen-${image}`);
   docker.build("ghcr.io/reveer-ai/jen-other:0.1.0");
   docker.build("postgres");
   expect(await uninstall(ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
@@ -146,10 +150,10 @@ test("every version of the registry's images goes, with an earlier version's, an
 });
 
 test("images the environment names are removed by those names, leaving the registry's", async () => {
-  const h = await harness({ answers: ["y"], version: "0.1.1", env: { JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t" } });
+  const h = await harness({ answers: ["y"], version: "0.1.1", env: { JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t", JEN_EGRESS_IMAGE: "e:t" } });
   close = () => h.api.close();
   const { docker, ctx } = h;
-  for (const image of ["r:t", "a:t", "w:t", "ghcr.io/reveer-ai/jen-agent:0.1.1"]) docker.build(image);
+  for (const image of ["r:t", "a:t", "w:t", "e:t", "ghcr.io/reveer-ai/jen-agent:0.1.1"]) docker.build(image);
   expect(await uninstall(ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
   expect([...docker.images.keys()]).toEqual(["ghcr.io/reveer-ai/jen-agent:0.1.1"]);
 });

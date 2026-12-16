@@ -1,10 +1,15 @@
 // An in-memory Docker engine for tests. It keeps the engine's rules the
 // runtime depends on: names are unique, a volume in use can't be removed,
 // removal of something absent succeeds, a container's network must exist
-// unless it's "none", an exec runs only in a running container, and removing
+// unless it's "none", one sharing another's network namespace starts only
+// while that one runs, an exec runs only in a running container, and removing
 // a container ends its execs' streams. It runs no container and enforces no
-// network, mount or limit: the runtime's and boundary live checks
-// (runtime.live.test.ts, workspace.live.test.ts) run the real engine.
+// network, mount or limit, and by default an exec does nothing. Two kinds
+// print ok, as the runtime's checks do when they pass: any exec in the egress
+// proxy's container (labelled jen.egress), and a check of /proc/net/route in
+// a container whose network a running container shares, as a helper's would
+// be routed. The runtime's and boundary live checks (runtime.live.test.ts,
+// workspace.live.test.ts) run the real engine, the proxy and the helper.
 
 import { randomBytes } from "node:crypto";
 import { DockerError, type Container, type ContainerDetails, type ContainerSpec, type Docker, type ExecEnd, type ExecRead, type ExecSpec, type Volume } from "./docker.ts";
@@ -34,12 +39,27 @@ export interface FakeContainer extends ContainerDetails {
 export class FakeDocker implements Docker {
   readonly volumes = new Map<string, Volume>();
   readonly containers = new Map<string, FakeContainer>();
-  readonly networks = new Map<string, { name: string; labels: Record<string, string>; aliases: Map<string, string[]> }>();
+  readonly networks = new Map<string, { name: string; labels: Record<string, string>; internal: boolean; aliases: Map<string, string[]> }>();
   readonly #watches = new Set<{ labels: string[]; onExit: (id: string) => void }>();
   // Every exec, in the order they started.
   readonly execs: FakeExec[] = [];
-  // Drives each exec as it starts. By default an exec writes nothing and ends.
-  onExec: (exec: FakeExec) => void = (exec) => exec.end();
+  // Drives each exec as it starts. By default an exec writes nothing and
+  // ends, but the egress checks write ok first.
+  onExec: (exec: FakeExec) => void = (exec) => this.egressExec(exec) || exec.end();
+
+  // Answers an exec in the egress proxy's container, or a route check in a
+  // workspace with a running helper, with ok, and says whether it was one, for
+  // a test's own onExec to call first.
+  egressExec(exec: FakeExec): boolean {
+    const proxy = this.find(exec.container)?.labels["jen.egress"] !== undefined;
+    const routed =
+      exec.spec.cmd.join(" ").includes("/proc/net/route") &&
+      [...this.containers.values()].some((c) => c.state === "running" && c.spec?.network === `container:${exec.container}`);
+    if (!proxy && !routed) return false;
+    exec.write("ok\n");
+    exec.end();
+    return true;
+  }
 
   // Ends a container's process, as a crash does. With restart, the engine
   // restarts it; without, it's left exited, as when its restarts run out.
@@ -75,7 +95,9 @@ export class FakeDocker implements Docker {
 
   async createContainer(name: string, spec: ContainerSpec) {
     if (this.find(name)) throw new DockerError(409, `the container name "/${name}" is already in use`);
-    if (spec.network !== "none" && !this.networks.has(spec.network)) throw new DockerError(404, `network ${spec.network} not found`);
+    if (spec.network.startsWith("container:")) {
+      if (!this.find(spec.network.slice("container:".length))) throw new DockerError(404, `No such container: ${spec.network.slice("container:".length)}`);
+    } else if (spec.network !== "none" && !this.networks.has(spec.network)) throw new DockerError(404, `network ${spec.network} not found`);
     // The engine creates a missing volume, with no labels.
     this.#ensureVolume(spec.volume.name, {});
     const created = this.add({ name, state: "created", labels: { ...spec.labels }, env: [...spec.env], networks: [spec.network], spec: structuredClone(spec), volume: spec.volume.name });
@@ -83,6 +105,11 @@ export class FakeDocker implements Docker {
   }
   async startContainer(nameOrId: string) {
     const c = this.#get(nameOrId);
+    const network = c.spec?.network ?? "";
+    if (network.startsWith("container:")) {
+      const shared = this.find(network.slice("container:".length));
+      if (!shared || shared.state !== "running") throw new DockerError(409, `cannot join network namespace of a non running container`);
+    }
     c.state = "running";
     c.startedAt = started();
   }
@@ -147,9 +174,9 @@ export class FakeDocker implements Docker {
     });
   }
 
-  async createNetwork(name: string, labels: Record<string, string>) {
+  async createNetwork(name: string, labels: Record<string, string>, { internal } = { internal: true }) {
     if (this.networks.has(name)) throw new DockerError(409, `network with name ${name} already exists`);
-    this.networks.set(name, { name, labels: { ...labels }, aliases: new Map() });
+    this.networks.set(name, { name, labels: { ...labels }, internal, aliases: new Map() });
   }
   async inspectNetwork(name: string) {
     return this.networks.has(name) ? { name } : undefined;

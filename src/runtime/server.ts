@@ -155,7 +155,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
     } catch {
       return json(res, 400, { error: "the body is not JSON" });
     }
-    if (!isGrant(grant)) return json(res, 400, { error: 'grant must be an object of "spawn" and "workspace", each a boolean, such as {"spawn": true}' });
+    if (!isGrant(grant)) return json(res, 400, { error: 'grant must be an object of "spawn", "workspace" and "internet", each a boolean, such as {"spawn": true}' });
     if (name !== undefined && typeof name !== "string") return json(res, 400, { error: "name must be a string" });
     if (model !== undefined && typeof model !== "string") return json(res, 400, { error: "model must be a string" });
     if (models !== undefined && !(Array.isArray(models) && models.every((m) => typeof m === "string"))) return json(res, 400, { error: "models must be a list of model IDs" });
@@ -413,7 +413,7 @@ export function createRuntimeServer({ runtime, ownerToken, model, fetch = global
 // nothing unchecked is stored as a grant.
 function isGrant(value: unknown): value is Partial<Grant> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace") && typeof granted === "boolean");
+  return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace" || key === "internet") && typeof granted === "boolean");
 }
 
 // Hashing both sides gives them equal lengths for timingSafeEqual.

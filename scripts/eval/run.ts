@@ -19,7 +19,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import type { Item } from "../../src/agent/model/port.ts";
 import { replies as repliesIn } from "../../src/agent/model/replies.ts";
-import type { CheckInput, Task } from "./tasks.ts";
+import type { CheckInput, Grant, Task } from "./tasks.ts";
 
 export const QUIET_MS = 30_000;
 export const LIMIT_MS = 360_000;
@@ -232,8 +232,8 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
   const limitMs = task.limitMs ?? LIMIT_MS;
   const events: Event[] = [];
   const parents = new Map<string, string | null>();
-  // Each agent's name and model, as the runtime last described it.
-  const described = new Map<string, { name: string | null; model: string }>();
+  // Each agent's name, model and grant, as the runtime last described it.
+  const described = new Map<string, { name: string | null; model: string; grant: Grant }>();
   const watching = new Map<string, AbortController>();
   // The last event ID seen on each agent's stream, so a stream that ends and
   // is opened again resumes rather than repeating.
@@ -293,13 +293,13 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
   };
   // The root's tree, with a stream open on each running agent in it.
   const tree = async () => {
-    const all = (await api.request("GET", "/agents", undefined, signal)) as { id: string; parent: string | null; name?: string | null; model?: string; state: string }[];
+    const all = (await api.request("GET", "/agents", undefined, signal)) as { id: string; parent: string | null; name?: string | null; model?: string; grant?: Grant; state: string }[];
     // An agent deleted since isn't listed, and has no state.
     states.clear();
     for (const agent of all) {
       parents.set(agent.id, agent.parent);
       states.set(agent.id, agent.state);
-      described.set(agent.id, { name: agent.name ?? null, model: agent.model ?? "" });
+      described.set(agent.id, { name: agent.name ?? null, model: agent.model ?? "", grant: agent.grant ?? {} });
     }
     const mine = new Set([root!]);
     for (let grew = true; grew; ) {
@@ -379,6 +379,7 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
         parent: id === root ? "owner" : (parents.get(id) ?? "owner"),
         name: described.get(id)?.name ?? null,
         model: described.get(id)?.model ?? "",
+        grant: described.get(id)?.grant ?? {},
         items: itemsOf(events, id),
         exec: (argv: string[], stdin?: string) => exec(`${runtime}-workspace-${id}`, argv, stdin),
       }));

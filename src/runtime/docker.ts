@@ -45,15 +45,34 @@ export interface ContainerSpec {
   image: string;
   env: string[];
   labels: Record<string, string>;
-  // Mounted at its path inside the container.
-  volume: { name: string; path: string };
-  // A network's name, or "none" for loopback alone.
+  // Mounted at its path inside the container: the whole volume, or only its
+  // folder at subpath, and read-only when readOnly is set.
+  volume: { name: string; path: string; subpath?: string; readOnly?: boolean };
+  // A network's name, "none" for loopback alone, or "container:<name>" to
+  // share that container's network namespace and nothing else of it.
   network: string;
-  // Restart on failure at most maxRetries times, or "unless-stopped" to
-  // restart whenever the process exits, until the container is removed.
-  restart: { maxRetries: number } | "unless-stopped";
+  // Restart on failure at most maxRetries times, "unless-stopped" to restart
+  // whenever the process exits, until the container is removed, or "no".
+  restart: { maxRetries: number } | "unless-stopped" | "no";
+  // Replaces the image's command.
+  cmd?: string[];
+  // Devices from the engine's host, each at the same path inside.
+  devices?: string[];
+  // The resolvers and search domains the container's resolv.conf names.
+  dns?: { servers: string[]; search: string[] };
   // When set, the container runs unprivileged and bounded.
   sandbox?: Sandbox;
+  // When set, the container runs as user, with every capability dropped but
+  // capAdd, no-new-privileges, a root filesystem it can't write, and limits.
+  confined?: Confinement;
+}
+
+export interface Confinement {
+  user: string;
+  capAdd: string[];
+  memoryBytes: number;
+  nanoCpus: number;
+  pids: number;
 }
 
 // A container that runs as user with every capability dropped,
@@ -115,8 +134,9 @@ export interface Docker {
 
   // Creates the agents' network: an internal bridge, with no IPv6 and no
   // gateway address on the host, so a container on it reaches only the
-  // others there.
-  createNetwork(name: string, labels: Record<string, string>): Promise<void>;
+  // others there. With internal false, a plain bridge with no IPv6, whose
+  // containers reach out through the host.
+  createNetwork(name: string, labels: Record<string, string>, options?: { internal: boolean }): Promise<void>;
   // Undefined when the network doesn't exist.
   inspectNetwork(name: string): Promise<{ name: string } | undefined>;
   connectNetwork(network: string, container: string, aliases: string[]): Promise<void>;
@@ -190,11 +210,25 @@ export function createDocker(socketPath = "/var/run/docker.sock"): Docker {
         Env: spec.env,
         Labels: spec.labels,
         ...(spec.sandbox ? { User: spec.sandbox.user } : {}),
+        ...(spec.confined ? { User: spec.confined.user } : {}),
+        ...(spec.cmd ? { Cmd: spec.cmd } : {}),
         HostConfig: {
-          Mounts: [{ Type: "volume", Source: spec.volume.name, Target: spec.volume.path }],
+          Mounts: [
+            {
+              Type: "volume",
+              Source: spec.volume.name,
+              Target: spec.volume.path,
+              ...(spec.volume.readOnly ? { ReadOnly: true } : {}),
+              ...(spec.volume.subpath === undefined ? {} : { VolumeOptions: { Subpath: spec.volume.subpath } }),
+            },
+          ],
           NetworkMode: spec.network,
-          RestartPolicy: spec.restart === "unless-stopped" ? { Name: "unless-stopped" } : { Name: "on-failure", MaximumRetryCount: spec.restart.maxRetries },
+          RestartPolicy:
+            spec.restart === "unless-stopped" ? { Name: "unless-stopped" } : spec.restart === "no" ? { Name: "no" } : { Name: "on-failure", MaximumRetryCount: spec.restart.maxRetries },
+          ...(spec.devices ? { Devices: spec.devices.map((d) => ({ PathOnHost: d, PathInContainer: d, CgroupPermissions: "rwm" })) } : {}),
+          ...(spec.dns ? { Dns: spec.dns.servers, DnsSearch: spec.dns.search } : {}),
           ...(spec.sandbox ? sandboxed(spec.sandbox) : {}),
+          ...(spec.confined ? confined(spec.confined) : {}),
         },
       });
       return body.Id;
@@ -238,13 +272,13 @@ export function createDocker(socketPath = "/var/run/docker.sock"): Docker {
     // later, gives the bridge no address, and that listener was unreachable.
     // IPv6 is off so no second address family needs closing. Docker can't
     // change these on an existing network.
-    async createNetwork(name, labels) {
+    async createNetwork(name, labels, { internal } = { internal: true }) {
       await call("POST", "/networks/create", {
         Name: name,
         Driver: "bridge",
-        Internal: true,
+        Internal: internal,
         EnableIPv6: false,
-        Options: { "com.docker.network.bridge.gateway_mode_ipv4": "isolated" },
+        ...(internal ? { Options: { "com.docker.network.bridge.gateway_mode_ipv4": "isolated" } } : {}),
         Labels: labels,
       });
     },
@@ -391,6 +425,20 @@ function sandboxed(sandbox: Sandbox) {
     PidsLimit: sandbox.pids,
     Memory: sandbox.memoryBytes,
     NanoCpus: sandbox.nanoCpus,
+  };
+}
+
+// The engine's settings for a confined container, one that isn't a
+// workspace: the egress proxy, or a workspace's helper.
+function confined(c: Confinement) {
+  return {
+    CapDrop: ["ALL"],
+    ...(c.capAdd.length ? { CapAdd: c.capAdd } : {}),
+    SecurityOpt: ["no-new-privileges"],
+    ReadonlyRootfs: true,
+    PidsLimit: c.pids,
+    Memory: c.memoryBytes,
+    NanoCpus: c.nanoCpus,
   };
 }
 

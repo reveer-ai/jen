@@ -27,7 +27,8 @@ export const USAGE = `  jen                       watch every root and its sub-a
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
-  jen new <name>            create a root agent named <name>
+  jen new <name>            create a root agent named <name>, whose commands reach the internet
+  jen new <name> --offline  create one whose commands reach nothing beyond its workspace
   jen list                  list the roots and whether each is running
   jen stop @<name>          stop that root and everything under it
   jen stop all              stop every agent and the runtime, and on a Mac jen's machine
@@ -45,7 +46,7 @@ export type Command =
   | { kind: "usage" }
   // jen, or jen @<name>: the live view of every root, or of that one.
   | { kind: "watch"; name?: string }
-  | { kind: "new"; name: string }
+  | { kind: "new"; name: string; offline: boolean }
   | { kind: "list" }
   | { kind: "stop"; name: string }
   | { kind: "stop-all" }
@@ -68,7 +69,8 @@ export function parse(args: string[]): Command {
   if (first === "config" && rest.length === 1 && rest[0] === "set") return { kind: "config-set" };
   if (first === "uninstall") return only({ kind: "uninstall" });
   if (first === "update") return only({ kind: "update" });
-  if (first === "new" && rest.length === 1) return { kind: "new", name: rest[0]! };
+  if (first === "new" && rest.length === 1 && rest[0] !== "--offline") return { kind: "new", name: rest[0]!, offline: false };
+  if (first === "new" && rest.length === 2 && rest.filter((a) => a === "--offline").length === 1) return { kind: "new", name: rest.find((a) => a !== "--offline")!, offline: true };
   if (first === "stop" && rest.length === 1) {
     if (rest[0] === "all") return { kind: "stop-all" };
     if (rest[0]!.startsWith("@") && rest[0]!.length > 1) return { kind: "stop", name: rest[0]!.slice(1) };
@@ -145,7 +147,7 @@ export async function run(command: Command, deps: Deps): Promise<number> {
     }
     switch (command.kind) {
       case "new":
-        await newRoot(ctx, command.name);
+        await newRoot(ctx, command.name, command.offline);
         return 0;
       case "list":
         await listRoots(ctx);

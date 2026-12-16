@@ -62,7 +62,7 @@ export class FakeDocker implements Docker {
   readonly logs_ = new Map<string, string>();
 
   constructor({ images = true }: { images?: boolean } = {}) {
-    if (images) for (const image of ["jen-runtime", "jen-agent", "jen-workspace"]) this.build(image);
+    if (images) for (const image of ["jen-runtime", "jen-agent", "jen-workspace", "jen-egress"]) this.build(image);
   }
 
   // Builds an image anew: same name, new ID.

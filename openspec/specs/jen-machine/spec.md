@@ -173,3 +173,10 @@ When `jen`'s files for the machine are missing, every command that reaches the e
 #### Scenario: Installed without the platform package, over a running machine
 - **WHEN** npm installed `jen-ai` without its platform package, a machine an earlier `jen` started is running, and the user runs `jen list`
 - **THEN** it exits non-zero at once naming the platform package and `npm install -g jen-ai`, and the machine keeps running
+
+### Requirement: A container in the machine can be given a TUN device
+jen's machine SHALL load the `tun` kernel module at boot, so that the machine's engine can give a container the device `/dev/net/tun`, as a granted workspace's helper needs.
+
+#### Scenario: A granted workspace on a Mac
+- **WHEN** a root with `internet` runs in jen's machine and a command in its workspace runs `curl -sf https://example.com`
+- **THEN** the helper starts with `/dev/net/tun`, and the fetch succeeds

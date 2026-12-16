@@ -52,7 +52,7 @@ describe("the arguments", () => {
     [["--runs", "0"], /--runs must be a positive whole number/],
     [["--parallel", "1.5"], /--parallel must be a positive whole number/],
     [["--grant", "spawn"], /--grant applies only to --prompt/],
-    [["--prompt", "x", "--grant", "root"], /--grant takes spawn and workspace/],
+    [["--prompt", "x", "--grant", "root"], /--grant takes spawn, workspace and internet/],
     [["--bogus"], /Unknown option '--bogus'/],
     [["run"], /unknown command "run"/],
   ])("%j is refused", (argv, error) => {

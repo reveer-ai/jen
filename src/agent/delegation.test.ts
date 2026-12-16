@@ -18,13 +18,14 @@ const env = { JEN_AGENT_ID: "a1b2c3d4e5f6", JEN_PARENT: "owner", JEN_GRANT: '{"s
 
 describe("the agent knows who it is", () => {
   test("reads its ID, parent, grant, model, offered models and wake ID", () => {
-    expect(readIdentity({ ...env, JEN_WAKE: "w1" })).toEqual({ id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [LUNA], wake: "w1" });
+    expect(readIdentity({ ...env, JEN_WAKE: "w1" })).toEqual({ id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false, internet: false }, model: "openai/gpt-6-luna", models: [LUNA], wake: "w1" });
     expect(readIdentity(env).wake).toBeUndefined();
     expect(readIdentity({ ...env, JEN_MODEL: SOL.id, JEN_MODELS: JSON.stringify([LUNA, TERRA, SOL]) })).toMatchObject({ model: SOL.id, models: [LUNA, TERRA, SOL] });
   });
 
-  test("reads a grant with both capabilities", () => {
-    expect(readIdentity({ ...env, JEN_GRANT: '{"spawn":false,"workspace":true}' }).grant).toEqual({ spawn: false, workspace: true });
+  test("reads a grant with each capability", () => {
+    expect(readIdentity({ ...env, JEN_GRANT: '{"spawn":false,"workspace":true}' }).grant).toEqual({ spawn: false, workspace: true, internet: false });
+    expect(readIdentity({ ...env, JEN_GRANT: '{"spawn":false,"workspace":true,"internet":true}' }).grant).toEqual({ spawn: false, workspace: true, internet: true });
   });
 
   // The entrypoint, run as the container runs it, with everything else it needs.
@@ -46,6 +47,7 @@ describe("the agent knows who it is", () => {
     ["JEN_GRANT", { JEN_GRANT: '{"spawn":true,"docker":true}' }],
     ["JEN_GRANT", { JEN_GRANT: '{"spawn":false,"x":true}' }],
     ["JEN_GRANT", { JEN_GRANT: '{"spawn":false,"workspace":"yes"}' }],
+    ["JEN_GRANT", { JEN_GRANT: '{"spawn":false,"internet":1}' }],
     ["JEN_WAKE", { JEN_WAKE: "" }],
     ["JEN_MODEL", { JEN_MODEL: "" }],
     ["JEN_MODELS", { JEN_MODELS: undefined }],
@@ -96,9 +98,9 @@ afterEach(async () => {
   await new Promise((resolve) => runtime.close(resolve));
 });
 
-const child: Identity = { id: "c0c0c0c0c0c0", parent: "a1b2c3d4e5f6", grant: { spawn: false, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
-const lead: Identity = { id: "e0e0e0e0e0e0", parent: "a1b2c3d4e5f6", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
-const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const child: Identity = { id: "c0c0c0c0c0c0", parent: "a1b2c3d4e5f6", grant: { spawn: false, workspace: false, internet: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const lead: Identity = { id: "e0e0e0e0e0e0", parent: "a1b2c3d4e5f6", grant: { spawn: true, workspace: false, internet: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
+const root: Identity = { id: "a1b2c3d4e5f6", parent: "owner", grant: { spawn: true, workspace: false, internet: false }, model: "openai/gpt-6-luna", models: [{ id: "openai/gpt-6-luna", use: "fast and cheap, for most work" }] };
 // A root whose tree is offered every allowed model, so it may choose.
 const chooser: Identity = { ...root, models: [LUNA, TERRA, SOL] };
 const signal = new AbortController().signal;
@@ -260,25 +262,32 @@ describe("delegation tools follow the grant", () => {
   const delegation = ["message_sub_agent", "spawn_agent", "list_agents", "stop_agent", "start_agent", "delete_agent", "view_sub_agent"];
   const workspace = ["run_command", "stop_command", "read_file", "write_file", "edit_file"];
   test.each([
-    [{ spawn: true, workspace: false }, delegation],
-    [{ spawn: false, workspace: true }, [...workspace, "publish_ui"]],
-    [{ spawn: true, workspace: true }, [...delegation, ...workspace, "publish_ui"]],
-    [{ spawn: false, workspace: false }, []],
+    [{ spawn: true, workspace: false, internet: false }, delegation],
+    [{ spawn: false, workspace: true, internet: false }, [...workspace, "publish_ui"]],
+    [{ spawn: true, workspace: true, internet: false }, [...delegation, ...workspace, "publish_ui"]],
+    [{ spawn: false, workspace: false, internet: false }, []],
   ])("a root with %j is offered its grant's tools", (grant, names) => {
     expect(toolsFor({ ...root, grant }, client, { ...debts, owed: debts.owed_ }, () => {}).map((t) => t.name)).toEqual(names);
   });
 
   test.each([
-    [{ spawn: true, workspace: false }, delegation],
-    [{ spawn: false, workspace: true }, workspace],
-    [{ spawn: true, workspace: true }, [...delegation, ...workspace]],
+    [{ spawn: true, workspace: false, internet: false }, delegation],
+    [{ spawn: false, workspace: true, internet: false }, workspace],
+    [{ spawn: true, workspace: true, internet: false }, [...delegation, ...workspace]],
   ])("a sub-agent with %j is offered its grant's tools, never publish_ui", (grant, names) => {
     expect(toolsFor({ ...child, grant }, client, { ...debts, owed: debts.owed_ }, () => {}).map((t) => t.name)).toEqual(names);
   });
 
+  test("spawn_agent can pass internet on, and says it needs workspace", () => {
+    const tool = toolOf(root, "spawn_agent");
+    expect(tool.description).toContain("With `internet` (which needs `workspace`), its commands can reach the internet.");
+    const schema = tool.inputSchema as { properties: { grant: { properties: Record<string, unknown> } } };
+    expect(schema.properties.grant.properties.internet).toEqual({ type: "boolean" });
+  });
+
   test("spawn_agent can pass workspace on", () => {
     const schema = toolOf(root, "spawn_agent").inputSchema as { properties: { grant: { properties: object } } };
-    expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace"]);
+    expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace", "internet"]);
   });
 
   test("stop, start and delete call their routes and return the runtime's answer, without the parent", async () => {
@@ -361,7 +370,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
     // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
     expect(instructions(chooser)).toContain("Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.");
-    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false } })).not.toContain("Choose a model");
+    expect(instructions({ ...chooser, grant: { spawn: false, workspace: false, internet: false } })).not.toContain("Choose a model");
     expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
   });
 
@@ -645,7 +654,7 @@ describe("the agent is told how to work in a tree", () => {
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
     for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn when you have something for/);
     expect(instructions(child)).not.toMatch(/job-<n>/);
-    expect(instructions({ ...child, grant: { spawn: false, workspace: true } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    expect(instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
   });
 
   test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {
@@ -658,7 +667,7 @@ describe("the agent is told how to work in a tree", () => {
   // publish_ui's description says what the agent needs (see ui.ts), so a
   // root only an application reaches is told nothing of a UI.
   test("no agent's instructions mention a UI, a root with workspace included", () => {
-    for (const identity of [root, { ...root, grant: { spawn: true, workspace: true } }, { ...child, grant: { spawn: false, workspace: true } }, { ...lead, grant: { spawn: true, workspace: true } }]) {
+    for (const identity of [root, { ...root, grant: { spawn: true, workspace: true, internet: false } }, { ...child, grant: { spawn: false, workspace: true, internet: false } }, { ...lead, grant: { spawn: true, workspace: true, internet: false } }]) {
       expect(instructions(identity)).not.toMatch(/publish_ui|UI/);
     }
   });

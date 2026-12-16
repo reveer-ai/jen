@@ -13,6 +13,7 @@ import { workspaceTools } from "./workspace.ts";
 export interface Grant {
   spawn: boolean;
   workspace: boolean;
+  internet: boolean;
 }
 
 // A model the agent's tree is offered, with one line on when to use it.
@@ -62,7 +63,7 @@ export function readIdentity(env: NodeJS.ProcessEnv): Identity {
   return {
     id: env.JEN_AGENT_ID!,
     parent: env.JEN_PARENT!,
-    grant: { spawn: grant.spawn === true, workspace: grant.workspace === true },
+    grant: { spawn: grant.spawn === true, workspace: grant.workspace === true, internet: grant.internet === true },
     model: env.JEN_MODEL!,
     models: models.map(({ id, use }) => ({ id, use })),
     wake: env.JEN_WAKE,
@@ -81,7 +82,7 @@ function isModels(value: unknown): value is OfferedModel[] {
 // Known capabilities with boolean values. One that's missing is false.
 function isGrant(value: unknown): value is Partial<Grant> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace") && typeof granted === "boolean");
+  return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace" || key === "internet") && typeof granted === "boolean");
 }
 
 export const DELIVERED = "Delivered. Call wait now to receive the reply, unless you have independent work to do. The reply may be a question for you to pass on.";
@@ -343,12 +344,12 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     {
       name: "spawn_agent",
       description:
-        "Start a new sub-agent of your own, and get its ID. Name it for what it's for. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. It starts with an empty conversation, so send it its task.",
+        "Start a new sub-agent of your own, and get its ID. Name it for what it's for. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. With `internet` (which needs `workspace`), its commands can reach the internet. It starts with an empty conversation, so send it its task.",
       inputSchema: {
         type: "object",
         properties: {
           name: { type: "string", description: 'A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.' },
-          grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" } }, required: ["spawn"] },
+          grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" }, internet: { type: "boolean" } }, required: ["spawn"] },
           ...(choice
             ? {
                 model: {
