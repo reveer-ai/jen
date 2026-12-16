@@ -13,8 +13,8 @@ Every push to `main` SHALL release jen when a commit since the last release chan
 - **WHEN** a pull request that changes `src/cli/` is merged to `main`
 - **THEN** a new version of jen is released
 
-#### Scenario: A change to the record only
-- **WHEN** a pull request that changes only `edda/` and `openspec/` is merged to `main`
+#### Scenario: A change to the docs and specs only
+- **WHEN** a pull request that changes only `docs/` and `openspec/` is merged to `main`
 - **THEN** no version is released, and the run says nothing ships
 
 #### Scenario: A failing check
