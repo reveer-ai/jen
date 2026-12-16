@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 2026-12-13.
+Last updated 2026-12-16.
 
 ## Current project: Agent harness & UI engine
 
@@ -29,6 +29,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-16 | [JEN-45](https://linear.app/reveer/issue/JEN-45) | [#44](https://github.com/reveer-ai/jen/pull/44) | edda 0.4.0: the record left `main` for its own `edda` branch, checked out at `.edda/` in every checkout and saved as it changes with `npx edda-ai save`, with its history. `deliver-change` saves it at handoff and briefs what it saved. |
 | 2026-12-16 | [JEN-41](https://linear.app/reveer/issue/JEN-41) | [#43](https://github.com/reveer-ai/jen/pull/43) | `internet` is a grant a parent passes on, and roots are online unless made with `--offline`: a granted workspace gets a computer's full networking through a helper and jen's egress proxy, which reaches only public IPv4 addresses and records every connection. The agent's own container stays offline. |
 | 2026-12-13 | [JEN-40](https://linear.app/reveer/issue/JEN-40) | [#42](https://github.com/reveer-ai/jen/pull/42) | A parent names each sub-agent and, given a choice, picks its model; the live view and replies show sub-agents by name. jen allows luna, terra and sol, each but luna admitted by an evaluation CI checks, and refuses any other model in `jen config set` and at startup. |
 | 2026-12-12 | [JEN-34](https://linear.app/reveer/issue/JEN-34) | [#41](https://github.com/reveer-ai/jen/pull/41) | Agents get clearer guidance on waiting, replying and answering interruptions, plus numbered previews after small writes. Luna passed 532/540 against 524/540 on `main`. `relay`, `project` and `parallel` still failed intermittently. |
