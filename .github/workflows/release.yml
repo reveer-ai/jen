@@ -140,6 +140,22 @@ jobs:
           npm pack ./dist/platform --pack-destination "$RUNNER_TEMP"
           npm install -g --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP/jen-ai-$VERSION.tgz" "$RUNNER_TEMP/jen-ai-darwin-arm64-$VERSION.tgz"
           "$RUNNER_TEMP/prefix/bin/jen" help
+      # Each image as an installed jen pulls it, signed out, or nothing is
+      # published. GHCR makes a package private when it's first pushed: make
+      # it public in its package settings, then rerun all jobs.
+      - name: Check each image can be pulled signed out
+        run: |
+          for target in agent runtime workspace egress; do
+            repo="reveer-ai/jen-$target"
+            token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" 2>/dev/null | node -pe 'JSON.parse(require("fs").readFileSync(0)).token' 2>/dev/null) || token=
+            if curl -fsSI -o /dev/null -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.index.v1+json" -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" "https://ghcr.io/v2/$repo/manifests/$VERSION"; then
+              echo "ghcr.io/$repo:$VERSION can be pulled signed out."
+            else
+              echo "::error::ghcr.io/$repo:$VERSION can't be pulled signed out. Make the package public in its settings, then rerun all jobs."
+              failed=1
+            fi
+          done
+          exit "${failed:-0}"
       # The platform package first, and jen-ai only once npm installs it, so
       # jen-ai never names one npm lacks: npm takes a publish at once and
       # serves it later, the platform package up to an hour later. Then 5

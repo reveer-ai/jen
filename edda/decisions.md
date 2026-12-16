@@ -2,6 +2,13 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-16
+
+Made in [JEN-41](https://linear.app/reveer/issue/JEN-41), with the maintainer, after the implementation's review.
+
+- **One granted agent can flood the connection record until every earlier line is rotated out, its own and other agents', as a known gap.** The record rotates at 10 MB with two older files kept, and refusals, DNS lookups and allowed connections each write lines an agent can send in bulk: refused UDP to many private addresses fills 30 MB in about 8 seconds (found in the implementation's review). *Why:* deferred by the maintainer, to be addressed later. The proposal considered: a per-agent budget of record lines a minute across every kind, with the excess counted in one summary line, which makes erasure take hours and leaves the flood visible; counting refusals alone, which doesn't close it, since DNS and allowed-connection lines flood too; and a record per agent. A record nothing in the machine can erase would mean shipping it off the machine.
+- **A release checks that every image can be pulled signed out before it publishes to npm.** *Why:* GHCR makes a new package private, and every `jen` pulls all four images, so a private `jen-egress` would break every installed `jen` on update while the release reported success (found in the implementation's review).
+
 ## 2026-12-15
 
 Made in [JEN-41](https://linear.app/reveer/issue/JEN-41), with the maintainer on 2026-12-14 and 2026-12-15. The proposal and design are in `openspec/changes/give-agents-internet-access/` until it's archived:
