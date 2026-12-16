@@ -45,8 +45,7 @@ How work is done on this project. These apply to anyone working on it.
 ## Git and verification
 
 - **Nothing the project needs is kept only on one machine.** Evidence, results and context belong in the repo and pushed, or in Linear. Local-only storage is for what serves only that machine's user.
-- **Every push carries the record.** Commit any pending `edda/` changes with the task's own files.
-- **The record doesn't get a pull request of its own.** A change to `edda/` alone stays uncommitted in the checkout until the next task's pull request carries it. `tend`'s pull request is the exception.
+- **Save the record as you change it.** Run `npx edda-ai save "<what changed>"` after each change to `.edda/`, which commits and pushes it to the `edda` branch at once, with no pull request. A task's pull request carries only its code, and its record changes are saved, not left for the merge.
 - **Pull requests are squash-merged.** The `main` ruleset allows nothing else, and refuses any push to `main` that isn't a merged pull request (see `environment.md`).
 - **An outside pull request gets the maintainer's review.** Its CI runs only once the maintainer approves its workflows, after reading what it changes. Agents review it when the maintainer asks.
 - **Git history should read the way the work should have happened.** Rewriting a branch's history to fix it is acceptable, and `main`'s can't be rewritten: take a backup ref first and confirm with the maintainer before force-pushing. Linear's history is an audit trail, so never replay statuses on it; add a comment or attachment instead.

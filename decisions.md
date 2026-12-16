@@ -4,6 +4,10 @@ Newest first. Each entry gives the decision and why. When an entry is superseded
 
 ## 2026-12-16
 
+Set by the maintainer in [JEN-45](https://linear.app/reveer/issue/JEN-45):
+
+- **The project record lives on its own `edda` branch, checked out at `.edda/` in every checkout, and is saved as it changes with `npx edda-ai save`, with no pull request.** edda 0.4.0 moved `edda/` and its history onto the branch, and `main` no longer tracks it. *Why:* set by the maintainer. Supersedes 2026-11-21's "The project record moves from `record/` to `edda/`" and the conventions that every push carries the record and that it gets no pull request of its own.
+
 Made in [JEN-41](https://linear.app/reveer/issue/JEN-41), with the maintainer, after the implementation's review.
 
 - **One granted agent can flood the connection record until every earlier line is rotated out, its own and other agents', as a known gap.** The record rotates at 10 MB with two older files kept, and refusals, DNS lookups and allowed connections each write lines an agent can send in bulk: refused UDP to many private addresses fills 30 MB in about 8 seconds (found in the implementation's review). *Why:* deferred by the maintainer, to be addressed later. The proposal considered: a per-agent budget of record lines a minute across every kind, with the excess counted in one summary line, which makes erasure take hours and leaves the flood visible; counting refusals alone, which doesn't close it, since DNS and allowed-connection lines flood too; and a record per agent. A record nothing in the machine can erase would mean shipping it off the machine.
@@ -230,7 +234,7 @@ Set by the maintainer in [JEN-29](https://linear.app/reveer/issue/JEN-29):
 
 Set by the maintainer in [JEN-29](https://linear.app/reveer/issue/JEN-29):
 
-- **The project record moves from `record/` to `edda/`, set up by edda, with `edda/index.md` as its index.** `npx edda-ai init` put edda's pointer in `AGENTS.md` in place of the record section the project wrote. edda owns that pointer. The record's contents and its rules for keeping it are the project's, in the index. Agents keep the record as before, with `tend` doing its upkeep each cycle. *Why:* set by the maintainer. Supersedes 2026-10-24's "`record/` is the project's source of truth" and 2026-11-09's "`context/` is renamed `record/`".
+- *Superseded 2026-12-16: the record lives on the `edda` branch, at `.edda/`.* **The project record moves from `record/` to `edda/`, set up by edda, with `edda/index.md` as its index.** `npx edda-ai init` put edda's pointer in `AGENTS.md` in place of the record section the project wrote. edda owns that pointer. The record's contents and its rules for keeping it are the project's, in the index. Agents keep the record as before, with `tend` doing its upkeep each cycle. *Why:* set by the maintainer. Supersedes 2026-10-24's "`record/` is the project's source of truth" and 2026-11-09's "`context/` is renamed `record/`".
 - **clare is adopted, as installed by `npx clare-ai init`.** *Why:* set by the maintainer.
 
 ## 2026-11-20
