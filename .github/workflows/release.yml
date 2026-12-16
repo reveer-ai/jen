@@ -4,7 +4,7 @@
 # from npm with it and runs, so a published package never names images or a
 # platform package users can't get, and a tag always means a complete
 # release. A failed run is rerun from GitHub, and finishes what it started.
-# How releases work is in edda/environment.md.
+# How releases work is in .edda/environment.md, the record on the edda branch.
 name: Release
 
 on:
