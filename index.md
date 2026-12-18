@@ -21,10 +21,11 @@ The project's own skills live in `.agents/skills/<name>/`, where Codex finds the
 |---|---|
 | `deliver-change` | To hand a change to the maintainer once `flo-review` has reviewed it, and again once it's approved |
 | `tend` | At the end of each cycle, to keep the project record, docs and skills accurate and propose code cleanups |
+| `edda-tend` | To tend the record in `.edda/`: check it against the evidence, fix what's wrong and remove what no longer helps |
 | `flo-review` | To have a fresh agent review a proposal, a design or a verified implementation before it goes to the maintainer |
 | `clare` | To explain one subject as a single HTML page |
 
-`flo-review` and `clare` come from packages, not this project. [environment.md](environment.md) says how to update them.
+`edda-tend`, `flo-review` and `clare` come from packages, not this project. [environment.md](environment.md) says how to update them.
 
 When you catch yourself doing the same workflow by hand a second time, capture it as a skill and add it here.
 
