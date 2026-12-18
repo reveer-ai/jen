@@ -21,7 +21,7 @@ Run it as `flo-review`'s handoff. If the maintainer asks for changes, make them,
    - **Verification**: which checks passed, which didn't run, and what those could still find.
    - **Evaluation**: the comparison's report from `evals/`, quoted as `npm run eval -- report` prints it, or the reason the change has none.
    - **Record**: what the change saved to the project record, since it isn't in the pull request's diff. Leave it out if nothing.
-   - **Friction**: anything done by hand that repeated earlier work, or that took longer than it should have. `tend` reads these to find skills worth writing. Leave it out if there was none.
+   - **Friction**: anything done by hand that repeated earlier work, or that took longer than it should have. Leave it out if there was none.
 5. Commit and push the change, save the project record, and mark the pull request ready for review. That's the signal it's the maintainer's turn.
 
 ## Close-out
