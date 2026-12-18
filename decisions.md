@@ -2,6 +2,12 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-18
+
+Set by the maintainer in [JEN-49](https://linear.app/reveer/issue/JEN-49):
+
+- **`tend` is dropped. The record's upkeep is edda's `edda-tend` alone, and no pass tends docs, skills or code for now.** Supersedes 2026-11-30's pause, 2026-11-16's rule for approved `tend` proposals, and 2026-11-15's entries on `tend` and on upkeep once a cycle. *Why:* the maintainer will take up upkeep beyond the record later, with other work. `edda-tend` is meant to run weekly on a schedule, which the maintainer will set up later.
+
 ## 2026-12-16
 
 Set by the maintainer in [JEN-45](https://linear.app/reveer/issue/JEN-45):
@@ -155,7 +161,7 @@ Set by the maintainer in [JEN-32](https://linear.app/reveer/issue/JEN-32), align
 ## 2026-11-30
 
 - **The project's target date moves to 2026-12-06, the end of cycle 6, keeping the Foundation milestone's four remaining tasks.** Cycle 5 delivered 9 of its 18 points (JEN-24, JEN-30, JEN-31 and JEN-35), as JEN-27's sizing predicted. [JEN-32](https://linear.app/reveer/issue/JEN-32), [JEN-34](https://linear.app/reveer/issue/JEN-34), [JEN-13](https://linear.app/reveer/issue/JEN-13) and [JEN-33](https://linear.app/reveer/issue/JEN-33), 9 points, moved to cycle 6. *Why:* set by the maintainer. The estimates held and the week was overbooked, so nothing needs cutting. If cycle 6 runs short, the tasks are cut from the end of that order rather than the date moved again.
-- **No `tend` pass runs for cycles 4 and 5, or until edda takes over the upkeep `tend` does.** *Why:* set by the maintainer. edda will take that work over soon.
+- *Superseded 2026-12-18: `tend` is dropped.* **No `tend` pass runs for cycles 4 and 5, or until edda takes over the upkeep `tend` does.** *Why:* set by the maintainer. edda will take that work over soon.
 
 ## 2026-11-25
 
@@ -306,7 +312,7 @@ Made in [JEN-4](https://linear.app/reveer/issue/JEN-4), with the maintainer:
 
 Made in [JEN-23](https://linear.app/reveer/issue/JEN-23):
 
-- **An approved `tend` proposal lands in the pass's pull request unless it needs a design, which gets an issue of its own.** *Why:* set by the maintainer, in [JEN-23](https://linear.app/reveer/issue/JEN-23). A proposal that needs a design needs a proposal to align on, sometimes live runs, and an estimate against the cycle's capacity, and the pass's fixes shouldn't wait on it. Refines in part 2026-11-09's rule that a pass's findings get no issues of their own.
+- *Superseded 2026-12-18: `tend` is dropped.* **An approved `tend` proposal lands in the pass's pull request unless it needs a design, which gets an issue of its own.** *Why:* set by the maintainer, in [JEN-23](https://linear.app/reveer/issue/JEN-23). A proposal that needs a design needs a proposal to align on, sometimes live runs, and an estimate against the cycle's capacity, and the pass's fixes shouldn't wait on it. Refines in part 2026-11-09's rule that a pass's findings get no issues of their own.
 
 ## 2026-11-15
 
@@ -398,11 +404,11 @@ Made in [JEN-15](https://linear.app/reveer/issue/JEN-15), building the skills an
 - **Every jen convention lives in the project, and nothing about a particular user does.** *Why:* set by the maintainer. Thirteen conventions had lived only in one assistant's private memory, where Codex and engineers never see them.
 - **`docs/` is for understanding, and nothing loads it by default.** Each view names the files it describes, so `tend` can find drift. The interactions view replays recorded runs of the behavior check. *Why:* detail there costs no agent tokens unless it's needed, and a recording can't drift from how agents behave.
 - **Project skills are written once in `.agents/skills/` and linked from `.claude/skills/`.** *Why:* one copy, and both Codex and Claude Code find them through the link (checked 2026-11-09).
-- **`tend` fixes the project record, docs and skills itself, but decides nothing.** Decisions, conventions and direction stay the maintainer's; where the evidence doesn't settle something, it asks. Each pass is one Linear issue labeled `tend`, outside cycles, and everything it produces goes in one pull request, with no issue of its own. A pull request of fixes only merges without review. New views, new or changed skills, code cleanups and questions are proposals, and any one of them puts the whole pull request up for the maintainer's review. *Why:* set by the maintainer. Fixes aren't code, and the boundary keeps a silent merge from changing what agents are told to do. One issue per pass keeps upkeep visible in Linear even when it finds nothing, while an issue per finding added nothing the pull request doesn't already carry. *Refined in part 2026-11-16:* an approved proposal that needs a design gets an issue of its own.
-- **`tend` changes something only when it can say what's wrong without the change, and an empty pass is the expected result.** *Why:* set by the maintainer. An agent running an upkeep skill will otherwise find something to change.
-- **`tend` looks at code only for how it's organized and reads, and only proposes.** Each cleanup is carried out as its own change that alters no requirement or test assertion. Bugs, performance and tests belong to a separate skill. *Why:* the maintainer wants few proposals, each worth a change of its own. Agents also score about 70% on refactorings specified in detail and under 8% on open-ended cleanup ([CodeTaste](https://arxiv.org/pdf/2603.04177)).
+- *Superseded 2026-12-18: `tend` is dropped.* **`tend` fixes the project record, docs and skills itself, but decides nothing.** Decisions, conventions and direction stay the maintainer's; where the evidence doesn't settle something, it asks. Each pass is one Linear issue labeled `tend`, outside cycles, and everything it produces goes in one pull request, with no issue of its own. A pull request of fixes only merges without review. New views, new or changed skills, code cleanups and questions are proposals, and any one of them puts the whole pull request up for the maintainer's review. *Why:* set by the maintainer. Fixes aren't code, and the boundary keeps a silent merge from changing what agents are told to do. One issue per pass keeps upkeep visible in Linear even when it finds nothing, while an issue per finding added nothing the pull request doesn't already carry. *Refined in part 2026-11-16:* an approved proposal that needs a design gets an issue of its own.
+- *Superseded 2026-12-18: `tend` is dropped.* **`tend` changes something only when it can say what's wrong without the change, and an empty pass is the expected result.** *Why:* set by the maintainer. An agent running an upkeep skill will otherwise find something to change.
+- *Superseded 2026-12-18: `tend` is dropped.* **`tend` looks at code only for how it's organized and reads, and only proposes.** Each cleanup is carried out as its own change that alters no requirement or test assertion. Bugs, performance and tests belong to a separate skill. *Why:* the maintainer wants few proposals, each worth a change of its own. Agents also score about 70% on refactorings specified in detail and under 8% on open-ended cleanup ([CodeTaste](https://arxiv.org/pdf/2603.04177)).
 - **The maintainer reviews a change only after the agent review has settled.** The agent reviews and fixes until a re-review finds nothing new, then hands off with a briefing and the record and docs brought up to date. The pull request stays a draft until that handoff. The archive comes after approval, just before merge. *Why:* set by the maintainer. They trust the agent with the review back-and-forth as they do with the code, and review the finished result in one pass. *Refined 2026-11-22:* `flo-review` runs the agent review, by its own rules for when to stop.
-- **Upkeep runs once a cycle, not nightly.** *Why:* at about two merged pull requests a week, most nightly runs would find nothing. It's run by hand until it has proven itself, then scheduled.
+- *Superseded 2026-12-18: `tend` is dropped.* **Upkeep runs once a cycle, not nightly.** *Why:* at about two merged pull requests a week, most nightly runs would find nothing. It's run by hand until it has proven itself, then scheduled.
 - **Nested `AGENTS.md` only where a directory has rules of its own.** `src/agent/` is the first. *Why:* Codex reads one only when started inside its directory (checked 2026-11-09), and Claude Code, by its documentation, only once it reads a file there, so the root's pointers stay the main guide.
 
 ## 2026-11-07

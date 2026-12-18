@@ -20,7 +20,6 @@ The project's own skills live in `.agents/skills/<name>/`, where Codex finds the
 | Skill | Use it |
 |---|---|
 | `deliver-change` | To hand a change to the maintainer once `flo-review` has reviewed it, and again once it's approved |
-| `tend` | At the end of each cycle, to keep the project record, docs and skills accurate and propose code cleanups |
 | `edda-tend` | To tend the record in `.edda/`: check it against the evidence, fix what's wrong and remove what no longer helps |
 | `flo-review` | To have a fresh agent review a proposal, a design or a verified implementation before it goes to the maintainer |
 | `clare` | To explain one subject as a single HTML page |
@@ -41,4 +40,4 @@ Record what a future agent would need before you report work done. If newer evid
 - **Write in the project's voice.** Preferences are this project's conventions and apply to anyone working on it.
 - **Keep it lean.** Every fresh agent pays to read this, and what it reads steers what it does. Say each thing once, in as few words as carry it, and keep each file quick to scan for what its reader came for.
 - **Retire, don't accumulate.** When something is superseded, mark it superseded in `decisions.md` and delete it from where it was.
-- **Reorganize when the shape stops fitting**: when new knowledge has no natural home, a file mixes topics read for different reasons, or a reader has to wade through more than they came for. Split a file, turn it into a directory with its own index, merge files too thin to stand alone, or archive a finished project's detail. Don't wait to be asked, mention it in your report, and update this index in the same change. `tend` looks for this every cycle, but anyone who notices should act.
+- **Reorganize when the shape stops fitting**: when new knowledge has no natural home, a file mixes topics read for different reasons, or a reader has to wade through more than they came for. Split a file, turn it into a directory with its own index, merge files too thin to stand alone, or archive a finished project's detail. Don't wait to be asked, mention it in your report, and update this index in the same change. `edda-tend` looks for this too, but anyone who notices should act.
