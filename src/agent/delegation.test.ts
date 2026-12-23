@@ -659,7 +659,9 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/message_sub_agent/);
     expect(text).toMatch(/call spawn_agent, then give its returned ID and the task to message_sub_agent/);
     expect(text).toMatch(/call wait/);
-    expect(text).toMatch(/Leave delegated work to them/);
+    expect(text).toContain("Before delegating, ask the user for missing facts only they know, unless getting those facts is part of the assignment.");
+    expect(text).toContain("If a sub-agent asks a question, get it the answer so it can finish.");
+    expect(text).toContain("Don't re-ask it or do its work yourself.");
     expect(text).toMatch(/start_agent to resume it or delete_agent to do without it/);
     expect(text).toMatch(/Never send acknowledgements/);
     expect(text).not.toMatch(/urgent/i);
@@ -672,7 +674,7 @@ describe("the agent is told how to work in a tree", () => {
 
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
     for (const identity of [root, lead, child]) {
-      expect(instructions(identity)).toMatch(/Reply with a complete result, an answer as soon as you have it \(even while other work runs\), or a question only/);
+      expect(instructions(identity)).toMatch(/Reply with a complete result, the answer to a question .* asked as soon as you have it \(even while other work runs\), or a question only/);
     }
     expect(instructions(child)).not.toMatch(/job-<n>/);
     const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });

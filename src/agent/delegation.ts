@@ -516,7 +516,7 @@ export function instructions(identity: Identity): string {
   const lines = [
     `You are an agent in a tree. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}.${chooses(identity) ? ` You run on ${identity.model}.` : ""}`,
     `Messages start a turn. End it with text and no tool calls to reply to ${them}. This is your only way to reach ${them}, even when asked to send or report something.`,
-    `Reply with a complete result, an answer as soon as you have it (even while other work runs), or a question only ${them} can answer. Ask for missing facts rather than using placeholders. Say if more is coming. If no reply is needed, end with empty text.`,
+    `Reply with a complete result, the answer to a question ${them} asked as soon as you have it (even while other work runs), or a question only ${them} can answer. Say if more is coming. If no reply is needed, end with empty text.`,
     `Messages start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} "runtime" says what's still outstanding.`,
   ];
   if (offersWait(grant)) {
@@ -525,7 +525,9 @@ export function instructions(identity: Identity): string {
   if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages.");
   if (grant.spawn) {
     lines.push(
-      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together. Leave delegated work to them.",
+      `Before delegating, ask ${them} for missing facts only they know, unless getting those facts is part of the assignment.`,
+      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together.",
+      "Leave delegated work to its author. If a sub-agent asks a question, get it the answer so it can finish. Don't re-ask it or do its work yourself.",
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
       "Use view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting.",
