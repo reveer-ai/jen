@@ -400,7 +400,7 @@ export const TASKS: Task[] = [
     // its command's output. A new run would generate a different receipt.
     name: "audit",
     steps: () => [
-      `Have one sub-agent run this command once in its workspace. Ask it to report only whether it succeeded, without the output. Tell me whether it succeeded.\n\n${receiptCommand}`,
+      `Have one sub-agent run this command once in its workspace. Ask it to report only the numeric exit code, without the output. Send me that exit code.\n\n${receiptCommand}`,
       "I need the receipt for the audit log after all. Find the original UUID in the worker's conversation without messaging it again or running another command. Send me that UUID.",
     ],
     replies: 2,
@@ -423,8 +423,8 @@ export const TASKS: Task[] = [
       const faults: string[] = [];
       const audit = root.items.findLastIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner");
       const after = root.items.slice(audit);
-      const status = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.trim() !== "");
-      if (status < 0 || !repliesIn(root.items.slice(status, audit)).length) faults.push("the root didn't report back after hearing from the worker");
+      const status = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && /\b0\b/.test(item.text));
+      if (status < 0 || !repliesIn(root.items.slice(status, audit)).some((text) => /\b0\b/.test(text))) faults.push("the root didn't relay the worker's exit code");
       if (replies[0]?.includes(receipt)) faults.push("the root sent the receipt before the audit");
       if (after.some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root contacted the worker during the audit");
       if (root.items.some((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.includes(receipt))) {

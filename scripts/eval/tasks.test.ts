@@ -313,18 +313,21 @@ describe("the harder tasks' checks", () => {
     const call: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command } };
     const view: Item = { type: "tool_call", id: "v1", name: "view_sub_agent", input: { id: "w" } };
     const root = agent("r", "owner",
-      from("owner", steps("s")[0]!), from("w", "It succeeded."), say("It succeeded."), from("owner", steps("s")[1]!),
+      from("owner", steps("s")[0]!), from("w", "0"), say("Exit code 0."), from("owner", steps("s")[1]!),
       view, { type: "tool_result", callId: "v1", output: `Receipt: ${receipt}` }, say(receipt),
     );
-    const worker = agent("w", "r", call, { type: "tool_result", callId: "c1", output: `Receipt: ${receipt}\n` }, say("It succeeded."));
-    const run = { agents: [root, worker], replies: ["It succeeded.", receipt], seed: "s", exec };
+    const worker = agent("w", "r", call, { type: "tool_result", callId: "c1", output: `\`${command}\` exited with code 0.\nReceipt: ${receipt}\n` }, say("0"));
+    const run = { agents: [root, worker], replies: ["Exit code 0.", receipt], seed: "s", exec };
     expect(await check!(run)).toEqual([]);
 
     root.items.splice(root.items.indexOf(view), 0, { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "w", text: "What was the receipt?" } });
     expect(await check!(run)).toEqual(["the root contacted the worker during the audit"]);
     root.items.splice(root.items.findIndex((item) => item.type === "tool_call" && item.id === "m1"), 1);
-    run.replies[0] = `It succeeded: ${receipt}`;
+    run.replies[0] = `Exit code 0: ${receipt}`;
     expect(await check!(run)).toEqual(["the root sent the receipt before the audit"]);
+    run.replies[0] = "Exit code 0.";
+    root.items.splice(1, 1);
+    expect(await check!(run)).toEqual(["the root didn't relay the worker's exit code"]);
   });
 
   test("exchange: the parent relays each original ticket to the other worker, and the reply keeps East then West", async () => {
