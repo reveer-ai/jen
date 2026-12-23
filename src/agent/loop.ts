@@ -56,16 +56,16 @@ export const LOST = "the agent was stopped or restarted while it ran";
 // The message from "runtime" that ends every delivery while anything is
 // outstanding: the running jobs with their commands, then the sub-agents
 // still working, leaving out a part that names nothing.
-export function outstanding(owed: readonly Owed[]): string {
+export function outstanding(owed: readonly Owed[], messages: readonly Inbound[]): string {
   const jobs = owed.filter(isJob);
   const agents = owed.filter((o) => !isJob(o));
   const parts: string[] = [];
   if (jobs.length > 0) parts.push(`Still running: ${jobs.map((j) => `${j.id} (${j.label})`).join(", ")}.`);
   if (agents.length > 0) parts.push(STILL_WORKING(agents.map((a) => a.id)));
+  if (jobs.length && messages.some((m) => m.text !== "" && m.from !== "runtime" && !/^job-\d+$/.test(m.from))) parts.push(answerNow(owed));
   return parts.join(" ");
 }
-// The line that follows a message from an agent while anything is
-// outstanding: answer it now rather than wait.
+// A question needn't wait for a running command.
 export function answerNow(owed: readonly Owed[]): string {
   const ids = owed.map((o) => o.id);
   const wakes = ids.length === 1 ? `${ids[0]}, which still wakes you when it ends` : `${ids.join(", ")}, which still wake you as each ends`;
@@ -326,7 +326,7 @@ export class Agent extends EventEmitter {
         const wait = await this.#settle();
         if (!this.#close()) return;
         if (wait !== undefined && !this.#answer(wait)) return;
-        if (store.deliver(this.#o.parent, (owed, messages) => this.#status(outstanding(owed), owed, messages)) > 0) this.#saved();
+        if (store.deliver(this.#o.parent, outstanding) > 0) this.#saved();
         const items = store.load();
         if (!needsModel(items)) {
           // An empty message never wakes the agent, though one that ends
@@ -425,17 +425,10 @@ export class Agent extends EventEmitter {
       call.id,
       parent,
       (messages, owed) => (messages.length === 0 ? NOTHING_TO_WAIT_FOR : owed.length > 0 ? ARRIVED : ALL_REPLIED),
-      (owed, messages) => this.#status(outstanding(owed), owed, messages),
+      outstanding,
     );
     this.#saved();
     return true;
-  }
-
-  // A status line, followed, when messages hold one from an agent, which may
-  // ask something, by the line that says to answer it now.
-  #status(line: string, owed: readonly Owed[], messages: readonly Inbound[]): string {
-    const asks = messages.some((m) => m.text !== "" && m.from !== "runtime" && !/^job-\d+$/.test(m.from));
-    return asks ? `${line} ${answerNow(owed)}` : line;
   }
 
   // The order the loop runs a batch's calls in: its waits after the rest.

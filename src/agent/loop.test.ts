@@ -822,7 +822,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime"), waitCall("w1")]);
+    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1.", "runtime"), waitCall("w1")]);
     expect(store.load().slice(3)).toEqual([result("w1", ALL_REPLIED), user("Herons wait in reeds", "a1"), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
@@ -843,7 +843,7 @@ describe("a wait is answered from the inbox", () => {
     a.start();
     a.accept(fromParent("stop and report"));
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user(`Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.`, "runtime")]);
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user("Still working: a1.", "runtime")]);
   });
 
   test("a message delivered while a job runs says to answer it now", async () => {
@@ -883,7 +883,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().slice(2, 5)).toEqual([
       result("w1", ARRIVED),
       user("first", "a1"),
-      user("Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a2, which still wakes you when it ends.", "runtime"),
+      user("Still working: a2.", "runtime"),
     ]);
   });
 
@@ -1084,7 +1084,7 @@ describe("a sub-agent's reply while it still works keeps its parent waiting", ()
     a.start();
     a.accept({ from: "a1", text: "391, still building", working: true });
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop a1, which still wakes you when it ends.", "runtime")]);
+    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1.", "runtime")]);
     // The second wait stays open: a1 is still working.
     expect(store.load().at(-1)).toEqual(waitCall("w2"));
     expect(a.working).toBe(true);
