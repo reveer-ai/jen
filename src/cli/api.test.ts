@@ -87,6 +87,24 @@ test("reads the latest items of a conversation with their positions, and a worki
   }
 });
 
+test("reads a page of a conversation before a position, sending before only when given, and a page of more than 200 is refused", async () => {
+  await serve();
+  const root = runtime.add({ name: "home" });
+  runtime.save(root.id, [user("a"), assistant("b"), user("c"), assistant("d")]);
+  expect(await api.conversation(root.id, 2, 3)).toEqual([
+    { seq: 1, item: user("a") },
+    { seq: 2, item: assistant("b") },
+  ]);
+  expect(await api.conversation(root.id, 2, 2)).toEqual([{ seq: 1, item: user("a") }]);
+  await api.conversation(root.id, 200);
+  const paths: string[] = [];
+  const spy = new Api(api.base, api.token, (url, init) => (paths.push(String(url).slice(api.base.length)), fetch(url, init)));
+  await spy.conversation(root.id, 50);
+  await spy.conversation(root.id, 200, 3);
+  expect(paths).toEqual([`/agents/${root.id}/conversation?limit=50`, `/agents/${root.id}/conversation?before=3&limit=200`]);
+  await expect(api.conversation(root.id, 201)).rejects.toMatchObject({ status: 400, message: "limit must be a whole number from 1 to 200" });
+});
+
 test("a stopped agent's stream is refused with 409", async () => {
   await serve();
   const root = runtime.add({ name: "home", state: "stopped" });
