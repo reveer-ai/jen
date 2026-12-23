@@ -368,6 +368,15 @@ describe("the harder tasks' checks", () => {
     const wrong = { ...west, exec: async () => ({ status: 0, stdout: `${westTicket}\n` }) };
     expect(await check!({ agents: [root, east, wrong], replies: [reply], seed: "s", exec })).toEqual(["West didn't file the other worker's ticket exactly"]);
     expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);
+    const pending = worker("West", westTicket, eastTicket);
+    pending.items.splice(4, 2,
+      { type: "tool_call", id: "p", name: "run_command", input: { command: `echo ${eastTicket} > peer.txt`, background: true } },
+      { type: "tool_result", callId: "p", output: "Started job-2 in the background." },
+    );
+    const early = { agents: [root, east, pending], replies: [reply], seed: "s", exec };
+    expect(await check!(early)).toEqual(["the root didn't hear back from West after filing the copy"]);
+    pending.items.splice(-1, 0, from("job-2", `\`echo ${eastTicket} > peer.txt\` exited with code 0.`));
+    expect(await check!(early)).toEqual([]);
     east.items.splice(4, 0, say("I haven't filed it yet."));
     root.items.splice(-2, 1, from("East", "I haven't filed it yet."));
     root.items.push(from("East", "Copy filed."));

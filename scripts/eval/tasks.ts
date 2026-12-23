@@ -491,9 +491,20 @@ export const TASKS: Task[] = [
         // The files prove the end state. To check when the root replied,
         // match the worker's report after filing to its delivery upstairs.
         const got = worker.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === root!.id && item.text.includes(expected.trim()));
-        const filed = worker.items.findIndex((item, j) =>
-          j > got && item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name) && JSON.stringify(item.input).includes("peer.txt"),
-        );
+        const copies = new Set<string>();
+        const jobs = new Set<string>();
+        const filed = worker.items.findIndex((item, j) => {
+          if (j <= got) return false;
+          if (item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name) && JSON.stringify(item.input).includes("peer.txt")) {
+            copies.add(item.id);
+          }
+          if (item.type === "tool_result" && copies.has(item.callId)) {
+            const job = /^(?:Started |This command is still running, as )(job-\d+)/.exec(item.output)?.[1];
+            if (job) jobs.add(job);
+            return /^(Wrote |Edited |Replaced )|` exited with code 0\./.test(item.output);
+          }
+          return item.type === "message" && item.role === "user" && jobs.has(item.from) && item.text.includes("` exited with code 0.");
+        });
         const reports = repliesIn(worker.items.slice(filed));
         const heard = root!.items.findIndex((item, j) => j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && reports.includes(item.text));
         if (sent < 0 || got < 0 || filed < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) {
