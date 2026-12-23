@@ -344,7 +344,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     {
       name: "spawn_agent",
       description:
-        "Start a new sub-agent of your own, and get its ID. Name it for what it's for. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. With `internet` (which needs `workspace`), its commands can reach the internet. It starts with an empty conversation, so send it its task.",
+        "Start a sub-agent and get its ID. Name it for what it's for. Grant only what you have: `spawn` to delegate, `workspace` for its own files and commands. With `internet` (which needs `workspace`), its commands can reach the internet. It starts with an empty conversation, so send it its task.",
       inputSchema: {
         type: "object",
         properties: {
@@ -522,6 +522,7 @@ export function instructions(identity: Identity): string {
   if (offersWait(grant)) {
     lines.push("Ending your turn doesn't stop what you started. A running command or sub-agent wakes you when it reports. Meanwhile carry on with independent work. If you have nothing to reply and can't go on until it reports, call wait.");
   }
+  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages.");
   if (grant.spawn) {
     lines.push(
       "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together. Leave delegated work to them.",

@@ -675,7 +675,10 @@ describe("the agent is told how to work in a tree", () => {
       expect(instructions(identity)).toMatch(/Reply with a complete result, an answer as soon as you have it \(even while other work runs\), or a question only/);
     }
     expect(instructions(child)).not.toMatch(/job-<n>/);
-    expect(instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });
+    expect(working).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    expect(working).toContain("Each agent's workspace is private.");
+    expect(instructions(child)).not.toContain("workspace is private");
   });
 
   test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {
