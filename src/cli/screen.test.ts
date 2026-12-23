@@ -332,7 +332,7 @@ function inputs() {
     root("notes", { thread: thread(exchanges(10)) }),
   );
   // Types data on the screen s, with the layout drawn for it.
-  const type = (data: string, s: ViewState, o: { timeout?: boolean } = {}) => input(data, s, draw(t, s, 60, 12), { roots: t.roots(), ...o });
+  const type = (data: string, s: ViewState, o: { timeout?: boolean } = {}) => input(data, s, draw(t, s, 60, 12), { roots: t.roots(), layout: (s) => draw(t, s, 60, 12), ...o });
   return { t, type };
 }
 
@@ -430,7 +430,7 @@ test("the wheel scrolls three rows, PgUp and PgDn half the rows shown, Home and 
   expect(type("\x1b[4~", up).state.page).toEqual({ mode: "end" });
   // The overview scrolls from its top.
   const many = tree(...Array.from({ length: 10 }, (_, i) => root(`r${i}`)));
-  const go = (data: string, s: ViewState) => input(data, s, draw(many, s, 60, 12), { roots: many.roots() }).state.top;
+  const go = (data: string, s: ViewState) => input(data, s, draw(many, s, 60, 12), { roots: many.roots(), layout: (s) => draw(many, s, 60, 12) }).state.top;
   expect(go(mouse(65, 5), overview())).toBe(3);
   expect(go(`${mouse(65, 5)}${mouse(65, 5)}`, overview())).toBe(6);
   expect(go("\x1b[6~", overview())).toBe(4);
@@ -658,25 +658,39 @@ test("the overview shows a reply more than 200 items back", async () => {
 
 // ---------------------------------------------------------------- found in review
 
-test("a key after one that switches screens in the same chunk isn't read against the old screen", () => {
-  const roots = Array.from({ length: 6 }, (_, i) => root(`r${i}`, { thread: thread([owner("a"), assistant("A reply.")]) }));
+test("the keys after one that switches screens in the same chunk are read against the screen switched to", () => {
+  const long = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
+  const roots = Array.from({ length: 6 }, (_, i) => root(`r${i}`, { thread: thread([owner("a"), assistant(i === 1 ? long : "A reply.")]) }));
   const t = tree(...roots);
-  const type = (data: string, s: ViewState) => input(data, s, draw(t, s, 60, 12), { roots: t.roots() });
+  const type = (data: string, s: ViewState) => input(data, s, draw(t, s, 60, 12), { roots: t.roots(), layout: (s) => draw(t, s, 60, 12) });
   expect(draw(t, overview(), 60, 12).max).toBeGreaterThan(0);
-  for (const data of ["\r\x1b[A", "\r\x1b[5~", "\r\x1b[<64;3;3M", "\rhello"]) {
+  // Enter opens r1's page, which the scroll then scrolls.
+  for (const data of ["\r\x1b[A", "\r\x1b[5~", "\r\x1b[<64;3;3M"]) {
     const next = type(data, overview({ selected: "r1" }));
-    expect(next.state, JSON.stringify(data)).toMatchObject({ where: { kind: "page", root: "r1" }, page: { mode: "end" }, line: { input: "" } });
+    expect(next.state.where, JSON.stringify(data)).toEqual({ kind: "page", root: "r1" });
+    expect(next.state.page.mode, JSON.stringify(data)).toBe("held");
   }
+  // Text, Ctrl-C and a paste go to the page's line.
+  expect(type("\rhello", overview({ selected: "r1" })).state.line.input).toBe("hello");
+  expect(type("\r\x03", overview({ selected: "r1" })).action).toEqual({ kind: "leave" });
+  let s = overview({ selected: "r1" });
+  for (const data of ["\r\x1b[200~first line\n", "second line\nthird", " line\x1b[201~"]) {
+    const next = type(data, s);
+    expect(next.action, JSON.stringify(data)).toEqual({ kind: "none" });
+    s = next.state;
+  }
+  expect(s.line.input).toBe("first line second line third line");
+  // A click opens a page, and the wheel then scrolls it.
   expect(type("\x1b[<0;3;3M\x1b[<64;3;3M", overview()).state).toMatchObject({ where: { kind: "page", root: "r0" }, page: { mode: "end" } });
-  // Back to the overview ends the chunk too.
-  expect(type("\x1b\x1b[B", onPage("r2")).state).toMatchObject({ where: { kind: "overview" }, selected: "r2" });
+  // Back on the overview, ↓ selects the next root.
+  expect(type("\x1b\x1b[B", onPage("r2")).state).toMatchObject({ where: { kind: "overview" }, selected: "r3" });
 });
 
 test("a root selected below what's shown is scrolled to with its line in view, under the indicator", () => {
   const long = Array.from({ length: 12 }, (_, i) => `item ${i}`).join("\n");
   const t = tree(...["archive", "home", "notes"].map((name) => root(name, { thread: thread([owner("a"), assistant(long)]) })));
   let s = overview();
-  for (let i = 0; i < 2; i++) s = input("\x1b[B", s, draw(t, s, 50, 20), { roots: t.roots() }).state;
+  for (let i = 0; i < 2; i++) s = input("\x1b[B", s, draw(t, s, 50, 20), { roots: t.roots(), layout: (s) => draw(t, s, 50, 20) }).state;
   expect(s.selected).toBe("home");
   const lines = draw(t, s, 50, 20).lines;
   expect(lines.map(plain).slice(2, 4)).toEqual([" ↑ 15 more", " ○ @home"]);
@@ -690,15 +704,37 @@ test("a reply's tabs show as spaces, and no control character or escape sequence
   expect(lines.join("")).not.toMatch(/\t|\x07|\r|\x1b\[(2J|31m)/);
   // The agents' lines too.
   expect(draw(t, overview(), 60, 16).lines.map(plain)[2]).toBe(" ⠋ @home  a b[2Jc");
+  // And a tool's name, which the model chose.
+  const called = tree(root("home", { latest: { kind: "call", name: "run\x1b[2J\tx", text: "cmd" }, working: true }));
+  const line = draw(called, overview(), 60, 16).lines[2]!;
+  expect(plain(line)).toBe(" ⠋ @home  → run[2J x cmd");
+  expect(line).not.toMatch(/\t|\x1b\[2J/);
 });
 
-test("a sequence's start held at a chunk's end is read alone once its wait is up, so Alt+[ doesn't swallow the next key", () => {
+test("a sequence's start held at a chunk's end is read alone once its wait is up, so Alt+[ doesn't swallow the keys after it", () => {
   const { type } = inputs();
   const held = type("\x1b[", overview({ line: { input: "hi", note: "", pasting: false } }));
   expect(held.state.held).toBe("\x1b[");
   const alone = type("", held.state, { timeout: true });
   expect(alone.state.held).toBe("");
   expect(type("a", alone.state).state.line.input).toBe("hia");
+  // Keys that could continue a paste's marker are typed too.
+  let s = alone.state;
+  for (const data of ["2", "0", "x"]) s = type(data, s).state;
+  expect(s.line.input).toBe("hi20x");
+  // As is what came with it.
+  expect(type("", type("\x1b[2", s).state, { timeout: true }).state.line.input).toBe("hi20x2");
+});
+
+test("the view reads what it holds alone once its wait is up, with no key after it", () => {
+  vi.useFakeTimers();
+  const t = fakeTerminal();
+  openScreen({ terminal: t.terminal, tree: tree(root("home", { thread: thread([owner("hi"), assistant("Hello.")]) })), now: Date.now, root: "home", send: async () => {}, onLeave: () => {} });
+  t.key("\x1b[");
+  vi.advanceTimersByTime(50);
+  t.key("2");
+  t.key("x");
+  expect(t.screen()).toContain(" › 2x ");
 });
 
 test("a stopped root's page whose first read fails is read again with no key pressed", async () => {

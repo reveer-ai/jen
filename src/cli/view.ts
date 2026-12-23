@@ -135,7 +135,7 @@ function row(a: Watched, indent: number, now: number, rootModel: string, look: R
 function action(e: Action): Seg {
   switch (e.kind) {
     case "call":
-      return seg(`→ ${e.name}${flat(e.text) ? ` ${flat(e.text)}` : ""}`);
+      return seg(`→ ${flat(e.name)}${flat(e.text) ? ` ${flat(e.text)}` : ""}`);
     case "in":
       return seg(`← ${e.from}: ${flat(e.text)}`);
     case "text":

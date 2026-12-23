@@ -89,6 +89,7 @@ const blank = (o: Omit<Row, "segs"> = {}): Row => ({ segs: [], ...o });
 
 // The screen's lines and what they hold.
 export function layout(tree: ScreenTree, s: ViewState, size: Size, now: number): Layout {
+  nextFrame();
   const cols = Math.max(20, size.columns - 1);
   const root = s.where.kind === "page" ? tree.roots().find((r) => r.id === (s.where as { root: string }).root) : undefined;
   return root ? page(tree, root, s, size, cols, now) : overview(tree, s, size, cols, now);
@@ -224,20 +225,25 @@ function footer(line: Line, cols: number, placeholder: string): Row[] {
 // line breaks. A word longer than the width is broken where it reaches it,
 // and a list item's later rows line up under its text.
 export function wrap(text: string, cols: number, indent: number, style?: string): Row[] {
-  // Every frame lays out the whole thread, so each text is wrapped once for
-  // each width it's shown at.
-  const key = `${cols} ${indent} ${style ?? ""} ${text}`;
-  let rows = wrapped.get(key);
-  if (!rows) {
-    if (wrapped.size >= WRAPPED) wrapped.clear();
-    wrapped.set(key, (rows = wrapAnew(text, cols, indent, style)));
-  }
+  // Every frame lays out the whole thread, so a text is wrapped again only
+  // when the shape it's shown at changes.
+  const shape = `${cols} ${indent} ${style ?? ""}`;
+  let shapes = wrapped.get(text);
+  if (!shapes) wrapped.set(text, (shapes = new Map()));
+  let rows = shapes.get(shape);
+  if (!rows) shapes.set(shape, (rows = previous.get(text)?.get(shape) ?? wrapAnew(text, cols, indent, style)));
   return rows;
 }
 
-const wrapped = new Map<string, Row[]>();
-// How many wrapped texts are kept: a view's threads, at one or two widths.
-const WRAPPED = 20_000;
+// Wrapped rows by text and shape: those the frame being laid out has used,
+// and those the frame before it used. What neither has used is let go, so
+// they hold a screen's texts at the widths they're shown at, and no more.
+let wrapped = new Map<string, Map<string, Row[]>>();
+let previous = new Map<string, Map<string, Row[]>>();
+function nextFrame(): void {
+  previous = wrapped;
+  wrapped = new Map();
+}
 
 function wrapAnew(text: string, cols: number, indent: number, style?: string): Row[] {
   const room = Math.max(10, cols - indent);
@@ -283,6 +289,8 @@ export const ESC_MS = 50;
 export interface InputOptions {
   // The roots there are.
   roots: Watched[];
+  // Lays out a screen, for the keys after one that switches to it.
+  layout: (s: ViewState) => Layout;
   // What was held from the last chunk has waited long enough: an ESC alone
   // is Esc, and the start of a sequence is read alone.
   timeout?: boolean;
@@ -291,8 +299,9 @@ export interface InputOptions {
 // What a chunk of raw input does to the view. The view's own keys and the
 // mouse are taken first, in order, and the rest goes to the message line's
 // keys, except inside a paste, which is all text. A send or leave ends the
-// chunk, as does a switch of screens. An escape sequence cut off by the
-// chunk's end is held for the next, or until ESC_MS, and then read alone.
+// chunk. The keys after a switch of screens are read against the screen
+// switched to. An escape sequence cut off by the chunk's end is held for the
+// next, or until ESC_MS, and then read alone.
 export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions): { state: ViewState; action: KeyAction } {
   let state: ViewState = { ...s, held: "" };
   const data = s.held + chunk;
@@ -307,19 +316,20 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     if (next.action.kind === "escape") {
       if (state.where.kind === "overview") return { kind: "leave" };
       state = back(state);
-      return { kind: "none" };
+      at = o.layout(state);
+      return undefined;
     }
     return next.action.kind === "none" ? undefined : next.action;
   };
-  // Applies one of the view's own keys. One that switches screens ends the
-  // chunk, as a send does: the rest was meant for the screen it was typed on,
-  // whose layout this one isn't.
+  // Applies one of the view's own keys, laying out the screen it switches
+  // to, if it does, for the keys after it.
   const own = (f: () => ViewState): KeyAction | undefined => {
     const action = flush();
     if (action) return action;
     const where = state.where;
     state = f();
-    return state.where === where ? undefined : { kind: "none" };
+    if (state.where !== where) at = o.layout(state);
+    return undefined;
   };
   for (let i = 0; i < data.length; ) {
     let action: KeyAction | undefined;
@@ -392,9 +402,10 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     while (j < data.length && /[\x30-\x3f]/.test(data[j]!)) j++;
     while (j < data.length && /[\x20-\x2f]/.test(data[j]!)) j++;
     if (j >= data.length) {
-      // Waited for long enough, it's a key such as Alt+[, which does nothing.
+      // Waited for long enough, it's Alt+[, which does nothing, and what
+      // was typed after it.
       if (o.timeout) {
-        text += data.slice(i);
+        text += data.slice(i + 2);
         break;
       }
       state = { ...state, held: data.slice(i) };
@@ -600,7 +611,8 @@ export function openScreen(o: ScreenOptions): ScreenView {
     clearTimeout(wait);
     if (closed) return;
     if (!at) draw();
-    const next = input(data, state, at!, { roots: tree.roots(), timeout });
+    const size = () => ({ columns: terminal.out.columns, rows: terminal.out.rows });
+    const next = input(data, state, at!, { roots: tree.roots(), timeout, layout: (s) => layout(tree, s, size(), o.now()) });
     const sent = state.where.kind === "page" && next.action.kind === "send";
     state = next.state;
     if (state.held !== "") wait = setTimeout(() => onKey("", true), ESC_MS);
