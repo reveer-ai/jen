@@ -959,7 +959,7 @@ describe("a command in the foreground holds its call open", () => {
     expect(store.owed()).toEqual([{ id: "job-1", label: "sleep 30", call: "c1" }]);
     a.accept(plain("`sleep 30` exited with code 0.", "job-1"));
     await a.idle();
-    expect(store.load().slice(1)).toEqual([run1("c1", "sleep 30"), result("c1", "`sleep 30` exited with code 0."), assistant("slept")]);
+    expect(store.load().slice(1)).toEqual([run1("c1", "sleep 30"), { ...result("c1", "`sleep 30` exited with code 0."), job: "job-1" }, assistant("slept")]);
     expect(store.owed()).toEqual([]);
     expect(store.inbox()).toEqual([]);
   });
@@ -1001,7 +1001,7 @@ describe("a command in the foreground holds its call open", () => {
     a.accept(plain("a done", "job-1"));
     await a.idle();
     expect(model.calls).toHaveLength(2);
-    expect(store.load().slice(1)).toEqual([run1("c1", "a"), run1("c2", "b"), result("c2", "b done"), result("c1", "a done"), assistant("both")]);
+    expect(store.load().slice(1)).toEqual([run1("c1", "a"), run1("c2", "b"), { ...result("c2", "b done"), job: "job-2" }, { ...result("c1", "a done"), job: "job-1" }, assistant("both")]);
   });
 
   test("a message that arrives once one has ended moves only the other", async () => {
@@ -1013,7 +1013,7 @@ describe("a command in the foreground holds its call open", () => {
     store.accept(plain("a done", "job-1"));
     a.accept(plain("status?"));
     await a.idle();
-    expect(store.load().slice(3, 7)).toEqual([result("c1", "a done"), result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-2, which still wakes you when it ends.", "runtime")]);
+    expect(store.load().slice(3, 7)).toEqual([{ ...result("c1", "a done"), job: "job-1" }, result("c2", MOVED("job-2")), user("status?"), user("Still running: job-2 (b). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-2, which still wakes you when it ends.", "runtime")]);
   });
 
   test("a message that arrives before either ends moves both, and is delivered after their results", async () => {
@@ -1055,7 +1055,7 @@ describe("a command in the foreground holds its call open", () => {
     const a = agent(model, [holder()]);
     a.start();
     await a.idle();
-    expect(store.load().slice(1)).toEqual([run1("c1", "npm test"), result("c1", jobEnded("npm test", LOST)), assistant("lost")]);
+    expect(store.load().slice(1)).toEqual([run1("c1", "npm test"), { ...result("c1", jobEnded("npm test", LOST)), job }, assistant("lost")]);
     expect(store.owed()).toEqual([]);
   });
 
@@ -1071,7 +1071,7 @@ describe("a command in the foreground holds its call open", () => {
     expect(model.calls).toHaveLength(1);
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load().slice(4)).toEqual([result("c1", "a done"), result("w1", ALL_REPLIED), user("done", "a1"), assistant("ok")]);
+    expect(store.load().slice(4)).toEqual([{ ...result("c1", "a done"), job: "job-1" }, result("w1", ALL_REPLIED), user("done", "a1"), assistant("ok")]);
   });
 });
 

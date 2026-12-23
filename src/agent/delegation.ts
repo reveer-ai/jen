@@ -405,8 +405,8 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     {
       name: "view_sub_agent",
       description:
-        "Look at one of your sub-agents' work: the latest part of its conversation, oldest first, one line per item, each with its position. " +
-        "Use it only when you need to know how the work is going, never as a way of waiting: the sub-agent's reply comes to you as a message. " +
+        "Inspect a sub-agent's recent messages, tool calls and command output, oldest first. Each line starts with its position. Long items are cut. " +
+        "Don't poll: its reply comes to you as a message. " +
         "Set before to a position to see the items before it. Looking at a stopped sub-agent doesn't make it work.",
       inputSchema: {
         type: "object",
@@ -473,8 +473,9 @@ export async function view(sub: string, parent: string, read: Page, before?: num
   return lines.join("\n");
 }
 
-// One item as a line, or undefined for a tool result, which the view leaves
-// out: a job's or sub-agent's message carries what matters.
+// Show a job's message whether it answered a foreground call or arrived
+// later. Other tool results and runtime reminders can name agents the
+// viewer can't address, as can sender lines and tool arguments.
 function render(sub: string, parent: string, seq: number, item: Item): string | undefined {
   const cut = (text: string) => {
     const flat = text.replace(/\s*\n\s*/g, " ↵ ");
@@ -483,18 +484,21 @@ function render(sub: string, parent: string, seq: number, item: Item): string | 
   switch (item.type) {
     case "message":
       if (item.role === "assistant") return `[${seq}] ${sub}: ${cut(item.text)}`;
-      return `[${seq}] ${item.from === parent ? "parent" : item.from}: ${cut(item.text)}`;
+      if (item.from === "runtime") return undefined;
+      const sender = item.from === parent ? "parent" : item.from.startsWith("job-") ? item.from : item.fromName ?? "sub-agent";
+      return `[${seq}] ${sender}: ${cut(item.text)}`;
     case "tool_call":
       return `[${seq}] → ${item.name} ${cut(summary(item.input))}`.trimEnd();
     case "tool_result":
-      return undefined;
+      return item.job ? `[${seq}] ${item.job}: ${cut(item.output)}` : undefined;
   }
 }
 
-// A tool call's input in brief: its values, strings as they are.
+// A tool call's input in brief, without its target agent's address.
 function summary(input: Json): string {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return JSON.stringify(input);
-  return Object.values(input)
+  const { to, id, ...rest } = input;
+  return Object.values(rest)
     .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
     .join(" ");
 }
@@ -526,7 +530,7 @@ export function instructions(identity: Identity): string {
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
-      "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
+      "Use view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",
       `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
     );

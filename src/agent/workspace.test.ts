@@ -192,7 +192,7 @@ describe("a job's message", () => {
     await vi.waitFor(() => expect(model.calls).toHaveLength(2));
     await agent.idle();
     expect(store.load().slice(2)).toEqual([
-      { type: "tool_result", callId: "c1", output: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
+      { type: "tool_result", callId: "c1", job: "job-1", output: "Error: `ls` failed: the runtime answered 403: the caller has no workspace." },
       { type: "message", role: "assistant", text: "No workspace." },
     ]);
   });

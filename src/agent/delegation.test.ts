@@ -582,6 +582,28 @@ describe("an agent views a sub-agent's conversation", () => {
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([`GET /agents/${a2}`, `GET /agents/${a2}/conversation?limit=50`]);
   });
 
+  test("the view includes foreground job messages, even on a different page from their calls", async () => {
+    serve([
+      entry(1, { type: "tool_call", id: "c", name: "run_command", input: { command: "test" } }),
+      entry(2, { type: "tool_result", callId: "c", job: "job-1", output: "`test` exited with code 0.\nreceipt" }),
+      ...Array.from({ length: 49 }, (_, i) => entry(i + 3, { type: "tool_result", callId: `old-${i}`, output: "other" })),
+    ]);
+    expect(await viewOf({ id: a2 })).toBe("[1] → run_command test\n[2] job-1: `test` exited with code 0. ↵ receipt");
+  });
+
+  test("the view doesn't give the viewer a grandchild's address", async () => {
+    const id = "f1f1f1f1f1f1";
+    serve([
+      entry(1, { type: "tool_result", callId: "c", output: JSON.stringify({ id }) }),
+      entry(2, { type: "tool_call", id: "m", name: "message_sub_agent", input: { to: id, text: "Write it." } }),
+      entry(3, { type: "message", role: "user", from: "runtime", text: `Still working: ${id}.` }),
+      entry(4, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id } }),
+      entry(5, { type: "message", role: "user", from: id, fromName: "Writer", text: "Draft" }),
+      entry(6, { type: "message", role: "user", from: id, text: "Revision" }),
+    ]);
+    expect(await viewOf({ id: a2 })).toBe("[2] → message_sub_agent Write it.\n[4] → view_sub_agent\n[5] Writer: Draft\n[6] sub-agent: Revision");
+  });
+
   test("text past 200 characters is cut, and says so", async () => {
     serve([entry(1, { type: "message", role: "assistant", text: "x".repeat(5000) })]);
     expect(await viewOf({ id: a2 })).toBe(`[1] ${a2}: ${"x".repeat(200)}… [cut: 5000 characters]`);
@@ -648,7 +670,7 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
     expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
     expect(text).toMatch(/Messages from "runtime" say what you started that's still outstanding\./);
-    expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
+    expect(text).toMatch(/view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting/);
   });
 
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {

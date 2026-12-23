@@ -335,7 +335,7 @@ export function openStore(path: string): Store {
       transaction(() => {
         const callId = callOf(job);
         const output = selectFrom.all(job).map((row) => row.text as string).join("\n\n");
-        saveItem({ type: "tool_result", callId, output });
+        saveItem({ type: "tool_result", callId, output, job });
         deleteFrom.run(job);
         deleteOwed.run(job);
       });
