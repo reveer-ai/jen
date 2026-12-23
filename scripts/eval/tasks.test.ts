@@ -300,6 +300,17 @@ describe("the harder tasks' checks", () => {
     expect(await check!(skipped)).toEqual(["l didn't get the finished note from w before replying", "the writer didn't receive the teammate's name and start date"]);
   });
 
+  test("relay: the writer must send a draft, not just repeat the facts for the lead to write it", async () => {
+    const { check } = task("relay");
+    const run = relay();
+    const lead = run.agents[1]!.items;
+    const echo = "The user provided: Priya Raman, starting Monday 7 December. They now ask for a three-sentence welcome note.";
+    lead.splice(3, 0, from("w", echo));
+    expect(await check!(run)).toEqual([]);
+    lead.splice(4, 1);
+    expect(await check!(run)).toEqual(["l didn't get the finished note from w before replying"]);
+  });
+
   test("relay: a note holding the owner's facts passes, and one without them fails", async () => {
     const { check } = task("relay");
     const missing = relay();

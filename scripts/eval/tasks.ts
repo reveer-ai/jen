@@ -383,17 +383,20 @@ export const TASKS: Task[] = [
       // be phrased as "Please send..." as well as a question.
       const request = (text: string) => /\bname\b/i.test(text) && /\b(date|start|join|begin|when|day)/i.test(text);
       const facts = (text: string) => text.includes("Priya") && date.test(text);
+      // An echo of the facts isn't the draft. Look for at least the two
+      // sentence breaks in a three-sentence note; a sender may add context.
+      const draft = (text: string) => facts(text) && text.trim().split(/[.!?]+\s+/).length >= 3;
       for (const [parent, child] of [[root, lead], [lead, writer]] as const) {
         const { items } = parent;
         const received = (from: string, matches: (text: string) => boolean) =>
           items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === from && matches(item.text));
         const asked = received(child.id, request);
         const answered = received(parent.parent, facts);
-        const written = received(child.id, facts);
+        const written = received(child.id, draft);
         if (asked < 0 || answered <= asked || repliesIn(items.slice(0, asked)).length || !repliesIn(items.slice(asked, answered)).some(request)) {
           faults.push(`${parent.id} didn't pass on ${child.id}'s request before getting the details`);
         }
-        if (answered < 0 || written <= answered || !repliesIn(items.slice(written)).some(facts)) {
+        if (answered < 0 || written <= answered || !repliesIn(items.slice(written)).some(draft)) {
           faults.push(`${parent.id} didn't get the finished note from ${child.id} before replying`);
         }
       }
