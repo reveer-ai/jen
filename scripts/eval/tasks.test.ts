@@ -370,6 +370,8 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);
     const pending = worker("West", westTicket, eastTicket);
     pending.items.splice(4, 2,
+      { type: "tool_call", id: "t", name: "run_command", input: { command: "test -e peer.txt || true" } },
+      { type: "tool_result", callId: "t", output: "`test -e peer.txt || true` exited with code 0." },
       { type: "tool_call", id: "p", name: "run_command", input: { command: `echo ${eastTicket} > peer.txt`, background: true } },
       { type: "tool_result", callId: "p", output: "Started job-2 in the background." },
     );

@@ -495,8 +495,11 @@ export const TASKS: Task[] = [
         const jobs = new Set<string>();
         const filed = worker.items.findIndex((item, j) => {
           if (j <= got) return false;
-          if (item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name) && JSON.stringify(item.input).includes("peer.txt")) {
-            copies.add(item.id);
+          if (item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name)) {
+            // A search for peer.txt or a check for its existence can
+            // succeed before the copy. Look for the ticket itself too.
+            const input = JSON.stringify(item.input);
+            if (input.includes("peer.txt") && input.includes(expected.trim())) copies.add(item.id);
           }
           if (item.type === "tool_result" && copies.has(item.callId)) {
             const job = /^(?:Started |This command is still running, as )(job-\d+)/.exec(item.output)?.[1];
