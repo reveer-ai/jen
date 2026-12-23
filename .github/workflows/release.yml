@@ -130,6 +130,9 @@ jobs:
           cp src/machine/launcher/.build/release/jen-machine machine/jen-machine
           codesign --force --sign - --entitlements src/machine/launcher/jen-machine.entitlements machine/jen-machine
           codesign --display --entitlements - machine/jen-machine | grep -q com.apple.security.virtualization
+      # The launcher's tests of what needs no VM, which CI runs only on a pull
+      # request that changes the launcher.
+      - run: swift test --package-path src/machine/launcher
       # Inside the checkout, so npm records the commit it's published from.
       - run: npm run build -- platform "$VERSION" machine dist/platform
       # Both packages run from node_modules as a user installs them, or

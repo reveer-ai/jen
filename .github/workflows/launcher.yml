@@ -1,0 +1,22 @@
+# The machine's launcher, built and signed as a release signs it, and its
+# tests of what needs no VM. Hosted Macs can build Swift but can't start one.
+# GitHub often has no Mac to give, so this runs only on a pull request that
+# changes the launcher, which is a SwiftPM package with nothing outside its
+# folder. A release runs the same tests before it publishes.
+name: Launcher
+
+on:
+  pull_request:
+    paths:
+      - src/machine/launcher/**
+      - .github/workflows/launcher.yml
+
+jobs:
+  launcher:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift build -c release --package-path src/machine/launcher
+      - run: codesign --force --sign - --entitlements src/machine/launcher/jen-machine.entitlements src/machine/launcher/.build/release/jen-machine
+      - run: codesign --display --entitlements - src/machine/launcher/.build/release/jen-machine | grep -q com.apple.security.virtualization
+      - run: swift test --package-path src/machine/launcher
