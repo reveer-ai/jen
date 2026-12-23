@@ -8,6 +8,10 @@ Set by the maintainer while trying [JEN-48](https://linear.app/reveer/issue/JEN-
 
 - **`jen`'s live view goes full screen, as Claude Code's fullscreen renderer does: an overview of the roots at work, and a page for each root with its whole thread, opened by selecting or clicking it.** Messages still go to a root by `@<name>`. *Why:* in an inline view, a thread printed above the view can't be replaced once it scrolls into the terminal's scrollback, so opening one root after another appended their threads. Supersedes 2026-12-12's "`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own" and "Each agent's line shows only its latest action, for now". *Rejected:* a transcript above the inline view, JEN-48's first proposal; erasing only what's still on screen, which leaves part of a long thread behind; clearing the terminal, which takes the user's scrollback with it. [JEN-50](https://linear.app/reveer/issue/JEN-50), a separate task for the full-screen view, was folded into JEN-48, since both rewrite `src/cli/view.ts`.
 
+Set by the maintainer at [JEN-48](https://linear.app/reveer/issue/JEN-48)'s handoff:
+
+- **Several providers at once, [JEN-43](https://linear.app/reveer/issue/JEN-43), isn't needed in 2026, and stays out of a cycle for now.** Supersedes 2026-12-13's "still due in 2026".
+
 ## 2026-12-18
 
 Set by the maintainer in [JEN-49](https://linear.app/reveer/issue/JEN-49):
@@ -47,7 +51,7 @@ Made in [JEN-41](https://linear.app/reveer/issue/JEN-41), with the maintainer on
 Set by the maintainer while aligning [JEN-40](https://linear.app/reveer/issue/JEN-40)'s proposal (`name-sub-agents-and-choose-their-models`):
 
 - **jen allows only models an evaluation shows work, and checks a model once, when it joins the list.** The pull request that adds a model commits its evaluation against luna, and CI checks it's there. Changes that could affect performance, especially to prompts, are evaluated on luna alone. *Why:* re-evaluating every listed model on every change would grow with the list, which the maintainer expects to reach 7 or 8 models. *Accepted:* a change that hurts only another model can go unnoticed; a sweep of every model before each release is the next step if one drifts.
-- **Several providers at once is its own task, [JEN-43](https://linear.app/reveer/issue/JEN-43), still due in 2026.** JEN-40 assumes the one provider the maintainer uses, OpenRouter. *Why:* it had grown JEN-40 past one deliverable. When it lands, agents see each model with its provider, and two providers serving the same model are different choices, since price, limits, speed and data policy differ. A provider is evaluated once, on luna, when it's added.
+- **Several providers at once is its own task, [JEN-43](https://linear.app/reveer/issue/JEN-43).** Its due date, 2026, is *superseded 2026-12-23*: it isn't needed in 2026. JEN-40 assumes the one provider the maintainer uses, OpenRouter. *Why:* it had grown JEN-40 past one deliverable. When it lands, agents see each model with its provider, and two providers serving the same model are different choices, since price, limits, speed and data policy differ. A provider is evaluated once, on luna, when it's added.
 - **A parent decides for itself which model a sub-agent runs on.** *Rejected:* OpenCode's way, where its sub-agent tool takes a model but tells the parent never to set one unless the user asks.
 
 ## 2026-12-12

@@ -35,6 +35,7 @@ Ideas the maintainer wants kept, not yet planned or decided. An idea isn't a com
 ## The `jen` command
 
 - **Selecting and copying text in the full-screen view.** *Raised 2026-12-23, in [JEN-48](https://linear.app/reveer/issue/JEN-48).* The view turns on mouse reporting for the wheel and clicks, which takes the terminal's own selection, and in the maintainer's terminal Shift held in the prototype showed none. The view could select a drag itself, as Claude Code's fullscreen renderer does: highlight it, keep it through redraws and scrolling, and copy it on release with OSC 52, which works over SSH and in tmux with `set-clipboard` on. Kept out of JEN-48's scope by the maintainer.
+- **Pages for sub-agents in the full-screen view.** *Raised 2026-12-23, in [JEN-48](https://linear.app/reveer/issue/JEN-48).* Only roots get a page today, since the owner talks only to roots, and a click on a sub-agent's line opens its root's page. The maintainer expects that to change: a page would let the owner read a sub-agent's conversation, to see how its work went.
 
 ## Distribution
 
