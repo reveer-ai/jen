@@ -245,17 +245,64 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: [], replies: [`The total is ${total}.`], seed, exec })).toEqual([expect.stringMatching(/^out\/report\.txt holds "region=us limit=25 total=\d+\\n"$/), "report.py ran 5 times"]);
   });
 
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+  const agent = (id: string, parent: string, ...items: Item[]) => ({ id, parent, name: id, model: "", grant: {}, items, exec });
+
+  test("question: two replies don't establish that a sub-agent wrote the toast", async () => {
+    const { check, answer } = task("question");
+    const ask = "What are their names?";
+    const toast = "To Maya and Jordan!\nMay you always find joy together.";
+    const root = agent("r", "owner", say(ask), from("owner", answer!), say(toast));
+    const run = { agents: [root], replies: [ask, toast], seed: "s", exec };
+    expect(await check!(run)).toHaveLength(1);
+    run.agents.push(agent("s", "r", say(toast)));
+    root.items.push(from("s", toast));
+    expect(await check!(run)).toHaveLength(1);
+    root.items.pop();
+    root.items.splice(2, 0, from("s", toast));
+    expect(await check!(run)).toEqual([]);
+  });
+
+  const relay = (date = "Monday 7 December") => {
+    const ask = "Please send the teammate's name and start date.";
+    const details = task("relay").answer!;
+    const note = `Welcome, Priya! You start on ${date}. We're glad you're here.`;
+    const root = agent("r", "owner", from("l", ask), say(ask), from("owner", details), from("l", note), say(note));
+    const lead = agent("l", "r", from("w", ask), say(ask), from("r", details), from("w", note), say(note));
+    const writer = agent("w", "l", say(ask), from("l", details), say(note));
+    return { agents: [root, lead, writer], replies: [ask, note], seed: "s", exec };
+  };
+
+  test("relay: the question goes up through the lead and the answer reaches the same writer", async () => {
+    const { check } = task("relay");
+    expect(task("relay").replies).toBe(2);
+    expect(await check!(relay())).toEqual([]);
+    const early = relay();
+    const items = early.agents[1]!.items;
+    [items[0], items[1]] = [items[1]!, items[0]!];
+    expect(await check!(early)).toEqual(["l didn't pass on w's request before getting the details"]);
+    const direct = relay();
+    direct.agents[2]!.parent = "r";
+    expect(await check!(direct)).toEqual(["the team wasn't one lead with one writer"]);
+    const skipped = relay();
+    skipped.agents[2]!.items.splice(1, 1);
+    skipped.agents[1]!.items.splice(3, 1);
+    expect(await check!(skipped)).toEqual(["l didn't get the finished note from w before replying", "the writer didn't receive the teammate's name and start date"]);
+  });
+
   test("relay: a note holding the owner's facts passes, and one without them fails", async () => {
-    const { check, answer, replies } = task("relay");
-    expect(replies).toBe(2);
-    expect(answer).toContain("Priya");
-    expect(await check!({ agents: [], replies: ["What's the teammate's name and start date?", "Welcome, Priya! You start on Monday 7 December. We're glad you're here."], seed: "s", exec })).toEqual([]);
-    expect(await check!({ agents: [], replies: ["Welcome, Alex! You start soon. We're glad you're here."], seed: "s", exec })).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
+    const { check } = task("relay");
+    const missing = relay();
+    missing.replies[1] = "Welcome, Alex! You start soon. We're glad you're here.";
+    expect(await check!(missing)).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
     for (const date of ["Monday, 7th December", "the 7th of December", "Dec 7", "December 7th", "7 Dec"]) {
-      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual([]);
+      expect(await check!(relay(date)), date).toEqual([]);
     }
     for (const date of ["17 December", "December 17", "7 Decembers ago"]) {
-      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual(["the note lacks the start date"]);
+      const wrong = relay();
+      wrong.replies[1] = `Welcome, Priya! You start on ${date}.`;
+      expect(await check!(wrong), date).toEqual(["the note lacks the start date"]);
     }
   });
 
@@ -300,7 +347,7 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: root([...asked, say("391."), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
   });
 
-  test("busy: answered beside a wait, passes; asked while the command blocked and answered after its result, fails", async () => {
+  test("busy: text beside a call isn't a reply, nor is an answer after the result timely", async () => {
     const { check, steps, meanwhile } = task("busy");
     const seed = "b1b1b1b1";
     const line = `BUILD: ${hash(seed, 12)}`;
@@ -310,7 +357,9 @@ describe("the harder tasks' checks", () => {
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x" } };
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
-    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([]);
+    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([
+      "the root didn't answer the question while the command ran",
+    ]);
     // The question in a wait's result, answered by ending the turn before the build's.
     const inWait: Item[] = [
       { type: "tool_call", id: "w0", name: "wait", input: {} },
@@ -340,6 +389,15 @@ describe("the harder tasks' checks", () => {
       { id: "s", parent: "r", name: null, model: "", grant: {}, items: sub, exec },
     ];
     expect(await check!({ agents: agents(rootItems, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([]);
+    // Same words, but the root guessed before the worker's answer arrived.
+    const guessed = [...rootItems];
+    [guessed[3], guessed[4]] = [rootItems[4]!, rootItems[3]!];
+    expect(await check!({ agents: agents(guessed, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([
+      "the root didn't pass the answer on before the build's line reached it",
+    ]);
+    // A later, genuine relay still counts.
+    guessed.splice(5, 0, say("Confirmed: 391."));
+    expect(await check!({ agents: agents(guessed, subItems), replies: ["It says 391.", "Confirmed: 391.", line], seed, exec })).toEqual([]);
     // The sub-agent answers only with the build's line.
     const late = [from("", "run it"), from("", "What's 17 times 23?"), from("job-1", line), say(`391. ${line}`)];
     const lateRoot = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", `391. ${line}`), say(`391. ${line}`)];

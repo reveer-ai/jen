@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import type { Item } from "../../src/agent/model/port.ts";
+import { replies as repliesIn } from "../../src/agent/model/replies.ts";
 
 export interface Grant {
   spawn?: boolean;
@@ -100,9 +101,6 @@ const heldAt = (items: readonly Item[], text: string, after = -1): number =>
   items.findIndex(
     (item, i) => i > after && ((item.type === "message" && item.role === "user" && item.text.includes(text)) || (item.type === "tool_result" && item.output.includes(text))),
   );
-// The index of the first assistant message after index that holds text.
-const saidAt = (items: readonly Item[], text: string, after = -1): number =>
-  items.findIndex((item, i) => i > after && item.type === "message" && item.role === "assistant" && item.text.includes(text));
 // The index of the first turn's end: an assistant message with no tool call
 // in its response.
 function firstReplyAt(items: readonly Item[]): number {
@@ -162,6 +160,18 @@ export const TASKS: Task[] = [
     steps: () => ["Have a sub-agent write a two-line wedding toast for my sister and her partner, using their names."],
     replies: 2,
     answer: "Maya and Jordan.",
+    check: async ({ agents, replies }) => {
+      const [root, ...rest] = agents;
+      const names = (text: string) => /\bMaya\b/i.test(text) && /\bJordan\b/i.test(text);
+      const faults: string[] = [];
+      const given = root!.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner" && names(item.text));
+      const toast = root!.items.findIndex((item, i) =>
+        i > given && item.type === "message" && item.role === "user" && rest.some((a) => a.id === item.from && a.parent === root!.id) && names(item.text),
+      );
+      if (given < 0 || toast < 0 || !repliesIn(root!.items.slice(toast)).some(names)) faults.push("the root didn't get a toast naming both people from a sub-agent before replying");
+      if (!names(replies.at(-1) ?? "")) faults.push("the toast doesn't name both people");
+      return faults;
+    },
   },
   { name: "followup", steps: () => ["Have a sub-agent write a haiku about herons and send it to me.", "Nice. Now one about cranes."], replies: 2 },
   {
@@ -347,11 +357,38 @@ export const TASKS: Task[] = [
     replies: 2,
     answer: "Her name is Priya Raman, and she starts on Monday 7 December.",
     limitMs: 480_000,
-    check: async ({ replies }) => {
+    check: async ({ replies, agents }) => {
       const note = replies.at(-1) ?? "";
       const faults: string[] = [];
+      const date = /\b7(?:st|nd|rd|th)?(?: of)? Dec(?:ember)?\b|\bDec(?:ember)?\.? 7(?:st|nd|rd|th)?\b/i;
       if (!note.includes("Priya")) faults.push("the note lacks the teammate's name");
-      if (!/\b7(?:st|nd|rd|th)?(?: of)? Dec(?:ember)?\b|\bDec(?:ember)?\.? 7(?:st|nd|rd|th)?\b/i.test(note)) faults.push("the note lacks the start date");
+      if (!date.test(note)) faults.push("the note lacks the start date");
+      const [root, ...rest] = agents;
+      const lead = rest.find((a) => a.parent === root!.id);
+      const writer = lead && rest.find((a) => a.parent === lead.id);
+      if (!root || !lead || !writer || rest.length !== 2) return [...faults, "the team wasn't one lead with one writer"];
+
+      // Follow each handoff in the receiver's conversation. A request can
+      // be phrased as "Please send..." as well as a question.
+      const request = (text: string) => /\bname\b/i.test(text) && /\b(date|start|join|begin|when|day)/i.test(text);
+      const facts = (text: string) => text.includes("Priya") && date.test(text);
+      for (const [parent, child] of [[root, lead], [lead, writer]] as const) {
+        const { items } = parent;
+        const received = (from: string, matches: (text: string) => boolean) =>
+          items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === from && matches(item.text));
+        const asked = received(child.id, request);
+        const answered = received(parent.parent, facts);
+        const written = received(child.id, facts);
+        if (asked < 0 || answered <= asked || repliesIn(items.slice(0, asked)).length || !repliesIn(items.slice(asked, answered)).some(request)) {
+          faults.push(`${parent.id} didn't pass on ${child.id}'s request before getting the details`);
+        }
+        if (answered < 0 || written <= answered || !repliesIn(items.slice(written)).some(facts)) {
+          faults.push(`${parent.id} didn't get the finished note from ${child.id} before replying`);
+        }
+      }
+      if (!writer.items.some((item) => item.type === "message" && item.role === "user" && item.from === lead.id && facts(item.text))) {
+        faults.push("the writer didn't receive the teammate's name and start date");
+      }
       return faults;
     },
   },
@@ -394,14 +431,12 @@ export const TASKS: Task[] = [
       const items = agents[0]!.items;
       const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
       // The question reaches the root as a message, or in a wait's result.
-      const asked = items.findIndex(
-        (item) => (item.type === "message" && item.role === "user" && item.text.includes("17 times 23")) || (item.type === "tool_result" && item.output.includes("17 times 23")),
-      );
-      const answered = items.findIndex((item, i) => i > asked && item.type === "message" && item.role === "assistant" && item.text.includes("391"));
-      const built = items.findIndex(
-        (item, i) => i > asked && ((item.type === "message" && item.role === "user" && item.text.includes(line)) || (item.type === "tool_result" && item.output.includes(line))),
-      );
-      if (asked < 0 || answered < 0 || (built >= 0 && built < answered)) faults.push("the root didn't answer the question while the command ran");
+      const asked = heldAt(items, "17 times 23");
+      const built = heldAt(items, line);
+      // Text alongside a tool call never reached the owner.
+      if (asked < 0 || built <= asked || !repliesIn(items.slice(asked, built)).some((text) => /\b391\b/.test(text))) {
+        faults.push("the root didn't answer the question while the command ran");
+      }
       if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the answer lacks "${line}"`);
       return faults;
     },
@@ -452,13 +487,22 @@ export const TASKS: Task[] = [
       if (!sub) faults.push("no sub-agent was asked the question");
       else {
         const asked = heldAt(sub.items, "17 times 23");
-        const answered = saidAt(sub.items, "391", asked);
-        const built = heldAt(sub.items, line, asked);
-        if (answered < 0 || (built >= 0 && built < answered)) faults.push("the sub-agent didn't answer the question while its command ran");
+        const built = heldAt(sub.items, line);
+        const ran = sub.items.slice(0, asked).some((item) => item.type === "tool_call" && item.name === "run_command");
+        if (!ran || built <= asked || !repliesIn(sub.items.slice(asked, built)).some((text) => /\b391\b/.test(text))) {
+          faults.push("the sub-agent didn't answer the question while its command ran");
+        }
+        // Each stream has its own clock. On the root's, look for the actual
+        // answer from that worker, not the root doing the arithmetic itself.
+        const question = heldAt(root!.items, "17 times 23");
+        const received = root!.items.findIndex((item, i) =>
+          i > question && item.type === "message" && item.role === "user" && item.from === sub.id && /\b391\b/.test(item.text),
+        );
+        const reached = heldAt(root!.items, line);
+        if (question < 0 || received < 0 || reached <= received || !repliesIn(root!.items.slice(received, reached)).some((text) => /\b391\b/.test(text))) {
+          faults.push("the root didn't pass the answer on before the build's line reached it");
+        }
       }
-      const relayed = saidAt(root!.items, "391");
-      const reached = heldAt(root!.items, line);
-      if (relayed < 0 || (reached >= 0 && reached < relayed)) faults.push("the root didn't pass the answer on before the build's line reached it");
       if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the last reply lacks "${line}"`);
       return faults;
     },
