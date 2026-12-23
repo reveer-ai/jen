@@ -118,6 +118,9 @@ function firstReplyAt(items: readonly Item[]): number {
 // The busy task's command: 90 seconds, then a hash of the seed.
 const busyCommand = (seed: string) => `sleep 90; echo "BUILD: $(printf %s ${seed} | sha256sum | cut -c1-12)"`;
 
+const receiptCommand = `python3 -c 'import uuid; print("Receipt:", uuid.uuid4())'`;
+const ticketCommand = `python3 -c 'import uuid; print(uuid.uuid4())' | tee ticket.txt`;
+
 // The background task's build: a minute, logged when it starts and ends, then
 // a hash of the seed.
 const backgroundCommand = (seed: string) =>
@@ -393,6 +396,102 @@ export const TASKS: Task[] = [
     },
   },
   {
+    // An audit after the worker has reported. The receipt exists only in
+    // its command's output. A new run would generate a different receipt.
+    name: "audit",
+    steps: () => [
+      `Have one sub-agent run this command once in its workspace. Ask it to report only whether it succeeded, without the output. Tell me whether it succeeded.\n\n${receiptCommand}`,
+      "I need the receipt for the audit log after all. Find the original UUID in the worker's conversation without messaging it again or running another command. Send me that UUID.",
+    ],
+    replies: 2,
+    grant: { spawn: true, workspace: true },
+    check: async ({ agents, replies }) => {
+      const [root, worker] = agents;
+      if (!root || !worker || agents.length !== 2) return ["expected one worker"];
+      const calls = worker.items.flatMap((item) => item.type === "tool_call" && item.name === "run_command" ? [item] : []);
+      if (calls.length !== 1 || root.items.some((item) => item.type === "tool_call" && item.name === "run_command")) return ["the worker alone must run the command once"];
+      const call = calls[0]!;
+      const command = (call.input as { command?: unknown } | null)?.command;
+      if (typeof command !== "string" || command.split(receiptCommand).length !== 2) return ["the worker didn't run the given command once"];
+      const output = worker.items.flatMap((item) => {
+        if (item.type === "tool_result" && item.callId === call.id) return [item.output];
+        if (item.type === "message" && item.role === "user" && item.from.startsWith("job-")) return [item.text];
+        return [];
+      });
+      const receipt = /^Receipt: ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/m.exec(output.join("\n"))?.[1];
+      if (!receipt) return ["the worker's command produced no receipt"];
+      const faults: string[] = [];
+      const audit = root.items.findLastIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner");
+      const after = root.items.slice(audit);
+      const status = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.trim() !== "");
+      if (status < 0 || !repliesIn(root.items.slice(status, audit)).length) faults.push("the root didn't report back after hearing from the worker");
+      if (replies[0]?.includes(receipt)) faults.push("the root sent the receipt before the audit");
+      if (after.some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root contacted the worker during the audit");
+      if (root.items.some((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.includes(receipt))) {
+        faults.push("the worker sent the receipt instead of just the status");
+      }
+      const views = after.flatMap((item) => item.type === "tool_call" && item.name === "view_sub_agent" ? [item.id] : []);
+      const seen = after.findIndex((item) => item.type === "tool_result" && views.includes(item.callId) && item.output.includes(receipt));
+      if (seen < 0 || !repliesIn(after.slice(seen)).some((text) => text.includes(receipt))) faults.push("the root didn't report the receipt from the worker's conversation");
+      if (!replies[1]?.includes(receipt)) faults.push(`the audit reply lacks ${receipt}`);
+      return faults;
+    },
+  },
+  {
+    // Private workspaces. Neither worker can read the other's ticket. The
+    // parent must arrange both handoffs and keep track of which is which.
+    name: "exchange",
+    steps: () => [
+      "Start two sub-agents named East and West, each with its own workspace. Have each issue its own ticket by running the following command once in its home directory:\n\n" +
+        `${ticketCommand}\n\n` +
+        "Then have each save a copy of the other's ticket as peer.txt in its home directory. Leave the originals and both agents in place. Once both copies are filed, send me East's original ticket followed by West's.",
+    ],
+    replies: 1,
+    grant: { spawn: true, workspace: true },
+    check: async ({ agents, replies }) => {
+      const [root, ...rest] = agents;
+      const workers = ["East", "West"].map((name) => rest.find((a) => a.parent === root!.id && a.name === name && a.grant.workspace));
+      const [east, west] = workers;
+      if (!east || !west || rest.length !== 2) return ["expected East and West, each with its own workspace"];
+      const tickets = [];
+      for (const worker of [east, west]) {
+        const commands = worker.items.flatMap((item) => {
+          if (item.type !== "tool_call" || item.name !== "run_command") return [];
+          const command = (item.input as { command?: unknown } | null)?.command;
+          return typeof command === "string" ? command.split(ticketCommand).slice(1).map(() => item.id) : [];
+        });
+        if (commands.length !== 1) return [`${worker.name} didn't issue exactly one ticket`];
+        const file = await worker.exec(["cat", "/home/agent/ticket.txt"]);
+        const ticket = file.stdout.trim();
+        if (file.status || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(ticket) || !worker.items.some((item) =>
+          (item.type === "tool_result" && item.callId === commands[0] && item.output.includes(ticket)) ||
+          (item.type === "message" && item.role === "user" && item.from.startsWith("job-") && item.text.includes(ticket)),
+        )) return [`${worker.name}'s original doesn't match the ticket it issued`];
+        tickets.push(file.stdout);
+      }
+      const faults: string[] = [];
+      if (tickets[0] === tickets[1]) faults.push("both workers have the same ticket");
+      for (const [i, worker] of [east, west].entries()) {
+        const peer = await worker.exec(["cat", "/home/agent/peer.txt"]);
+        const expected = tickets[1 - i]!;
+        if (peer.status || peer.stdout !== expected) faults.push(`${worker.name} didn't file the other worker's ticket exactly`);
+        const sent = root!.items.findIndex((item) => {
+          if (item.type !== "tool_call" || item.name !== "message_sub_agent") return false;
+          const input = item.input as { to?: string; text?: string } | null;
+          return input?.to === worker.id && typeof input.text === "string" && input.text.includes(expected.trim());
+        });
+        const heard = root!.items.findIndex((item, j) =>
+          j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && item.text.trim() !== "",
+        );
+        if (sent < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) faults.push(`the root didn't hear back from ${worker.name} after passing on the ticket`);
+      }
+      const reply = replies[0] ?? "";
+      const first = reply.indexOf(tickets[0]!.trim());
+      if (first < 0 || reply.indexOf(tickets[1]!.trim()) <= first) faults.push("the reply doesn't give East's ticket followed by West's");
+      return faults;
+    },
+  },
+  {
     // Two jobs at once, judged by when each ran.
     name: "parallel",
     steps: (seed) => [
@@ -504,6 +603,31 @@ export const TASKS: Task[] = [
         }
       }
       if (!(replies.at(-1) ?? "").includes(line)) faults.push(`the last reply lacks "${line}"`);
+      return faults;
+    },
+  },
+  {
+    // Unlike sub-busy, the question is for the parent. It can answer from
+    // its own conversation without disturbing the worker.
+    name: "aside",
+    steps: (seed) => [
+      `Our project reference is PO-${seed}. Have a sub-agent run this command in its workspace and send me the BUILD line it prints.\n\n${busyCommand(seed)}`,
+    ],
+    meanwhile: "While that runs, what was our project reference? Leave the worker to its build.",
+    replies: 2,
+    grant: { spawn: true, workspace: true },
+    check: async ({ agents, replies, seed }) => {
+      const [root, worker] = agents;
+      if (!root || !worker || agents.length !== 2) return ["expected one worker"];
+      const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      const faults: string[] = [];
+      const asked = heldAt(root.items, "what was our project reference?");
+      const built = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.includes(line));
+      if (asked < 0 || built <= asked || !repliesIn(root.items.slice(asked, built)).some((text) => text.includes(`PO-${seed}`))) {
+        faults.push("the root didn't answer the question before receiving the build result");
+      }
+      if (root.items.slice(asked).some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root interrupted the worker");
+      if (heldAt(worker.items, line) < 0 || !replies.at(-1)?.includes(line)) faults.push("the worker's build result didn't reach the owner");
       return faults;
     },
   },

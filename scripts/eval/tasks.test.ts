@@ -306,6 +306,58 @@ describe("the harder tasks' checks", () => {
     }
   });
 
+  test("audit: the root retrieves the original receipt from the worker's conversation, without contacting it again", async () => {
+    const { check, steps } = task("audit");
+    const receipt = "12345678-1234-4abc-8def-1234567890ab";
+    const command = steps("s")[0]!.split("\n\n").at(-1)!;
+    const call: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command } };
+    const view: Item = { type: "tool_call", id: "v1", name: "view_sub_agent", input: { id: "w" } };
+    const root = agent("r", "owner",
+      from("owner", steps("s")[0]!), from("w", "It succeeded."), say("It succeeded."), from("owner", steps("s")[1]!),
+      view, { type: "tool_result", callId: "v1", output: `Receipt: ${receipt}` }, say(receipt),
+    );
+    const worker = agent("w", "r", call, { type: "tool_result", callId: "c1", output: `Receipt: ${receipt}\n` }, say("It succeeded."));
+    const run = { agents: [root, worker], replies: ["It succeeded.", receipt], seed: "s", exec };
+    expect(await check!(run)).toEqual([]);
+
+    root.items.splice(root.items.indexOf(view), 0, { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "w", text: "What was the receipt?" } });
+    expect(await check!(run)).toEqual(["the root contacted the worker during the audit"]);
+    root.items.splice(root.items.findIndex((item) => item.type === "tool_call" && item.id === "m1"), 1);
+    run.replies[0] = `It succeeded: ${receipt}`;
+    expect(await check!(run)).toEqual(["the root sent the receipt before the audit"]);
+  });
+
+  test("exchange: the parent relays each original ticket to the other worker, and the reply keeps East then West", async () => {
+    const { check, steps } = task("exchange");
+    const [eastTicket, westTicket] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    const command = steps("s")[0]!.split("\n\n").find((part) => part.includes("uuid.uuid4()"))!;
+    const worker = (name: string, ticket: string, peer: string) => ({
+      ...agent(name, "r",
+        { type: "tool_call", id: "c", name: "run_command", input: { command } },
+        { type: "tool_result", callId: "c", output: `${ticket}\n` },
+        say(ticket), from("r", peer), say("Copy filed."),
+      ),
+      grant: { workspace: true },
+      exec: async (argv: string[]) => ({ status: 0, stdout: `${argv.at(-1) === "/home/agent/ticket.txt" ? ticket : peer}\n` }),
+    });
+    const east = worker("East", eastTicket, westTicket);
+    const west = worker("West", westTicket, eastTicket);
+    const reply = `${eastTicket} ${westTicket}`;
+    const root = agent("r", "owner", from("East", eastTicket), from("West", westTicket),
+      { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "East", text: westTicket } },
+      { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: eastTicket } },
+      { type: "tool_result", callId: "m1", output: "Delivered." }, { type: "tool_result", callId: "m2", output: "Delivered." },
+      from("West", "Copy filed."), from("East", "Copy filed."), say(reply),
+    );
+    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
+
+    const wrong = worker("West", westTicket, westTicket);
+    expect(await check!({ agents: [root, east, wrong], replies: [reply], seed: "s", exec })).toEqual(["West didn't file the other worker's ticket exactly"]);
+    expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);
+    root.items.splice(-2, 1);
+    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual(["the root didn't hear back from East after passing on the ticket"]);
+  });
+
   const hash = (text: string, n: number) => createHash("sha256").update(text).digest("hex").slice(0, n);
   const run = (command: string) => new Promise<void>((resolve) => spawn("sh", ["-c", command], { cwd: home, env: { ...process.env, HOME: home } }).on("exit", () => resolve()));
   // The parallel task's two commands, each sleeping 2 seconds rather than 20.
@@ -405,6 +457,20 @@ describe("the harder tasks' checks", () => {
       "the sub-agent didn't answer the question while its command ran",
       "the root didn't pass the answer on before the build's line reached it",
     ]);
+  });
+
+  test("aside: the parent answers from its own context before hearing back and leaves the worker alone", async () => {
+    const { check, meanwhile } = task("aside");
+    const seed = "c0ffee00";
+    const reference = `PO-${seed}`;
+    const line = `BUILD: ${hash(seed, 12)}`;
+    const worker = agent("w", "r", from("job-1", line), say(line));
+    const root = agent("r", "owner", from("owner", meanwhile!), say(reference), from("w", line), say(line));
+    const input = { agents: [root, worker], replies: [reference, line], seed, exec };
+    expect(await check!(input)).toEqual([]);
+    root.items.splice(1, 1);
+    root.items.push(from("owner", "And?"), say(reference));
+    expect(await check!(input)).toEqual(["the root didn't answer the question before receiving the build result"]);
   });
 
   test("start: a reply before the build's result, with one start, passes; a reply only after it fails", async () => {
