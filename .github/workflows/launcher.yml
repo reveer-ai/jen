@@ -2,7 +2,7 @@
 # tests of what needs no VM. Hosted Macs can build Swift but can't start one.
 # GitHub often has no Mac to give, so this runs only on a pull request that
 # changes the launcher, which is a SwiftPM package with nothing outside its
-# folder. A release runs the same tests before it publishes.
+# folder. A release runs the same tests before anything reaches npm.
 name: Launcher
 
 on:
