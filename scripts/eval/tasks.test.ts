@@ -462,20 +462,6 @@ describe("the harder tasks' checks", () => {
     ]);
   });
 
-  test("aside: the parent answers from its own context before hearing back and leaves the worker alone", async () => {
-    const { check, meanwhile } = task("aside");
-    const seed = "c0ffee00";
-    const reference = `PO-${seed}`;
-    const line = `BUILD: ${hash(seed, 12)}`;
-    const worker = agent("w", "r", from("job-1", line), say(line));
-    const root = agent("r", "owner", from("owner", meanwhile!), say(reference), from("w", line), say(line));
-    const input = { agents: [root, worker], replies: [reference, line], seed, exec };
-    expect(await check!(input)).toEqual([]);
-    root.items.splice(1, 1);
-    root.items.push(from("owner", "And?"), say(reference));
-    expect(await check!(input)).toEqual(["the root didn't answer the question before receiving the build result"]);
-  });
-
   test("start: a reply before the build's result, with one start, passes; a reply only after it fails", async () => {
     const { check } = task("start");
     const seed = "e0e0e0e0";
