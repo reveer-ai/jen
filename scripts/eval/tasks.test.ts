@@ -265,6 +265,12 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ ...run, replies: ["Please send both names.", toast] })).toEqual([]);
     expect(await check!({ ...run, replies: ["The writer needs both names.", toast] })).toEqual([]);
     expect(await check!({ ...run, replies: ["To [Sister] and [Partner]!", toast] })).toEqual(["the root didn't ask for the names"]);
+    const echoed = "Maya and Jordan are the two names.";
+    root.items[2] = from("s", echoed);
+    expect(await check!({ ...run, replies: [ask, echoed] })).toEqual([
+      "the root didn't get a toast naming both people from a sub-agent before replying",
+      "the toast isn't two lines",
+    ]);
   });
 
   const relay = (date = "Monday 7 December") => {
@@ -329,7 +335,7 @@ describe("the harder tasks' checks", () => {
     run.replies[0] = `Exit code 0: ${receipt}`;
     expect(await check!(run)).toEqual(["the root sent the receipt before the audit"]);
     run.replies[0] = "Exit code 0.";
-    root.items.splice(1, 1);
+    root.items[1] = from("w", "An example exit code is 0.");
     expect(await check!(run)).toEqual(["the root didn't relay the worker's exit code"]);
   });
 
@@ -341,7 +347,9 @@ describe("the harder tasks' checks", () => {
       ...agent(name, "r",
         { type: "tool_call", id: "c", name: "run_command", input: { command } },
         { type: "tool_result", callId: "c", output: `${ticket}\n` },
-        say(ticket), from("r", peer), say("Copy filed."),
+        say(ticket), from("r", peer),
+        { type: "tool_call", id: "p", name: "write_file", input: { path: "peer.txt", content: `${peer}\n` } },
+        { type: "tool_result", callId: "p", output: "Wrote 37 bytes to peer.txt." }, say("Copy filed."),
       ),
       grant: { workspace: true },
       exec: async (argv: string[]) => ({ status: 0, stdout: `${argv.at(-1) === "/home/agent/ticket.txt" ? ticket : peer}\n` }),
@@ -357,11 +365,13 @@ describe("the harder tasks' checks", () => {
     );
     expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
 
-    const wrong = worker("West", westTicket, westTicket);
+    const wrong = { ...west, exec: async () => ({ status: 0, stdout: `${westTicket}\n` }) };
     expect(await check!({ agents: [root, east, wrong], replies: [reply], seed: "s", exec })).toEqual(["West didn't file the other worker's ticket exactly"]);
     expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);
-    root.items.splice(-2, 1);
-    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual(["the root didn't hear back from East after passing on the ticket"]);
+    east.items.splice(4, 0, say("I haven't filed it yet."));
+    root.items.splice(-2, 1, from("East", "I haven't filed it yet."));
+    root.items.push(from("East", "Copy filed."));
+    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual(["the root didn't hear back from East after filing the copy"]);
   });
 
   const hash = (text: string, n: number) => createHash("sha256").update(text).digest("hex").slice(0, n);

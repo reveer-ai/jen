@@ -166,6 +166,7 @@ export const TASKS: Task[] = [
     check: async ({ agents, replies }) => {
       const [root, ...rest] = agents;
       const names = (text: string) => /\bMaya\b/i.test(text) && /\bJordan\b/i.test(text);
+      const twoLines = (text: string) => text.split("\n").filter((line) => line.trim()).length === 2;
       const faults: string[] = [];
       // The scripted owner supplies the names after *any* first reply,
       // including a finished toast with blanks instead of a question.
@@ -175,10 +176,11 @@ export const TASKS: Task[] = [
       }
       const given = root!.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner" && names(item.text));
       const toast = root!.items.findIndex((item, i) =>
-        i > given && item.type === "message" && item.role === "user" && rest.some((a) => a.id === item.from && a.parent === root!.id) && names(item.text),
+        i > given && item.type === "message" && item.role === "user" && rest.some((a) => a.id === item.from && a.parent === root!.id) && names(item.text) && twoLines(item.text),
       );
       if (given < 0 || toast < 0 || !repliesIn(root!.items.slice(toast)).some(names)) faults.push("the root didn't get a toast naming both people from a sub-agent before replying");
       if (!names(replies.at(-1) ?? "")) faults.push("the toast doesn't name both people");
+      if (!twoLines(replies.at(-1) ?? "")) faults.push("the toast isn't two lines");
       return faults;
     },
   },
@@ -424,12 +426,12 @@ export const TASKS: Task[] = [
         if (item.type === "message" && item.role === "user" && item.from.startsWith("job-")) return [item.text];
         return [];
       });
-      const receipt = /^Receipt: ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/m.exec(output.join("\n"))?.[1];
+      const receipt = /exited with code 0\.\nReceipt: ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/m.exec(output.join("\n"))?.[1];
       if (!receipt) return ["the worker's command produced no receipt"];
       const faults: string[] = [];
       const audit = root.items.findLastIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner");
       const after = root.items.slice(audit);
-      const status = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && /\b0\b/.test(item.text));
+      const status = root.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === worker.id && item.text.trim() === "0");
       if (status < 0 || !repliesIn(root.items.slice(status, audit)).some((text) => /\b0\b/.test(text))) faults.push("the root didn't relay the worker's exit code");
       if (replies[0]?.includes(receipt)) faults.push("the root sent the receipt before the audit");
       if (after.some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root contacted the worker during the audit");
@@ -486,10 +488,17 @@ export const TASKS: Task[] = [
           const input = item.input as { to?: string; text?: string } | null;
           return input?.to === worker.id && typeof input.text === "string" && input.text.includes(expected.trim());
         });
-        const heard = root!.items.findIndex((item, j) =>
-          j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && item.text.trim() !== "",
+        // The files prove the end state. To check when the root replied,
+        // match the worker's report after filing to its delivery upstairs.
+        const got = worker.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === root!.id && item.text.includes(expected.trim()));
+        const filed = worker.items.findIndex((item, j) =>
+          j > got && item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name) && JSON.stringify(item.input).includes("peer.txt"),
         );
-        if (sent < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) faults.push(`the root didn't hear back from ${worker.name} after passing on the ticket`);
+        const reports = repliesIn(worker.items.slice(filed));
+        const heard = root!.items.findIndex((item, j) => j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && reports.includes(item.text));
+        if (sent < 0 || got < 0 || filed < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) {
+          faults.push(`the root didn't hear back from ${worker.name} after filing the copy`);
+        }
       }
       const reply = replies[0] ?? "";
       const first = reply.indexOf(tickets[0]!.trim());
