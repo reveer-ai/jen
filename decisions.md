@@ -8,6 +8,12 @@ Set by the maintainer in [JEN-49](https://linear.app/reveer/issue/JEN-49):
 
 - **`tend` is dropped. The record's upkeep is edda's `edda-tend` alone, and no pass tends docs, skills or code for now.** Supersedes 2026-11-30's pause, 2026-11-16's rule for approved `tend` proposals, and 2026-11-15's entries on `tend` and on upkeep once a cycle. *Why:* the maintainer will take up upkeep beyond the record later, with other work. `edda-tend` is meant to run weekly on a schedule, which the maintainer will set up later.
 
+## 2026-12-23
+
+Set by the maintainer while trying [JEN-48](https://linear.app/reveer/issue/JEN-48)'s prototype:
+
+- **`jen`'s live view goes full screen, as Claude Code's fullscreen renderer does: an overview of the roots at work, and a page for each root with its whole thread, opened by selecting or clicking it.** Messages still go to a root by `@<name>`. *Why:* in an inline view, a thread printed above the view can't be replaced once it scrolls into the terminal's scrollback, so opening one root after another appended their threads. Supersedes 2026-12-12's "`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own" and "Each agent's line shows only its latest action, for now". *Rejected:* a transcript above the inline view, JEN-48's first proposal; erasing only what's still on screen, which leaves part of a long thread behind; clearing the terminal, which takes the user's scrollback with it. [JEN-50](https://linear.app/reveer/issue/JEN-50), a separate task for the full-screen view, was folded into JEN-48, since both rewrite `src/cli/view.ts`.
+
 ## 2026-12-16
 
 Set by the maintainer in [JEN-45](https://linear.app/reveer/issue/JEN-45):
