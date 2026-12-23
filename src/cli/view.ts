@@ -1,11 +1,10 @@
-// jen's live view of roots and the agents under them, drawn in place at the
-// bottom of the terminal on stderr, without a screen of its own. jen and
-// jen @<name> show it with a line for messages; jen @<name> <message> shows
-// it without one, until the reply. The layout and the keys are pure
-// functions, from state to lines and from a key to the next state, and
-// Display writes the lines; openView runs them against a watcher.
+// jen's live view of a root and the agents under it, drawn in place at the
+// bottom of the terminal on stderr, without a screen of its own, for jen
+// @<name> <message> until the reply. Its layout is a pure function from
+// state to lines, Display writes the lines, and openView runs them against a
+// watcher. The agents' lines and the message line's keys are shared with the
+// full-screen view of jen and jen @<name> (screen.ts).
 
-import { ApiError, Unanswered, type Api } from "./api.ts";
 import type { Action, Watched } from "./watch.ts";
 
 // ---------------------------------------------------------------- layout
@@ -16,8 +15,8 @@ export interface Tree {
   children(id: string): Watched[];
 }
 
-// The message line: what's typed, and a refusal or list of matches shown in
-// place of the hint until the next key.
+// The full-screen view's message line: what's typed, and a refusal or list of
+// matches shown under it until the next key.
 export interface Line {
   input: string;
   note: string;
@@ -36,42 +35,37 @@ export interface FrameOptions {
   columns: number;
   rows: number;
   now: number;
-  // The message line, or none for jen @<name> <message>.
-  line?: Line;
-  // The one root shown, by name, when only one is.
-  single?: string;
   // Whether keys reach the view. Without them, only Ctrl-C leaves it.
   keys?: boolean;
 }
 
-const DIM = "2";
-const BOLD = "1";
+export const DIM = "2";
+export const BOLD = "1";
 const CYAN = "36";
-const YELLOW = "33";
-const RED = "31";
-const REVERSE = "7";
+export const YELLOW = "33";
+export const RED = "31";
+export const REVERSE = "7";
 export const SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 // How often the spinner turns, and the view is drawn while an agent works.
 export const FRAME_MS = 80;
 
 // A run of text, styled with an SGR code or not.
-interface Seg {
+export interface Seg {
   t: string;
   s?: string;
 }
-const seg = (t: string, s?: string): Seg => ({ t, s });
+export const seg = (t: string, s?: string): Seg => ({ t, s });
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 // Width in code points: a wide character takes two columns, so a line holding
 // one may be clipped by the terminal, which autowrap being off allows.
-const width = (text: string) => [...text].length;
+export const width = (text: string) => [...text].length;
 
-// The view's lines: the tree, then, with a message line, a blank line, the
-// line and a blank line, then the hint.
+// The view's lines: the tree, a blank line, then the hint.
 export function frame(tree: Tree, o: FrameOptions): string[] {
   const cols = Math.max(20, o.columns - 1);
   // The lines after the tree, and one row to spare. A terminal too short for
-  // them loses the blank lines, then the tree's last lines.
-  const chrome = o.line ? 4 : 2;
+  // them loses the blank line, then the tree's last lines.
+  const chrome = 2;
   const compact = o.rows - chrome - 1 < 1;
   const max = Math.max(1, o.rows - (compact ? chrome / 2 : chrome) - 1);
   const rows: Seg[][] = [];
@@ -88,19 +82,21 @@ export function frame(tree: Tree, o: FrameOptions): string[] {
   // each time it's cleared. Only a terminal of three rows or fewer is too
   // short for one line of the tree.
   const fits = (all: string[]) => all.slice(-Math.max(1, o.rows - 1));
-  if (!o.line) return fits([...out, ...gap, fit([seg(o.keys === false ? "ctrl-c leave" : "q leave", DIM)], cols)]);
-  const { input, note, sending } = o.line;
-  const placeholder = o.single ? `Message @${o.single}` : "@name and a message";
-  const prompt = input ? [seg("› "), seg(input), seg(" ", REVERSE)] : [seg("› "), seg(" ", REVERSE), seg(placeholder, DIM)];
-  const hint = note ? seg(note, YELLOW) : seg(sending ? "sending…" : input ? "enter send  esc clear" : "esc leave", DIM);
-  return fits([...out, ...gap, fitEnd(prompt, cols), ...gap, fit([hint], cols)]);
+  return fits([...out, ...gap, fit([seg(o.keys === false ? "ctrl-c leave" : "q leave", DIM)], cols)]);
+}
+
+// How a root's own line is drawn: its name reversed while it's selected, and
+// without its latest action when bare.
+export interface RootLook {
+  chosen?: boolean;
+  bare?: boolean;
 }
 
 // An agent's line, then each running agent under it the same way, indented.
 // A stopped root has nothing under it, and a stopped sub-agent doesn't show.
 // rootModel is the model of the root the agent is under.
-function block(tree: Tree, a: Watched, indent: number, now: number, out: Seg[][], rootModel = a.model) {
-  out.push(row(a, indent, now, rootModel));
+export function block(tree: Tree, a: Watched, indent: number, now: number, out: Seg[][], rootModel = a.model, look: RootLook = {}) {
+  out.push(row(a, indent, now, rootModel, look));
   if (a.state === "stopped") return;
   for (const child of tree.children(a.id)) if (child.state !== "stopped") block(tree, child, indent + 2, now, out, rootModel);
 }
@@ -108,15 +104,15 @@ function block(tree: Tree, a: Watched, indent: number, now: number, out: Seg[][]
 // The agent's symbol and name, its model when it isn't its root's, how long
 // it has been working while it is, and its latest action, two spaces after.
 // A root is @<name>; a sub-agent shows its name plain, or its ID without one.
-function row(a: Watched, indent: number, now: number, rootModel: string): Seg[] {
+function row(a: Watched, indent: number, now: number, rootModel: string, look: RootLook): Seg[] {
   const stopped = a.state === "stopped";
   const working = !stopped && a.working;
   const symbol = stopped ? seg("·", DIM) : working ? seg(SPINNER[Math.floor(now / FRAME_MS) % SPINNER.length]!, CYAN) : seg("○", DIM);
-  const name = a.parent === null ? seg(a.name === null ? a.id : `@${a.name}`, stopped ? DIM : BOLD) : seg(a.name ?? a.id);
+  const name = a.parent === null ? seg(a.name === null ? a.id : `@${a.name}`, look.chosen ? REVERSE : stopped ? DIM : BOLD) : seg(a.name ?? a.id);
   const line = [seg(" ".repeat(indent)), symbol, seg(" "), name];
   if (a.model !== rootModel) line.push(seg(` ${a.model.slice(a.model.lastIndexOf("/") + 1)}`, DIM));
   if (working && a.since !== undefined) line.push(seg(` ${duration(now - a.since)}`, DIM));
-  if (!stopped && a.latest) line.push(seg("  "), action(a.latest));
+  if (!stopped && a.latest && !look.bare) line.push(seg("  "), action(a.latest));
   return line;
 }
 
@@ -141,7 +137,7 @@ export function duration(ms: number): string {
 }
 
 // One line of at most cols characters, cut with an ellipsis.
-function fit(segs: Seg[], cols: number): string {
+export function fit(segs: Seg[], cols: number): string {
   const total = segs.reduce((n, x) => n + width(x.t), 0);
   const limit = total <= cols ? Infinity : cols - 1;
   let out = "";
@@ -157,7 +153,7 @@ function fit(segs: Seg[], cols: number): string {
 }
 
 // The message line: its end, cut from the left, so the cursor stays in view.
-function fitEnd(segs: Seg[], cols: number): string {
+export function fitEnd(segs: Seg[], cols: number): string {
   const total = segs.reduce((n, x) => n + width(x.t), 0);
   const [lead, text, cursor] = segs;
   if (total <= cols || width(text!.t) === 0 || cursor!.s !== REVERSE) return fit(segs, cols);
@@ -166,18 +162,20 @@ function fitEnd(segs: Seg[], cols: number): string {
   return fit([lead!, seg("…"), seg(chars.slice(chars.length - keep).join("")), cursor!], cols);
 }
 
-// What's left in place of the view when the user leaves: the roots shown
-// that are still working, and how to watch them again.
-export function leaving(roots: Watched[], single?: string): string | undefined {
+// What's left to say when the user leaves the full-screen view: the roots
+// still working, and how to watch them again.
+export function leaving(roots: Watched[]): string | undefined {
   const busy = roots.filter((r) => r.state === "running" && r.working).map((r) => `@${r.name}`);
   if (busy.length === 0) return undefined;
   const names = busy.length === 1 ? busy[0]! : `${busy.slice(0, -1).join(", ")} and ${busy.at(-1)}`;
-  return `${names} ${busy.length === 1 ? "is" : "are"} still working. Run jen${single ? ` @${single}` : ""} to watch again.`;
+  return `${names} ${busy.length === 1 ? "is" : "are"} still working. Run jen to watch again.`;
 }
 
 // ---------------------------------------------------------------- keys
 
-export type KeyAction = { kind: "none" } | { kind: "send"; to: string; text: string } | { kind: "leave" };
+// escape is Esc with nothing typed, which the view decides what to do with;
+// leave is Ctrl-C, or Ctrl-D with nothing typed.
+export type KeyAction = { kind: "none" } | { kind: "send"; to: string; text: string } | { kind: "escape" } | { kind: "leave" };
 
 export interface KeyOptions {
   // The names of the roots there are.
@@ -233,9 +231,9 @@ export function keys(chunk: string, line: Line, o: KeyOptions): { line: Line; ac
     }
     if (ch === "\x1b") {
       const rest = escapeLength(data, i);
-      // Esc alone: clears what's typed, or leaves.
+      // Esc alone: clears what's typed, or escapes.
       if (rest === 0) {
-        if (input === "") return done({ kind: "leave" });
+        if (input === "") return done({ kind: "escape" });
         input = "";
         continue;
       }
@@ -337,8 +335,6 @@ const HIDE_CURSOR = "\x1b[?25l";
 const SHOW_CURSOR = "\x1b[?25h";
 const WRAP_OFF = "\x1b[?7l";
 const WRAP_ON = "\x1b[?7h";
-const PASTE_ON = "\x1b[?2004h";
-const PASTE_OFF = "\x1b[?2004l";
 
 // Draws frames over each other from the view's first line, and restores the
 // terminal once, however the view ends. Most terminals rewrap the lines
@@ -347,7 +343,6 @@ const PASTE_OFF = "\x1b[?2004l";
 // that clips them instead loses as many lines above the view.
 export class Display {
   readonly #out: Out;
-  readonly #paste: boolean;
   // The last frame's lines, by width in columns, and the size it was drawn at.
   #widths: number[] = [];
   #columns = 0;
@@ -355,9 +350,8 @@ export class Display {
   #open = false;
   #closed = false;
 
-  constructor(out: Out, { paste = false } = {}) {
+  constructor(out: Out) {
     this.#out = out;
-    this.#paste = paste;
   }
 
   get open(): boolean {
@@ -381,7 +375,7 @@ export class Display {
     let lead = "";
     if (!this.#open) {
       this.#open = true;
-      lead = `${HIDE_CURSOR}${WRAP_OFF}${this.#paste ? PASTE_ON : ""}`;
+      lead = `${HIDE_CURSOR}${WRAP_OFF}`;
     }
     // After the terminal gets shorter than the last frame, that frame's move
     // up stopped at the top row, so this one starts a row down, sparing it.
@@ -399,7 +393,7 @@ export class Display {
     this.#closed = true;
     if (!this.#open) return void (last === undefined || this.#out.write(`${last}\n`));
     this.#open = false;
-    this.#out.write(`${this.#toTop()}${last === undefined ? "" : `${last}\n`}${this.#paste ? PASTE_OFF : ""}${WRAP_ON}${SHOW_CURSOR}`);
+    this.#out.write(`${this.#toTop()}${last === undefined ? "" : `${last}\n`}${WRAP_ON}${SHOW_CURSOR}`);
     this.#widths = [];
   }
 }
@@ -423,10 +417,6 @@ export interface ViewOptions {
   terminal: Terminal;
   tree: Tree & { roots(): Watched[] };
   now: () => number;
-  // The one root shown, by name, when only one is.
-  single?: string;
-  // Sends a message; for jen and jen @<name>, which have a message line.
-  send?: (to: string, text: string) => Promise<void>;
   // Called when the user leaves.
   onLeave: () => void;
 }
@@ -440,8 +430,7 @@ export interface View {
 
 export function openView(o: ViewOptions): View {
   const { terminal, tree } = o;
-  const display = new Display(terminal.out, { paste: o.send !== undefined && terminal.keys !== undefined });
-  let line: Line | undefined = o.send ? emptyLine() : undefined;
+  const display = new Display(terminal.out);
   let dirty = true;
   let closed = false;
   const working = () => {
@@ -450,41 +439,13 @@ export function openView(o: ViewOptions): View {
   };
   const draw = () => {
     if (closed) return;
-    display.draw(frame(tree, { columns: terminal.out.columns, rows: terminal.out.rows, now: o.now(), line, single: o.single, keys: terminal.keys !== undefined }));
+    display.draw(frame(tree, { columns: terminal.out.columns, rows: terminal.out.rows, now: o.now(), keys: terminal.keys !== undefined }));
     dirty = false;
   };
   const tick = setInterval(() => (dirty || working()) && draw(), FRAME_MS);
   const offResize = terminal.onResize(draw);
   const offExit = terminal.onExit(() => close());
-  const onKey = (data: string) => {
-    if (!line) {
-      if (leaves(data)) o.onLeave();
-      return;
-    }
-    const roots = tree.roots().map((r) => r.name!);
-    const next = keys(data, line, { roots, single: o.single });
-    line = next.line;
-    draw();
-    if (next.action.kind === "leave") return o.onLeave();
-    if (next.action.kind === "send") void send(next.action.to, next.action.text);
-  };
-  // Sends the message, clearing the line once the runtime accepts it if it
-  // still holds the message, or keeping it with the runtime's reason.
-  const send = async (to: string, text: string) => {
-    const typed = line!.input;
-    line = { ...line!, sending: true };
-    draw();
-    try {
-      await o.send!(to, text);
-      line = { ...line, sending: false, ...(line.input === typed ? { input: "" } : {}) };
-    } catch (error) {
-      line = { ...line, sending: false };
-      if (!(error instanceof ApiError || error instanceof Unanswered)) throw error;
-      line = { ...line, note: `Not sent: ${error.message}` };
-    }
-    draw();
-  };
-  const offKeys = terminal.keys?.(onKey);
+  const offKeys = terminal.keys?.((data) => leaves(data) && o.onLeave());
 
   function close(last?: string) {
     if (closed) return;
@@ -499,14 +460,5 @@ export function openView(o: ViewOptions): View {
   return {
     changed: () => void (dirty = true),
     close,
-  };
-}
-
-// The message line's sender: posts to the root by name, among those shown.
-export function poster(api: Api, tree: Tree): (to: string, text: string) => Promise<void> {
-  return async (to, text) => {
-    const root = tree.roots().find((r) => r.name === to);
-    if (!root) throw new ApiError(404, `no root agent is named ${to}`);
-    await api.post(root.id, text);
   };
 }
