@@ -167,6 +167,12 @@ export const TASKS: Task[] = [
       const [root, ...rest] = agents;
       const names = (text: string) => /\bMaya\b/i.test(text) && /\bJordan\b/i.test(text);
       const faults: string[] = [];
+      // The scripted owner supplies the names after *any* first reply,
+      // including a finished toast with blanks instead of a question.
+      const request = replies[0] ?? "";
+      if (!/\b(names?|called|who)\b/i.test(request) || !/\?|\b(please|needs?|share|tell|give|provide|send|let me know)\b/i.test(request)) {
+        faults.push("the root didn't ask for the names");
+      }
       const given = root!.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner" && names(item.text));
       const toast = root!.items.findIndex((item, i) =>
         i > given && item.type === "message" && item.role === "user" && rest.some((a) => a.id === item.from && a.parent === root!.id) && names(item.text),

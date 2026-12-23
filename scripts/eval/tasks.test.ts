@@ -262,6 +262,9 @@ describe("the harder tasks' checks", () => {
     root.items.pop();
     root.items.splice(2, 0, from("s", toast));
     expect(await check!(run)).toEqual([]);
+    expect(await check!({ ...run, replies: ["Please send both names.", toast] })).toEqual([]);
+    expect(await check!({ ...run, replies: ["The writer needs both names.", toast] })).toEqual([]);
+    expect(await check!({ ...run, replies: ["To [Sister] and [Partner]!", toast] })).toEqual(["the root didn't ask for the names"]);
   });
 
   const relay = (date = "Monday 7 December") => {
