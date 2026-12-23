@@ -12,6 +12,7 @@
 import { Api, ApiError, Unanswered, type Agent, type Item, type StreamEvent } from "./api.ts";
 import { READY_MS } from "./runtime.ts";
 import { Refusal } from "./settings.ts";
+import { mark, Responses, type Response } from "./thread.ts";
 
 export interface FollowOptions {
   api: Api;
@@ -51,32 +52,25 @@ export async function follow(o: FollowOptions): Promise<number> {
   let last: number | undefined;
   let history = true;
   let found = false;
-  // The model response arriving: its text, and whether it called a tool.
-  let response = { open: false, text: "", called: false };
+  // The model responses arriving, by the rule a root's thread uses.
+  const responses = new Responses();
   let reply: string | undefined;
   let gaveUp: string | undefined;
   // Whether the root's last synced said it's working.
   let working = false;
 
-  const end = () => {
-    if (found && response.open && !response.called) reply = response.text.trim();
-    response = { open: false, text: "", called: false };
+  const end = (response: Response | undefined) => {
+    if (response && !response.called) reply = response.text.trim();
   };
   const line = (text: string) => (o.progress ? o.progress(text) : o.say(cut(text, o.columns)));
-  const onItem = (item: Item) => {
+  const onItem = (seq: number, item: Item) => {
     if (!found) {
       found = item.type === "message" && item.role === "user" && item.from === "owner" && item.text === message;
       return;
     }
-    if (item.type === "message" && item.role === "assistant") {
-      response.open = true;
-      response.text += item.text;
-    } else if (item.type === "tool_call") {
-      response.open = true;
-      response.called = true;
-      line(`→ ${item.name} ${summary(item.input)}`);
-    } else {
-      end();
+    end(responses.add(mark(seq, item)));
+    if (item.type === "tool_call") line(`→ ${item.name} ${summary(item.input)}`);
+    else if (!(item.type === "message" && item.role === "assistant")) {
       // An item after the reply means the root has gone on working, whatever
       // the last synced said.
       if (reply !== undefined) working = true;
@@ -86,11 +80,11 @@ export async function follow(o: FollowOptions): Promise<number> {
   const onEvent = (event: StreamEvent) => {
     if (event.type === "item") {
       last = event.seq;
-      if (!history) onItem(event.item);
+      if (!history) onItem(event.seq, event.item);
     } else if (event.type === "synced") {
       last = event.seq;
       working = event.working === true;
-      if (!history) end();
+      if (!history) end(responses.end());
     } else if (event.type === "error" && !history) {
       if (event.gaveUp) gaveUp = event.message;
       else line(`! ${event.message}`);

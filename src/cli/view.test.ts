@@ -1,5 +1,4 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError } from "./api.ts";
 import { Display, duration, emptyLine, frame, keys, leaves, leaving, openView, SPINNER, type Line, type Terminal, type Tree } from "./view.ts";
 import type { Watched } from "./watch.ts";
 
@@ -23,19 +22,7 @@ test("each root, a blank line between, with the agents under it indented by dept
     roots: () => [agent({ id: "a", name: "archive", state: "stopped" }), agent({ id: "h", name: "home" }), agent({ id: "n", name: "notes" })],
     children: (id) => (id === "h" ? [sub] : id === "aaaaaaaaaaaa" ? [deeper] : []),
   };
-  expect(frame(t, { ...size, line: emptyLine() }).map(plain)).toEqual([
-    "· @archive",
-    "",
-    "○ @home",
-    "  ○ aaaaaaaaaaaa",
-    "    ○ bbbbbbbbbbbb",
-    "",
-    "○ @notes",
-    "",
-    "›  @name and a message",
-    "",
-    "esc leave",
-  ]);
+  expect(frame(t, size).map(plain)).toEqual(["· @archive", "", "○ @home", "  ○ aaaaaaaaaaaa", "    ○ bbbbbbbbbbbb", "", "○ @notes", "", "q leave"]);
 });
 
 test("a stopped root is dimmed with nothing under it, and a stopped sub-agent doesn't show", () => {
@@ -104,35 +91,23 @@ test("a line wider than the terminal is cut with …", () => {
 
 test("a tree taller than the terminal ends with how many lines are left out", () => {
   const subs = Array.from({ length: 30 }, (_, i) => agent({ id: `s${i}` }));
-  const lines = frame(tree([agent({ id: "h", name: "home" }), subs]), { ...size, rows: 12, line: emptyLine() });
+  const lines = frame(tree([agent({ id: "h", name: "home" }), subs]), { ...size, rows: 12 });
   expect(lines).toHaveLength(11);
-  expect(plain(lines[6]!)).toBe("… 25 more lines. Make the terminal taller to see them.");
-  expect(plain(lines[5]!)).toBe("  ○ s4");
+  expect(plain(lines[8]!)).toBe("… 23 more lines. Make the terminal taller to see them.");
+  expect(plain(lines[7]!)).toBe("  ○ s6");
 });
 
 test("a terminal too short for the view loses the blank lines, then the tree's last lines", () => {
   const t = tree([agent({ id: "h", name: "home" }), [agent({ id: "s1" }), agent({ id: "s2" })]]);
-  const at = (rows: number, line?: Line) => frame(t, { ...size, rows, line }).map(plain);
-  expect(at(4, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
-  expect(at(3, emptyLine())).toEqual(["›  @name and a message", "esc leave"]);
-  expect(at(5, emptyLine())).toEqual(["○ @home", "… 2 more lines. Make the terminal taller to see them.", "›  @name and a message", "esc leave"]);
-  expect(at(6, emptyLine())).toEqual(["… 3 more lines. Make the terminal taller to see them.", "", "›  @name and a message", "", "esc leave"]);
+  const at = (rows: number) => frame(t, { ...size, rows }).map(plain);
+  expect(at(5)).toEqual(["○ @home", "… 2 more lines. Make the terminal taller to see them.", "", "q leave"]);
   expect(at(3)).toEqual(["… 3 more lines. Make the terminal taller to see them.", "q leave"]);
   expect(at(1)).toEqual(["q leave"]);
   // Without keys, only Ctrl-C leaves.
   expect(frame(t, { ...size, keys: false }).map(plain).at(-1)).toBe("ctrl-c leave");
   // A frame ends without a line break, so it takes only its own rows, and
   // one is always spared.
-  for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows, emptyLine()).length, String(rows)).toBeLessThan(rows);
-});
-
-test("the message line: its placeholder for one root, what's typed, a note, and its end when it's long", () => {
-  const t = tree([agent({ id: "h", name: "home" })]);
-  const at = (line: Partial<Line>, single?: string, columns = 100) => frame(t, { ...size, columns, line: { ...emptyLine(), ...line }, single }).slice(-3).map(plain);
-  expect(at({}, "home")).toEqual(["›  Message @home", "", "esc leave"]);
-  expect(at({ input: "@home hi" })).toEqual(["› @home hi ", "", "enter send  esc clear"]);
-  expect(at({ input: "hi", note: "Start with the @name of the root it's for." })).toEqual(["› hi ", "", "Start with the @name of the root it's for."]);
-  expect(at({ input: `@home ${"a".repeat(50)}end` }, undefined, 30)[0]).toBe(`› …${"a".repeat(22)}end `);
+  for (const rows of [2, 3, 4, 5, 6, 7]) expect(at(rows).length, String(rows)).toBeLessThan(rows);
 });
 
 test("leaving names the roots still working and how to watch them again", () => {
@@ -140,7 +115,6 @@ test("leaving names the roots still working and how to watch them again", () => 
   const notes = agent({ id: "n", name: "notes", working: true });
   const work = agent({ id: "w", name: "work", working: true });
   expect(leaving([home])).toBe("@home is still working. Run jen to watch again.");
-  expect(leaving([home], "home")).toBe("@home is still working. Run jen @home to watch again.");
   expect(leaving([home, notes, work])).toBe("@home, @notes and @work are still working. Run jen to watch again.");
   expect(leaving([agent({ id: "x", name: "x" })])).toBeUndefined();
 });
@@ -191,7 +165,7 @@ test("a paste's markers split between chunks are still seen", () => {
   expect(d.line).toMatchObject({ pasting: true, pending: "\x1b" });
   expect(keys("[201~\r", d.line, roots).action).toEqual({ kind: "send", to: "home", text: "fix the tests" });
   // Outside a paste, Esc alone at a chunk's end is still Esc.
-  expect(type("\x1b").action).toEqual({ kind: "leave" });
+  expect(type("\x1b").action).toEqual({ kind: "escape" });
 });
 
 test("Alt+[ at a read's end doesn't swallow the next key", () => {
@@ -231,9 +205,9 @@ test("a note lasts until the next key", () => {
   expect(type("x", { input: "hi", note: "Start with the @name of the root it's for." }).line.note).toBe("");
 });
 
-test("Esc clears what's typed, or leaves; Ctrl-C leaves; Ctrl-D leaves on an empty line", () => {
+test("Esc clears what's typed, or with nothing typed is escape, which the view decides on; Ctrl-C leaves; Ctrl-D leaves on an empty line", () => {
   expect(type("\x1b", { input: "hi" })).toMatchObject({ line: { input: "" }, action: { kind: "none" } });
-  expect(type("\x1b").action).toEqual({ kind: "leave" });
+  expect(type("\x1b").action).toEqual({ kind: "escape" });
   expect(type("\x03", { input: "hi" }).action).toEqual({ kind: "leave" });
   expect(type("\x04", { input: "hi" })).toMatchObject({ line: { input: "hi" }, action: { kind: "none" } });
   expect(type("\x04").action).toEqual({ kind: "leave" });
@@ -248,18 +222,18 @@ test("without a message line, q, Esc, Ctrl-C and Ctrl-D leave, and other keys do
 
 test("frames are drawn over each other from the view's first line, and closing restores the terminal", () => {
   const written: string[] = [];
-  const display = new Display({ write: (t) => written.push(t), columns: 80, rows: 24 }, { paste: true });
+  const display = new Display({ write: (t) => written.push(t), columns: 80, rows: 24 });
   display.draw(["a", "b", "c"]);
   display.draw(["a", "b"]);
   display.close("@home is still working. Run jen to watch again.");
   display.close("again");
   expect(written).toEqual([
-    // Synchronized, the cursor hidden, autowrap off and bracketed paste on,
-    // from the start of the line, clearing below.
-    "\x1b[?2026h\x1b[?25l\x1b[?7l\x1b[?2004h\r\x1b[Ja\nb\nc\x1b[?2026l",
+    // Synchronized, the cursor hidden and autowrap off, from the start of the
+    // line, clearing below.
+    "\x1b[?2026h\x1b[?25l\x1b[?7l\r\x1b[Ja\nb\nc\x1b[?2026l",
     // Back up two lines to the first, clearing below.
     "\x1b[?2026h\r\x1b[2A\x1b[Ja\nb\x1b[?2026l",
-    "\r\x1b[1A\x1b[J@home is still working. Run jen to watch again.\n\x1b[?2004l\x1b[?7h\x1b[?25h",
+    "\r\x1b[1A\x1b[J@home is still working. Run jen to watch again.\n\x1b[?7h\x1b[?25h",
   ]);
 });
 
@@ -313,11 +287,12 @@ function fakeTerminal({ keys: hasKeys = true } = {}) {
 
 afterEach(() => vi.useRealTimers());
 
-test("a view draws while an agent works, and otherwise only on a change, a key or a resize", () => {
+test("a view draws while an agent works, and otherwise only on a change or a resize", () => {
   vi.useFakeTimers();
   const home = agent({ id: "h", name: "home" });
   const t = fakeTerminal();
-  const view = openView({ terminal: t.terminal, tree: tree([home]), now: Date.now, onLeave: () => {}, send: async () => {} });
+  let left = 0;
+  const view = openView({ terminal: t.terminal, tree: tree([home]), now: Date.now, onLeave: () => left++ });
   expect(t.written).toHaveLength(1);
   vi.advanceTimersByTime(400);
   expect(t.written).toHaveLength(1);
@@ -326,68 +301,21 @@ test("a view draws while an agent works, and otherwise only on a change, a key o
   expect(t.written).toHaveLength(2);
   t.resize();
   t.key("a");
-  expect(t.written).toHaveLength(4);
+  expect(t.written).toHaveLength(3);
+  expect(left).toBe(0);
   home.working = true;
   vi.advanceTimersByTime(400);
-  expect(t.written).toHaveLength(9);
+  expect(t.written).toHaveLength(8);
   view.close();
   expect(t.restored.keys).toBe(true);
   vi.advanceTimersByTime(400);
-  expect(t.written).toHaveLength(10);
-});
-
-test("a message is sent from the line and cleared once accepted, or kept with the runtime's reason", async () => {
-  const t = fakeTerminal();
-  const sent: [string, string][] = [];
-  let refuse = false;
-  const view = openView({
-    terminal: t.terminal,
-    tree: tree([agent({ id: "h", name: "home" })]),
-    now: Date.now,
-    onLeave: () => {},
-    send: async (to, text) => {
-      if (refuse) throw new ApiError(409, "agent h is being deleted");
-      sent.push([to, text]);
-    },
-  });
-  t.key("@home hi\r");
-  await vi.waitFor(() => expect(sent).toEqual([["home", "hi"]]));
-  await vi.waitFor(() => expect(plain(t.written.at(-1)!)).toContain("›  @name and a message"));
-  refuse = true;
-  t.key("@home again\r");
-  await vi.waitFor(() => expect(plain(t.written.at(-1)!)).toContain("› @home again \n\nNot sent: agent h is being deleted"));
-  view.close();
-});
-
-test("Enter while a message is being sent doesn't send it again, and the hint says it's sending", async () => {
-  const t = fakeTerminal();
-  const sent: string[] = [];
-  let accept!: () => void;
-  const view = openView({
-    terminal: t.terminal,
-    tree: tree([agent({ id: "h", name: "home" })]),
-    now: Date.now,
-    onLeave: () => {},
-    send: (_to, text) => {
-      sent.push(text);
-      return new Promise<void>((resolve) => (accept = resolve));
-    },
-  });
-  t.key("@home hi\r");
-  t.key("\r");
-  expect(sent).toEqual(["hi"]);
-  expect(plain(t.written.at(-1)!)).toContain("› @home hi \n\nsending…");
-  accept();
-  await vi.waitFor(() => expect(plain(t.written.at(-1)!)).toContain("›  @name and a message\n\nesc leave"));
-  t.key("@home again\r");
-  expect(sent).toEqual(["hi", "again"]);
-  view.close();
+  expect(t.written).toHaveLength(9);
 });
 
 test("leaving, and the process exiting, both restore the terminal once", () => {
   const t = fakeTerminal();
   let left = 0;
-  const view = openView({ terminal: t.terminal, tree: tree([agent({ id: "h", name: "home" })]), now: Date.now, onLeave: () => left++, send: async () => {} });
+  const view = openView({ terminal: t.terminal, tree: tree([agent({ id: "h", name: "home" })]), now: Date.now, onLeave: () => left++ });
   t.key("\x1b");
   expect(left).toBe(1);
   view.close("bye");
