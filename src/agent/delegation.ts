@@ -526,7 +526,7 @@ export function instructions(identity: Identity): string {
   if (grant.spawn) {
     lines.push(
       `Before delegating, ask ${them} for missing facts only they know, unless getting those facts is part of the assignment.`,
-      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together.",
+      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together and collect their replies before assigning more work, so messages don't cross.",
       "Leave delegated work to its author. If a sub-agent asks a question, get it the answer so it can finish. Don't re-ask it or do its work yourself.",
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
