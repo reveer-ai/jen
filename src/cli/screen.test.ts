@@ -752,3 +752,30 @@ test("a stopped root's page whose first read fails is read again with no key pre
     close();
   }
 });
+
+test("a click after the wheel in one chunk opens the root under the pointer once scrolled", () => {
+  const t = tree(...Array.from({ length: 8 }, (_, i) => root(`r${i}`, { thread: thread([owner("hi"), assistant(`Reply from r${i}.`)]) })));
+  const at = (s: ViewState) => draw(t, s, 60, 12);
+  const type = (data: string, s: ViewState) => input(data, s, at(s), { roots: t.roots(), layout: at });
+  const want = at(type("\x1b[<65;3;6M", overview()).state).clicks[5];
+  expect(want).toBeDefined();
+  expect(at(overview()).clicks[5]).not.toBe(want);
+  expect(type("\x1b[<65;3;6M\x1b[<0;3;6M", overview()).state.where).toEqual({ kind: "page", root: want });
+});
+
+test("a click after Esc on a page in one chunk opens the root clicked on the overview", () => {
+  const t = tree(...["r0", "r1", "r2"].map((n) => root(n, { thread: thread([owner("hi"), assistant(`Reply from ${n}.`)]) })));
+  const at = (s: ViewState) => draw(t, s, 60, 12);
+  expect(at(overview()).clicks[2]).toBe("r0");
+  expect(input("\x1b\x1b[<0;3;3M", onPage("r2"), at(onPage("r2")), { roots: t.roots(), layout: at }).state.where).toEqual({ kind: "page", root: "r0" });
+});
+
+test("a root deleted since the last frame doesn't open, and the keys after it are read on the overview", () => {
+  const all = tree(...Array.from({ length: 8 }, (_, i) => root(`r${i}`, { thread: thread([owner("hi"), assistant(`Reply from r${i}.`)]) })));
+  const s = overview({ selected: "r1" });
+  const last = draw(all, s, 60, 12);
+  const t: ScreenTree = { ...all, roots: () => all.roots().filter((r) => r.id !== "r1") };
+  const next = input("\r\x1b[<65;3;3M", s, last, { roots: t.roots(), layout: (s) => draw(t, s, 60, 12) });
+  expect(next.state.where).toEqual({ kind: "overview" });
+  expect(next.state.top).toBeGreaterThan(0);
+});

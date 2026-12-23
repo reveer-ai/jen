@@ -89,9 +89,9 @@ const blank = (o: Omit<Row, "segs"> = {}): Row => ({ segs: [], ...o });
 
 // The screen's lines and what they hold.
 export function layout(tree: ScreenTree, s: ViewState, size: Size, now: number): Layout {
-  nextFrame();
   const cols = Math.max(20, size.columns - 1);
   const root = s.where.kind === "page" ? tree.roots().find((r) => r.id === (s.where as { root: string }).root) : undefined;
+  nextFrame(root ? "page" : "overview");
   return root ? page(tree, root, s, size, cols, now) : overview(tree, s, size, cols, now);
 }
 
@@ -235,14 +235,20 @@ export function wrap(text: string, cols: number, indent: number, style?: string)
   return rows;
 }
 
-// Wrapped rows by text and shape: those the frame being laid out has used,
-// and those the frame before it used. What neither has used is let go, so
-// they hold a screen's texts at the widths they're shown at, and no more.
-let wrapped = new Map<string, Map<string, Row[]>>();
-let previous = new Map<string, Map<string, Row[]>>();
-function nextFrame(): void {
-  previous = wrapped;
-  wrapped = new Map();
+// Wrapped rows by text and shape, for each screen: those its frame being
+// laid out has used, and those its frame before used. What neither has used
+// is let go, so they hold the overview's texts and the last page's at the
+// widths they're shown at, and no more, and a page opened again from the
+// overview is drawn without wrapping it again.
+type Wrapped = Map<string, Map<string, Row[]>>;
+const screens = { overview: { wrapped: new Map(), previous: new Map() }, page: { wrapped: new Map(), previous: new Map() } } as Record<Where["kind"], { wrapped: Wrapped; previous: Wrapped }>;
+let wrapped: Wrapped = screens.overview.wrapped;
+let previous: Wrapped = screens.overview.previous;
+function nextFrame(screen: Where["kind"]): void {
+  const c = screens[screen];
+  c.previous = c.wrapped;
+  c.wrapped = new Map();
+  ({ wrapped, previous } = c);
 }
 
 function wrapAnew(text: string, cols: number, indent: number, style?: string): Row[] {
@@ -321,14 +327,17 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     }
     return next.action.kind === "none" ? undefined : next.action;
   };
-  // Applies one of the view's own keys, laying out the screen it switches
-  // to, if it does, for the keys after it.
+  // Applies one of the view's own keys, laying out the screen again for the
+  // keys after it if it switched screens or scrolled the overview, whose
+  // clicks are by row. A root deleted since the last frame doesn't open.
   const own = (f: () => ViewState): KeyAction | undefined => {
     const action = flush();
     if (action) return action;
-    const where = state.where;
+    const before = state;
     state = f();
-    if (state.where !== where) at = o.layout(state);
+    const where = state.where;
+    if (where !== before.where && where.kind === "page" && !o.roots.some((r) => r.id === where.root)) state = before;
+    if (state.where !== before.where || (state.where.kind === "overview" && state.top !== before.top)) at = o.layout(state);
     return undefined;
   };
   for (let i = 0; i < data.length; ) {
