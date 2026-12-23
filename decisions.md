@@ -86,8 +86,8 @@ Set by the maintainer on 2026-12-12, widening Foundation:
 
 Set by the maintainer over a prototype of [JEN-38](https://linear.app/reveer/issue/JEN-38)'s view on 2026-12-11 and 12 (`show-agents-working-live`'s proposal).
 
-- **`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own.** *Why:* it leaves the terminal's scrollback as it was. *Rejected:* a full-screen view, as in `less` or `htop`, the issue's first idea.
-- **Each agent's line shows only its latest action, for now.** *Why:* the maintainer stripped the first prototype down to seeing agents and sub-agents work. *Rejected for now:* each agent's past actions, and a root's reply kept above the view.
+- **`jen` draws its live view of agents at the bottom of the terminal, redrawn in place, not on a screen of its own.** *Why:* it leaves the terminal's scrollback as it was. *Rejected:* a full-screen view, as in `less` or `htop`, the issue's first idea. *Superseded 2026-12-23* by the full-screen view, above.
+- **Each agent's line shows only its latest action, for now.** *Why:* the maintainer stripped the first prototype down to seeing agents and sub-agents work. *Rejected for now:* each agent's past actions, and a root's reply kept above the view. *Superseded 2026-12-23* by the full-screen view, above.
 - **An agent's state is a symbol alone: a spinner working, `○` idle, `·` stopped.** *Why:* each symbol means one state, and the maintainer preferred them without words. *Rejected:* status words beside them, and a key to them, dropped for now. Latest actions aren't lined up in a column either: the maintainer didn't like it shifting as names, times and depths change.
 - **Only roots take messages in the view, named by `@<name>` at the start of the line.** *Why:* `@<name>` is how a root is named on the command line. *Rejected:* choosing the root with the arrow keys.
 - **`jen @<name> <message>` shows the view without a message line while it waits, and still ends with the reply.** *Why:* scripts get the reply as before. *Rejected:* opening the interactive view.
