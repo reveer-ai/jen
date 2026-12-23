@@ -22,7 +22,7 @@ On 2026-12-17 the maintainer talked with `@dev` through `jen @dev` and couldn't 
 - *Every root's whole conversation on the overview.* With several roots the replies the owner is waiting for would be buried, and the maintainer asked for the last reply only, with the whole thread a selection away.
 - *Pages for sub-agents.* The owner doesn't talk to sub-agents. Their latest actions show on their lines, and a click on one opens its root's page.
 - *Reading the whole conversation when a page opens.* A root that has worked for weeks holds thousands of items, most of them tool calls and results. A page reads backwards from the end, as far as the screen and the user's scrolling need.
-- *Selecting and copying text in the view itself*, as Claude Code does. Turning on mouse reporting takes the terminal's own selection, which comes back with Shift held, or Option in macOS terminals. The view's own selection can follow if that proves too awkward.
+- *Selecting and copying text in the view itself*, as Claude Code does. Turning on mouse reporting takes the terminal's own selection, which some terminals give back with a key held, Shift in most, and others don't. The maintainer kept the view's own selection out of scope for now.
 - *Taking `jen @<name> <message>` full screen too.* A command that ends by printing a reply would flash a screen and then leave it.
 
 ## Capabilities

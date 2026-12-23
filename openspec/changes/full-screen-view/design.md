@@ -20,7 +20,7 @@ See [proposal.md](proposal.md) for why. The maintainer settled what the screens 
 
 **Non-Goals:**
 - Pages for sub-agents, or sub-agents' messages in a thread (proposal).
-- Selecting and copying text in the view itself (proposal). The terminal's own selection works with Shift held, or Option in macOS terminals.
+- Selecting and copying text in the view itself (proposal). The maintainer kept it out of scope on 2026-12-23, after finding that Shift held in the prototype selected nothing visibly.
 - Rendering Markdown. Replies show as the model wrote them, wrapped.
 - Any change to the runtime, the agent or what a model sees.
 
@@ -209,7 +209,7 @@ The other lines don't change.
 
 ## Risks / Trade-offs
 
-- **[Mouse reporting takes the terminal's own selection]** While the view is open, a drag selects text only with Shift held, or Option in macOS terminals, and some terminals offer neither. → Accepted for now (proposal). A user who needs plain selection can hold Shift or Option, or read a reply from `jen @<name> <message>`'s output; the view's own selection is a later change if needed.
+- **[Mouse reporting takes the terminal's own selection]** While the view is open, a drag selects text only with a key held to bypass mouse reporting, Shift in most terminals and Option or Fn in macOS ones, and some terminals offer none. In the maintainer's terminal on 2026-12-23, Shift held in the prototype showed no selection, perhaps because frames redrawn under it cleared it, which drawing only changed rows makes rarer but doesn't prevent. → Accepted for now: copying from the view may not work, and a reply can be copied from `jen @<name> <message>`'s output. The view's own selection, copied with OSC 52 on release, is kept as an idea in `.edda/ideas.md`.
 - **[Terminals that turn the wheel into arrow keys]** Without mouse reporting, as in tmux with its `mouse` option off, many terminals send ↑ and ↓ on the alternate screen for the wheel. → On a page that scrolls, as wanted. On the overview it moves the selection, which is harmless.
 - **[Overview rows go unread with many roots]** Every idle root's last reply shows in full, so a few long replies fill the overview. → It scrolls, and the maintainer chose full replies over cut ones in the prototype.
 - **[What's read]** A root's first read is up to 200 items with every tool result, which the thread then drops, and the overview may read further pages for a root that has worked long since its last reply. → Read once per root per view, from the runtime on `127.0.0.1`. The inline view keeps its read of 50.

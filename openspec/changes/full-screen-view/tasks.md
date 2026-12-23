@@ -19,8 +19,8 @@
 
 ## 4. Docs
 
-- [ ] 4.1 Update `docs/architecture.html`'s section on watching agents work, and `README.md`'s paragraph on `jen`, for the overview, the pages, the alternate screen and selecting text with Shift or Option. Verify by reading each against the specs.
+- [ ] 4.1 Update `docs/architecture.html`'s section on watching agents work, and `README.md`'s paragraph on `jen`, for the overview, the pages, the alternate screen, and that a terminal's own selection may need a key held, such as Shift, or may not work. Verify by reading each against the specs.
 
 ## Workflow follow-up
 
-- After the release that holds this, the maintainer runs `jen` in their own terminals, on Linux and on a Mac, while a root works with sub-agents, and checks the wheel, clicks, selecting text with Shift or Option, and leaving. Neither ran before the merge.
+- After the release that holds this, the maintainer runs `jen` in their own terminals, on Linux and on a Mac, while a root works with sub-agents, and checks the wheel, clicks, whether a key held lets the terminal select text, and leaving. Neither ran before the merge.
