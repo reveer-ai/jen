@@ -9,7 +9,7 @@
 
 import { ApiError, Unanswered } from "./api.ts";
 import type { Entry, Thread } from "./thread.ts";
-import { block, BOLD, DIM, emptyLine, fit, fitEnd, FRAME_MS, keys, RED, REVERSE, seg, SYNC_END, SYNC_START, width, YELLOW, type KeyAction, type Line, type Out, type Seg, type Terminal, type Tree } from "./view.ts";
+import { block, BOLD, DIM, emptyLine, printable, fit, fitEnd, FRAME_MS, keys, RED, REVERSE, seg, SYNC_END, SYNC_START, width, YELLOW, type KeyAction, type Line, type Out, type Seg, type Terminal, type Tree } from "./view.ts";
 import type { Watched } from "./watch.ts";
 
 // ---------------------------------------------------------------- state
@@ -224,9 +224,25 @@ function footer(line: Line, cols: number, placeholder: string): Row[] {
 // line breaks. A word longer than the width is broken where it reaches it,
 // and a list item's later rows line up under its text.
 export function wrap(text: string, cols: number, indent: number, style?: string): Row[] {
+  // Every frame lays out the whole thread, so each text is wrapped once for
+  // each width it's shown at.
+  const key = `${cols} ${indent} ${style ?? ""} ${text}`;
+  let rows = wrapped.get(key);
+  if (!rows) {
+    if (wrapped.size >= WRAPPED) wrapped.clear();
+    wrapped.set(key, (rows = wrapAnew(text, cols, indent, style)));
+  }
+  return rows;
+}
+
+const wrapped = new Map<string, Row[]>();
+// How many wrapped texts are kept: a view's threads, at one or two widths.
+const WRAPPED = 20_000;
+
+function wrapAnew(text: string, cols: number, indent: number, style?: string): Row[] {
   const room = Math.max(10, cols - indent);
   const rows: Row[] = [];
-  for (const para of text.split("\n")) {
+  for (const para of printable(text).split("\n")) {
     if (para.trim() === "") {
       rows.push(blank());
       continue;
@@ -261,21 +277,22 @@ export function wrap(text: string, cols: number, indent: number, style?: string)
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
-// How long an ESC alone at a chunk's end waits for the rest of a sequence.
+// How long input held at a chunk's end waits for the rest of its sequence.
 export const ESC_MS = 50;
 
 export interface InputOptions {
   // The roots there are.
   roots: Watched[];
-  // An ESC held from the last chunk has waited long enough: it's Esc.
+  // What was held from the last chunk has waited long enough: an ESC alone
+  // is Esc, and the start of a sequence is read alone.
   timeout?: boolean;
 }
 
 // What a chunk of raw input does to the view. The view's own keys and the
 // mouse are taken first, in order, and the rest goes to the message line's
 // keys, except inside a paste, which is all text. A send or leave ends the
-// chunk. An escape sequence cut off by the chunk's end is held for the next,
-// and an ESC alone at its end is held until the next or ESC_MS.
+// chunk, as does a switch of screens. An escape sequence cut off by the
+// chunk's end is held for the next, or until ESC_MS, and then read alone.
 export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions): { state: ViewState; action: KeyAction } {
   let state: ViewState = { ...s, held: "" };
   const data = s.held + chunk;
@@ -290,15 +307,19 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     if (next.action.kind === "escape") {
       if (state.where.kind === "overview") return { kind: "leave" };
       state = back(state);
-      return undefined;
+      return { kind: "none" };
     }
     return next.action.kind === "none" ? undefined : next.action;
   };
+  // Applies one of the view's own keys. One that switches screens ends the
+  // chunk, as a send does: the rest was meant for the screen it was typed on,
+  // whose layout this one isn't.
   const own = (f: () => ViewState): KeyAction | undefined => {
     const action = flush();
     if (action) return action;
+    const where = state.where;
     state = f();
-    return undefined;
+    return state.where === where ? undefined : { kind: "none" };
   };
   for (let i = 0; i < data.length; ) {
     let action: KeyAction | undefined;
@@ -347,6 +368,10 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     }
     if (next === "O") {
       if (i + 2 >= data.length) {
+        if (o.timeout) {
+          text += data.slice(i);
+          break;
+        }
         state = { ...state, held: data.slice(i) };
         break;
       }
@@ -367,6 +392,11 @@ export function input(chunk: string, s: ViewState, at: Layout, o: InputOptions):
     while (j < data.length && /[\x30-\x3f]/.test(data[j]!)) j++;
     while (j < data.length && /[\x20-\x2f]/.test(data[j]!)) j++;
     if (j >= data.length) {
+      // Waited for long enough, it's a key such as Alt+[, which does nothing.
+      if (o.timeout) {
+        text += data.slice(i);
+        break;
+      }
       state = { ...state, held: data.slice(i) };
       break;
     }
@@ -422,8 +452,12 @@ function select(s: ViewState, at: Layout, roots: Watched[], by: number): ViewSta
   const next = roots[now < 0 ? (by > 0 ? 0 : roots.length - 1) : Math.min(roots.length - 1, Math.max(0, now + by))]!;
   const rows = at.roots.get(next.id);
   const top = Math.min(s.top, at.max);
-  const shown = rows !== undefined && rows.first >= top && rows.last < top + at.room;
-  return { ...s, selected: next.id, top: rows === undefined || shown ? top : Math.min(rows.first, at.max) };
+  // The rows the indicators above and below don't take.
+  const first = top > 0 ? top + 1 : top;
+  const last = top + at.room - 1 - (top < at.max ? 1 : 0);
+  const shown = rows !== undefined && rows.first >= first && rows.last <= last;
+  // Scrolled to the blank line before its first, so ↑ <n> more takes that.
+  return { ...s, selected: next.id, top: rows === undefined || shown ? top : Math.min(Math.max(0, rows.first - 1), at.max) };
 }
 
 // Scrolls by n rows, up when negative; Infinity is the end, and -Infinity
@@ -569,7 +603,7 @@ export function openScreen(o: ScreenOptions): ScreenView {
     const next = input(data, state, at!, { roots: tree.roots(), timeout });
     const sent = state.where.kind === "page" && next.action.kind === "send";
     state = next.state;
-    if (state.held === "\x1b") wait = setTimeout(() => onKey("", true), ESC_MS);
+    if (state.held !== "") wait = setTimeout(() => onKey("", true), ESC_MS);
     // Sending from a page follows its end again.
     if (sent) state = { ...state, page: { mode: "end" } };
     draw();

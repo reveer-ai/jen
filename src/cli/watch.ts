@@ -197,19 +197,20 @@ export class Watcher {
   }
 
   // Runs a read of a's thread unless one is under way. One that fails is
-  // let go after a pause, so the screen asks again.
+  // let go after a pause, and a change then has the screen ask again, even
+  // with nothing else to draw it.
   #reading(a: Watched, read: (thread: Thread) => Promise<void>) {
     if (this.#reads.has(a.id)) return;
     const thread = a.thread!;
     const done = (async () => {
       try {
         await read(thread);
-        if (!this.#closed) this.#o.onChange();
       } catch {
         await new Promise((resolve) => setTimeout(resolve, this.#o.retryMs));
       } finally {
         this.#reads.delete(a.id);
       }
+      if (!this.#closed) this.#o.onChange();
     })();
     this.#reads.set(a.id, done);
   }

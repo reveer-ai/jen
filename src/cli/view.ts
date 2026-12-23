@@ -55,7 +55,23 @@ export interface Seg {
   s?: string;
 }
 export const seg = (t: string, s?: string): Seg => ({ t, s });
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+// Text as it may reach the terminal: each tab as the spaces to the next stop
+// of eight, and no other control character, which would move the cursor or
+// write a sequence of its own. Line breaks stay.
+export function printable(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      let out = "";
+      for (const ch of line) {
+        if (ch === "\t") out += " ".repeat(8 - ([...out].length % 8));
+        else if (!/[\x00-\x1f\x7f-\x9f]/.test(ch)) out += ch;
+      }
+      return out;
+    })
+    .join("\n");
+}
+const flat = (text: string) => printable(text.replace(/\s+/g, " ")).trim();
 // Width in code points: a wide character takes two columns, so a line holding
 // one may be clipped by the terminal, which autowrap being off allows.
 export const width = (text: string) => [...text].length;

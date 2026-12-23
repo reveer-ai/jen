@@ -655,3 +655,64 @@ test("the overview shows a reply more than 200 items back", async () => {
     close();
   }
 });
+
+// ---------------------------------------------------------------- found in review
+
+test("a key after one that switches screens in the same chunk isn't read against the old screen", () => {
+  const roots = Array.from({ length: 6 }, (_, i) => root(`r${i}`, { thread: thread([owner("a"), assistant("A reply.")]) }));
+  const t = tree(...roots);
+  const type = (data: string, s: ViewState) => input(data, s, draw(t, s, 60, 12), { roots: t.roots() });
+  expect(draw(t, overview(), 60, 12).max).toBeGreaterThan(0);
+  for (const data of ["\r\x1b[A", "\r\x1b[5~", "\r\x1b[<64;3;3M", "\rhello"]) {
+    const next = type(data, overview({ selected: "r1" }));
+    expect(next.state, JSON.stringify(data)).toMatchObject({ where: { kind: "page", root: "r1" }, page: { mode: "end" }, line: { input: "" } });
+  }
+  expect(type("\x1b[<0;3;3M\x1b[<64;3;3M", overview()).state).toMatchObject({ where: { kind: "page", root: "r0" }, page: { mode: "end" } });
+  // Back to the overview ends the chunk too.
+  expect(type("\x1b\x1b[B", onPage("r2")).state).toMatchObject({ where: { kind: "overview" }, selected: "r2" });
+});
+
+test("a root selected below what's shown is scrolled to with its line in view, under the indicator", () => {
+  const long = Array.from({ length: 12 }, (_, i) => `item ${i}`).join("\n");
+  const t = tree(...["archive", "home", "notes"].map((name) => root(name, { thread: thread([owner("a"), assistant(long)]) })));
+  let s = overview();
+  for (let i = 0; i < 2; i++) s = input("\x1b[B", s, draw(t, s, 50, 20), { roots: t.roots() }).state;
+  expect(s.selected).toBe("home");
+  const lines = draw(t, s, 50, 20).lines;
+  expect(lines.map(plain).slice(2, 4)).toEqual([" ↑ 15 more", " ○ @home"]);
+  expect(lines[3]).toContain("\x1b[7m@home\x1b[0m");
+});
+
+test("a reply's tabs show as spaces, and no control character or escape sequence in it reaches the terminal", () => {
+  const t = tree(root("home", { latest: { kind: "text", text: "a\tb\x1b[2Jc" }, working: true, thread: thread([owner("build"), assistant("build:\n\tgo build ./...\n\x1b[31mred\x1b[0m\x07 done\r")]) }));
+  const lines = draw(t, onPage("home"), 60, 16).lines;
+  expect(lines.map(plain).filter((l) => l.startsWith("   "))).toEqual(["   build", "   build:", "           go build ./...", "   [31mred[0m done"]);
+  expect(lines.join("")).not.toMatch(/\t|\x07|\r|\x1b\[(2J|31m)/);
+  // The agents' lines too.
+  expect(draw(t, overview(), 60, 16).lines.map(plain)[2]).toBe(" ⠋ @home  a b[2Jc");
+});
+
+test("a sequence's start held at a chunk's end is read alone once its wait is up, so Alt+[ doesn't swallow the next key", () => {
+  const { type } = inputs();
+  const held = type("\x1b[", overview({ line: { input: "hi", note: "", pasting: false } }));
+  expect(held.state.held).toBe("\x1b[");
+  const alone = type("", held.state, { timeout: true });
+  expect(alone.state.held).toBe("");
+  expect(type("a", alone.state).state.line.input).toBe("hia");
+});
+
+test("a stopped root's page whose first read fails is read again with no key pressed", async () => {
+  runtime = new FakeRuntime();
+  await runtime.listen();
+  const archive = runtime.add({ name: "archive", state: "stopped" });
+  runtime.save(archive.id, [owner("hi"), assistant("Hello.")]);
+  let failed = 0;
+  runtime.intercept = (method, path) => (method === "GET" && path.includes("/conversation") && failed++ === 0 ? 500 : undefined);
+  const { t, close } = await live(runtime, "archive");
+  try {
+    await vi.waitFor(() => expect(t.screen()).toContain("   Hello."));
+    expect(failed).toBe(2);
+  } finally {
+    close();
+  }
+});
