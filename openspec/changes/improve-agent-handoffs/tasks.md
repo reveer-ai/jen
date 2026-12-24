@@ -12,7 +12,7 @@
 - [x] 2.2 Keep the job ID with a foreground answer. Test a result separated from its call and compare `audit` (`0faa73`).
 - [x] 2.3 Preserve nonblank text through the outbox. Test blank responses and joined text, both forms of report delivery and a missing newline in a peer file.
 - [x] 2.4 Name targets in the view. Test all five addressed calls across a page boundary, interrupted spawn, deletion, reopening and malformed arguments. Check that stored items and model arguments stay unchanged.
-- [ ] 2.5 Compare target names with the preceding build and inspect the views in the saved transcripts.
+- [x] 2.5 Compare target names with the preceding build and inspect the views in the saved transcripts (`236e48`). Check both workers' inboxes against the parent's answer.
 - [x] 2.6 Check the updated architecture and interaction views against a recorded conversation, including text beside a tool call.
 
 ## 3. Keep only the guidance that helps

@@ -43,6 +43,8 @@ Every addressed tool already looks up the target to check it is a direct child. 
 
 Show the name, then only the message text or the numeric page position where applicable. Falling back to printing arbitrary arguments on a malformed call could reveal the address.
 
+In `236e48:2` the parent saw exactly which case went to Cedar and which went to Elm. In `:43` it saw two messages without recipients and couldn't tell. The two recipients were visible in 30/30 views with the change and 0/30 without it. Checking the answers against the workers' inboxes, 30 vs 23 parents gave both assignments. All 60 leads chose the same order, so a guess could be right. This was a one-off prompt; its shared checks alone don't test the mapping.
+
 ### Keep guidance where agents act on it
 
 In `0f4cf4` workers ran a stray full stop in 100 of 472 commands sent in prose and none of 248 marked as code. General advice still let punctuation through (`ce9593`). Put the quoting hint on the message text. After that change, seven of 210 workers' tasks started without a required workspace. Explain that grant on `spawn_agent` itself. The next 210 had no omissions. This was a before/after observation; the grant wording was part of a combined comparison.
