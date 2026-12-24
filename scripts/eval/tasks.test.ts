@@ -416,6 +416,22 @@ describe("the harder tasks' checks", () => {
     expect(await check!(twice)).toEqual(["the root didn't hear back from West after filing the copy"]);
     repeated.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
     expect(await check!(twice)).toEqual([]);
+    // A first attempt like 6697a0:772 is one byte short. The final file
+    // is right, but only the report after the correction counts.
+    for (const input of [{ path: "peer.txt", content: eastTicket }, { path: "old/peer.txt", content: `${eastTicket}\n` }]) {
+      const corrected = worker("West", westTicket, eastTicket);
+      corrected.items.splice(4, 0,
+        { type: "tool_call", id: "early", name: "write_file", input },
+        { type: "tool_result", callId: "early", output: `Wrote ${input.content.length} bytes to ${input.path}.` },
+        say("Copy filed."),
+        from("r", "Check the path and final newline."),
+      );
+      const late = { ...root, items: [...root.items, from("West", "Copy filed.")] };
+      const correction = { ...early, agents: [late, east, corrected] };
+      expect(await check!(correction)).toEqual(["the root didn't hear back from West after filing the copy"]);
+      late.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
+      expect(await check!(correction)).toEqual([]);
+    }
     const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
     const encodedRoot = { ...root, items: [...root.items] };
     encodedRoot.items[3] = { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: encoded } };

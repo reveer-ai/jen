@@ -11,6 +11,7 @@
 // the hash.
 
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import type { Item } from "../../src/agent/model/port.ts";
 import { replies as repliesIn } from "../../src/agent/model/replies.ts";
 
@@ -508,11 +509,16 @@ export const TASKS: Task[] = [
         const jobs = new Set<string>();
         const filed = worker.items.findIndex((item, j) => {
           if (j <= got) return false;
-          if (item.type === "tool_call" && ["write_file", "edit_file", "run_command"].includes(item.name)) {
-            // A search for peer.txt or a check for its existence can
-            // succeed before the copy. Look for the ticket itself too.
-            const input = JSON.stringify(item.input);
-            if (input.includes("peer.txt") && carries(input)) copies.add(item.id);
+          if (item.type === "tool_call") {
+            const { input } = item;
+            if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+            // A successful write with a missing newline may be corrected
+            // later. Only the complete write counts for the report's timing.
+            const peer = typeof input.path === "string" && posix.resolve("/home/agent", input.path) === "/home/agent/peer.txt";
+            if (item.name === "write_file" && peer && input.content === expected) copies.add(item.id);
+            if (item.name === "edit_file" && peer && typeof input.new_string === "string" && carries(input.new_string)) copies.add(item.id);
+            // A search for the file alone doesn't show it was copied.
+            if (item.name === "run_command" && typeof input.command === "string" && input.command.includes("peer.txt") && carries(input.command)) copies.add(item.id);
           }
           if (item.type === "tool_result" && copies.has(item.callId)) {
             const job = /^(?:Started |This command is still running, as )(job-\d+)/.exec(item.output)?.[1];
