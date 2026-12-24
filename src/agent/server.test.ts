@@ -185,6 +185,16 @@ describe("a stopped agent's reader serves its conversation and nothing else", ()
     expect(store.outbox().map((r) => r.text)).toEqual(["partial"]);
   });
 
+  test("a page labels a call without changing the saved item", async () => {
+    const item = { type: "tool_call", id: "c", name: "delete_agent", input: { id: "a1" } } as const;
+    store.save([item]);
+    store.rememberName("a1", "Writer");
+    await serveReader();
+    const res = await fetch(`${base}/conversation`, { headers: auth });
+    expect(await res.json()).toEqual({ items: [{ seq: 1, item, targetName: "Writer" }] });
+    expect(store.load()).toEqual([item]);
+  });
+
   test("it ends once nothing has been read for a while, each request putting that off", async () => {
     let ended = 0;
     await serveReader({ idleMs: 150, onIdle: () => ended++ });

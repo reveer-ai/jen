@@ -7,6 +7,7 @@ import http from "node:http";
 import type { Item, Json } from "./model/port.ts";
 import type { Tool } from "./loop.ts";
 import type { Inbound, Store } from "./store.ts";
+import { addressField } from "./targets.ts";
 import { uiTools } from "./ui.ts";
 import { workspaceTools } from "./workspace.ts";
 
@@ -221,7 +222,7 @@ function parse(body: Buffer): Json | undefined {
 export function toolsFor(
   identity: Identity,
   runtime: RuntimeClient,
-  store: Pick<Store, "owe" | "clear" | "publish" | "startJob" | "stop" | "owed">,
+  store: Pick<Store, "owe" | "clear" | "rememberName" | "publish" | "startJob" | "stop" | "owed">,
   accept: (message: Inbound) => void,
 ): Tool[] {
   return [...delegationTools(identity, runtime, store), ...workspaceTools(identity, runtime, { record: store, accept }), ...uiTools(identity, runtime, store)];
@@ -229,17 +230,21 @@ export function toolsFor(
 
 // The delegation tools: with spawn, message_sub_agent and the tools that
 // manage sub-agents, and without it none, since it has no one to send to.
-// debts is the record of which sub-agents owe a reply. No result
-// shows the model an ID it can't message, such as a sub-agent's parent, which
-// is the agent itself.
-export function delegationTools(identity: Identity, runtime: RuntimeClient, debts: Pick<Store, "owe" | "clear">): Tool[] {
+// No result shows the model an ID it can't message, such as a sub-agent's
+// parent, which is the agent itself.
+export function delegationTools(identity: Identity, runtime: RuntimeClient, store: Pick<Store, "owe" | "clear" | "rememberName">): Tool[] {
   if (!identity.grant.spawn) return [];
   const id = (input: Json) => text(input, "id");
   const agentPath = (input: Json, action = "") => `/agents/${encodeURIComponent(id(input))}${action}`;
   const answer = (value: Json | undefined) => (value === undefined ? "done" : JSON.stringify(value));
   const isSubAgent = async (to: string, signal?: AbortSignal) => {
     try {
-      return field((await runtime.request("GET", `/agents/${encodeURIComponent(to)}`, undefined, signal)) ?? null, "parent") === identity.id;
+      const agent = (await runtime.request("GET", `/agents/${encodeURIComponent(to)}`, undefined, signal)) ?? null;
+      if (field(agent, "parent") !== identity.id) return false;
+      // A later view may have only this call, and its target may be gone.
+      const name = field(agent, "name");
+      if (typeof name === "string") store.rememberName(to, name);
+      return true;
     } catch (error) {
       if (error instanceof RuntimeRefusal && error.status === 404) return false;
       throw error;
@@ -292,11 +297,11 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       // reply would go to its own parent, and this agent would wait forever.
       if (!(await isSubAgent(to, signal))) throw await notOwn(to, signal);
       // Recorded first, so a reply that comes back fast can't land before its debt.
-      const added = debts.owe(to);
+      const added = store.owe(to);
       try {
         await runtime.request("POST", `/agents/${encodeURIComponent(to)}/messages`, { text: message }, signal);
       } catch (error) {
-        if (added) debts.clear(to);
+        if (added) store.clear(to);
         if (error instanceof RuntimeRefusal && error.status === 404) throw new Error(notSubAgent(to));
         throw error;
       }
@@ -310,7 +315,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       const to = field(input, "to");
       const message = field(input, "text");
       // Only a valid send could have recorded a debt.
-      if (typeof to === "string" && to !== "" && typeof message === "string" && message !== "") debts.clear(to);
+      if (typeof to === "string" && to !== "" && typeof message === "string" && message !== "") store.clear(to);
     },
   };
 
@@ -325,7 +330,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   // Stopping or deleting a sub-agent ends what it owes.
   const ending = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
     const value = await own(input, signal, request);
-    debts.clear(id(input));
+    store.clear(id(input));
     return answer(value === undefined ? undefined : shown(value));
   };
   return [
@@ -448,7 +453,7 @@ export async function view(sub: string, parent: string, read: Page, before?: num
     const items = Array.isArray(field(answer, "items")) ? (field(answer, "items") as Json[]) : [];
     for (const entry of [...items].reverse()) {
       const seq = field(entry, "seq") as number;
-      const line = render(sub, parent, seq, field(entry, "item") as Item);
+      const line = render(sub, parent, seq, field(entry, "item") as Item, field(entry, "targetName"));
       if (line === undefined) {
         first = seq;
         continue;
@@ -473,7 +478,7 @@ export async function view(sub: string, parent: string, read: Page, before?: num
 // Show a job's message whether it answered a foreground call or arrived
 // later. Other tool results and runtime reminders can name agents the
 // viewer can't address, as can sender lines and tool arguments.
-function render(sub: string, parent: string, seq: number, item: Item): string | undefined {
+function render(sub: string, parent: string, seq: number, item: Item, targetName: Json | undefined): string | undefined {
   const cut = (text: string) => {
     const flat = text.replace(/\s*\n\s*/g, " ↵ ");
     return flat.length > VIEW_TEXT ? `${flat.slice(0, VIEW_TEXT)}… [cut: ${text.length} characters]` : flat;
@@ -485,18 +490,26 @@ function render(sub: string, parent: string, seq: number, item: Item): string | 
       const sender = item.from === parent ? "parent" : item.from.startsWith("job-") ? item.from : item.fromName ?? "sub-agent";
       return `[${seq}] ${sender}: ${cut(item.text)}`;
     case "tool_call":
-      return `[${seq}] → ${item.name} ${cut(summary(item))}`.trimEnd();
+      return `[${seq}] → ${item.name} ${cut(summary(item, targetName))}`.trimEnd();
     case "tool_result":
       return item.job ? `[${seq}] ${item.job}: ${cut(item.output)}` : undefined;
   }
 }
 
-// Name the target first so long messages can't crowd it out.
-function summary({ input, targetName }: Extract<Item, { type: "tool_call" }>): string {
+// Show only recognized arguments for addressed calls. Even a refused call
+// can have an address in a misspelled field or as the entire input.
+function summary({ name, input }: Extract<Item, { type: "tool_call" }>, targetName: Json | undefined): string {
+  if (addressField(name)) {
+    const who = typeof targetName === "string" ? targetName : "sub-agent";
+    const message = field(input, "text");
+    const before = field(input, "before");
+    if (name === "message_sub_agent" && typeof message === "string") return `${who} ${message}`;
+    if (name === "view_sub_agent" && typeof before === "number") return `${who} ${before}`;
+    return who;
+  }
   if (typeof input !== "object" || input === null || Array.isArray(input)) return JSON.stringify(input);
-  const { to, id, ...rest } = input;
-  const target = to === undefined && id === undefined ? [] : [targetName ?? "sub-agent"];
-  return [...target, ...Object.values(rest)]
+  const { to: _to, id: _id, ...rest } = input;
+  return Object.values(rest)
     .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
     .join(" ");
 }

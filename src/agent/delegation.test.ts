@@ -112,6 +112,7 @@ function ledger() {
   return {
     owed,
     owe: (id: string) => !owed.has(id) && Boolean(owed.add(id)),
+    rememberName: () => {},
     clear: (id: string) => void owed.delete(id),
     publish: () => 1,
     startJob: () => "job-1",
@@ -617,20 +618,32 @@ describe("an agent views a sub-agent's conversation", () => {
     expect(await viewOf({ id: a2 })).toBe("[2] → message_sub_agent sub-agent Write it.\n[4] → view_sub_agent sub-agent\n[5] Writer: Draft\n[6] sub-agent: Revision");
   });
 
+  test("an address in a malformed call stays out of the view", async () => {
+    const id = "f1f1f1f1f1f1";
+    serve([
+      entry(1, { type: "tool_call", id: "m", name: "message_sub_agent", input: { agent_id: id, text: "Write it." } }),
+      entry(2, { type: "tool_call", id: "s", name: "stop_agent", input: id }),
+      entry(3, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id, before: id } }),
+      entry(4, { type: "tool_call", id: "d", name: "delete_agent", input: [id] }),
+    ]);
+    expect(await viewOf({ id: a2 })).toBe([
+      "[1] → message_sub_agent sub-agent Write it.",
+      "[2] → stop_agent sub-agent",
+      "[3] → view_sub_agent sub-agent",
+      "[4] → delete_agent sub-agent",
+    ].join("\n"));
+  });
+
   test("a page of calls names each target without needing the grandchildren to still exist", async () => {
     const writer = "f1f1f1f1f1f1";
     const editor = "e1e1e1e1e1e1";
     const call = (id: string, name: string, input: Json): Item => ({ type: "tool_call", id, name, input });
-    const store = openStore(":memory:");
+    const dir = mkdtempSync(join(tmpdir(), "jen-targets-"));
+    const path = join(dir, "agent.db");
+    const store = openStore(path);
     store.save([
-      call("bad", "spawn_agent", {}),
-      { type: "tool_result", callId: "bad", output: INTERRUPTED },
-      call("l", "list_agents", {}),
-      { type: "tool_result", callId: "l", output: JSON.stringify([{ id: editor, name: "Editor" }]) },
       call("s", "spawn_agent", { name: "Writer", grant: { spawn: false } }),
-      { type: "tool_result", callId: "s", output: JSON.stringify({ id: writer, name: "Writer" }) },
-      call("read", "read_file", { path: "record" }),
-      { type: "tool_result", callId: "read", output: JSON.stringify({ id: writer, name: "Wrong" }) },
+      { type: "tool_result", callId: "s", output: INTERRUPTED },
     ]);
     const calls = [
       call("m", "message_sub_agent", { text: "Write it.", to: writer }),
@@ -639,30 +652,50 @@ describe("an agent views a sub-agent's conversation", () => {
       call("start", "start_agent", { id: writer }),
       call("delete", "delete_agent", { id: writer }),
     ];
-    const model = new ScriptedModel([calls, [{ type: "message", role: "assistant", text: "Done." }]]);
+    const model = new ScriptedModel([
+      [call("retry", "message_sub_agent", { to: "Writer", text: "Write it." })],
+      calls,
+      [{ type: "message", role: "assistant", text: "Done." }],
+    ]);
     const agent = new Agent({ store, model, tools: delegationTools({ ...lead, id: a2 }, client, store), instructions: "" });
+    const children = [{ id: writer, parent: a2, name: "Writer" }, { id: editor, parent: a2, name: "Editor" }];
     try {
-      lookup = subAgentOf(a2);
-      serve([]);
+      lookup = (id) => {
+        const child = children.find((c) => c.id === id);
+        return child ? { status: 200, body: child } : { status: 404, body: { error: "no agent" } };
+      };
+      answer = (method, path) => {
+        if (method === "GET" && path === "/agents") return { status: 200, body: children };
+        if (method === "DELETE") children.shift();
+        return { status: 200, body: { items: [] } };
+      };
       agent.start();
       await agent.idle();
+      expect(store.load()[3]).toMatchObject({ output: expect.stringContaining(`"Writer" is the name of your sub-agent ${writer}`) });
       expect(requests).toContainEqual(expect.objectContaining({ method: "POST", path: `/agents/${writer}/messages`, body: { text: "Write it." } }));
       expect(requests.at(-1)).toMatchObject({ method: "DELETE", path: `/agents/${writer}` });
-      lookup = subAgentOf(root.id);
-      requests.length = 0;
-      const saved = store.after(8, calls.length);
-      serve(saved);
-      expect(await viewOf({ id: a2 })).toBe([
-        "[9] → message_sub_agent Writer Write it.",
-        "[10] → view_sub_agent Editor 25",
-        "[11] → stop_agent Editor",
-        "[12] → start_agent Writer",
-        "[13] → delete_agent Writer",
-      ].join("\n"));
-      expect(requests.map((r) => r.path)).toEqual([`/agents/${a2}`, `/agents/${a2}/conversation?limit=50`]);
+      expect(store.load().slice(4, 9)).toEqual(calls);
+      expect(store.after(4, 5)).toEqual(calls.map((item, i) => entry(i + 5, item)));
     } finally {
       agent.close();
       store.close();
+    }
+    const reopened = openStore(path);
+    try {
+      lookup = subAgentOf(root.id);
+      requests.length = 0;
+      serve(reopened.before(10, calls.length));
+      expect(await viewOf({ id: a2 })).toBe([
+        "[5] → message_sub_agent Writer Write it.",
+        "[6] → view_sub_agent Editor 25",
+        "[7] → stop_agent Editor",
+        "[8] → start_agent Writer",
+        "[9] → delete_agent Writer",
+      ].join("\n"));
+      expect(requests.map((r) => r.path)).toEqual([`/agents/${a2}`, `/agents/${a2}/conversation?limit=50`]);
+    } finally {
+      reopened.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -674,10 +707,12 @@ describe("an agent views a sub-agent's conversation", () => {
     ]);
     const agent = new Agent({ store, model, tools: delegationTools(lead, client, store), instructions: "", parent: root.id });
     try {
+      lookup = (id) => ({ status: 200, body: { id, name: "Parent", parent: "owner" } });
       agent.start();
       agent.accept({ from: root.id, fromName: "Parent", text: "Stop it." });
       await agent.idle();
-      serve(store.after(0));
+      lookup = subAgentOf(root.id);
+      serve(store.before(undefined, 50));
       expect(await viewOf({ id: lead.id })).toBe(`[1] parent: Stop it.\n[2] → stop_agent sub-agent\n[4] ${lead.id}: Can't stop it.`);
     } finally {
       agent.close();

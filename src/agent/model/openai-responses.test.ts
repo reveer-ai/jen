@@ -61,18 +61,13 @@ test("sends every request to a configured base URL", async () => {
   expect(sent[0]!.url).toBe("https://openrouter.ai/api/v1/responses");
 });
 
-test("the saved target name and foreground job are for the view alone", async () => {
+test("the saved foreground job ID is for the view alone", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
-  const input = { to: "a1", text: "Write it." };
   await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next([
-    { type: "tool_call", id: "c1", name: "message_sub_agent", input, targetName: "Writer" },
-    { type: "tool_result", callId: "c1", output: "Delivered." },
     { type: "tool_call", id: "c2", name: "run_command", input: { command: "pwd" } },
     { type: "tool_result", callId: "c2", output: "/home/agent", job: "job-1" },
   ], [], "");
   expect(sent[0]!.body.input).toEqual([
-    { type: "function_call", call_id: "c1", name: "message_sub_agent", arguments: JSON.stringify(input) },
-    { type: "function_call_output", call_id: "c1", output: "Delivered." },
     { type: "function_call", call_id: "c2", name: "run_command", arguments: JSON.stringify({ command: "pwd" }) },
     { type: "function_call_output", call_id: "c2", output: "/home/agent" },
   ]);

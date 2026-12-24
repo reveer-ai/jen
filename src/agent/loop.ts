@@ -14,7 +14,7 @@ import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { replies } from "./model/replies.ts";
 import { endsDebtOnDelivery, isJob, type Inbound, type Owed, type Store } from "./store.ts";
-import { nameTargets, subAgentTarget } from "./targets.ts";
+import { subAgentTarget } from "./targets.ts";
 
 export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
@@ -333,11 +333,10 @@ export class Agent extends EventEmitter {
           return;
         }
 
-        const conversation = this.#forModel(items);
         let response: Item[];
         this.#modelStep = {};
         try {
-          response = await model.next(conversation, this.#specs, instructions);
+          response = await model.next(this.#forModel(items), this.#specs, instructions);
         } catch (error) {
           this.#finishModelStep();
           this.emit("failure", message(error));
@@ -357,7 +356,7 @@ export class Agent extends EventEmitter {
         }
         failures = 0;
         if (response.some((item) => item.type === "tool_call")) {
-          store.save(nameTargets(conversation, response));
+          store.save(response);
           this.#finishModelStep();
           this.#saved();
           continue;
