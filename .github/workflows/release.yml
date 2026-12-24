@@ -3,7 +3,9 @@
 # platform package, then the tag and the GitHub release once jen-ai installs
 # from npm with it and runs, so a published package never names images or a
 # platform package users can't get, and a tag always means a complete
-# release. A failed run is rerun from GitHub, and finishes what it started.
+# release. Only a launcher that changed needs a Mac, which GitHub often hasn't
+# got. A failed run is rerun from GitHub, all jobs, and finishes what it
+# started.
 # How releases work is in .edda/environment.md, the record on the edda branch.
 name: Release
 
@@ -27,13 +29,15 @@ jobs:
 
   # Whether to release, the version and the notes, from the last v<x.y.z>
   # tag, the commits since it that change what ships, and their pull
-  # requests' labels.
+  # requests' labels. And the launcher: the last release's version when its
+  # folder is unchanged since, or build.
   plan:
     needs: ci
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
+      launcher: ${{ steps.plan.outputs.launcher }}
       notes: ${{ steps.plan.outputs.notes }}
     steps:
       - uses: actions/checkout@v7
@@ -48,8 +52,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+  # A launcher that changed, built, signed and tested on a Mac.
+  launcher:
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.launcher == 'build'
+    uses: ./.github/workflows/launcher.yml
+
   # jen's machine for Apple silicon Macs, built on arm64, with Docker's macOS
-  # client, checked against its pinned checksum before anything is published.
+  # client, checked against its pinned checksum, and a launcher that hasn't
+  # changed, from the last release's platform package, checked against npm's
+  # hash, before anything is published.
   machine:
     needs: plan
     if: needs.plan.outputs.release == 'true'
@@ -61,15 +73,22 @@ jobs:
           node-version: 26
       - run: docker build --target machine --output machine .
       - run: node scripts/machine.ts client machine/docker
+      - if: needs.plan.outputs.launcher != 'build'
+        run: node scripts/release.ts launcher "$LAUNCHER" machine/jen-machine
+        env:
+          LAUNCHER: ${{ needs.plan.outputs.launcher }}
       - uses: actions/upload-artifact@v7
         with:
           name: machine
           path: machine/
           if-no-files-found: error
 
+  # Once the machine and its launcher are ready, so nothing is pushed without
+  # them. Without a status check in its condition, a job is skipped when any
+  # before it was, as the launcher usually is.
   images:
-    needs: [plan, machine]
-    if: needs.plan.outputs.release == 'true'
+    needs: [plan, launcher, machine]
+    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.machine.result == 'success' && (needs.launcher.result == 'success' || needs.launcher.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,6 +98,14 @@ jobs:
         target: [agent, runtime, workspace, egress]
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Rerunning only the failed jobs keeps a plan made before a later
+      # release took its version, whose images this would replace.
+      - run: node scripts/release.ts unreleased "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -99,11 +126,11 @@ jobs:
             org.opencontainers.image.source=https://github.com/reveer-ai/jen
             org.opencontainers.image.licenses=Apache-2.0
 
-  # On a Mac, where the launcher builds and both packages install as a user
-  # installs them.
   publish:
-    needs: [plan, images, machine]
-    runs-on: macos-latest
+    needs: [plan, launcher, machine, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    # npm's trusted publishing needs a GitHub-hosted runner.
+    runs-on: ubuntu-latest
     permissions:
       # The tag and the GitHub release.
       contents: write
@@ -124,25 +151,24 @@ jobs:
         with:
           name: machine
           path: machine
-      - name: Build the launcher, signed ad hoc with the virtualization entitlement
-        run: |
-          swift build -c release --package-path src/machine/launcher
-          cp src/machine/launcher/.build/release/jen-machine machine/jen-machine
-          codesign --force --sign - --entitlements src/machine/launcher/jen-machine.entitlements machine/jen-machine
-          codesign --display --entitlements - machine/jen-machine | grep -q com.apple.security.virtualization
-      # The launcher's tests of what needs no VM, which CI runs only on a pull
-      # request that changes the launcher.
-      - run: swift test --package-path src/machine/launcher
+      - if: needs.plan.outputs.launcher == 'build'
+        uses: actions/download-artifact@v8
+        with:
+          name: launcher
+          path: machine
       # Inside the checkout, so npm records the commit it's published from.
       - run: npm run build -- platform "$VERSION" machine dist/platform
-      # Both packages run from node_modules as a user installs them, or
-      # nothing is published.
-      - name: Install the packed packages and run them
+      # Both packages installed as npm installs them on an Apple silicon Mac,
+      # with jen running from node_modules and finding its machine, and the
+      # launcher as it was signed, or nothing is published. Nothing here can
+      # start the machine: that takes a Mac of one's own.
+      - name: Install the packed packages and check them
         run: |
           npm pack ./dist --pack-destination "$RUNNER_TEMP"
           npm pack ./dist/platform --pack-destination "$RUNNER_TEMP"
-          npm install -g --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP/jen-ai-$VERSION.tgz" "$RUNNER_TEMP/jen-ai-darwin-arm64-$VERSION.tgz"
-          "$RUNNER_TEMP/prefix/bin/jen" help
+          node scripts/release.ts packed "$RUNNER_TEMP/packed" "$RUNNER_TEMP/jen-ai-$VERSION.tgz" "$RUNNER_TEMP/jen-ai-darwin-arm64-$VERSION.tgz"
+          "$RUNNER_TEMP/packed/node_modules/.bin/jen" help
+          node scripts/release.ts machine "$RUNNER_TEMP/packed/node_modules/jen-ai" machine/jen-machine
       # Each image as an installed jen pulls it, signed out, or nothing is
       # published. GHCR makes a package private when it's first pushed: make
       # it public in its package settings, then rerun all jobs.
@@ -186,12 +212,14 @@ jobs:
           node scripts/release.ts served "$RUNNER_TEMP/served" "$VERSION" @jen-ai/darwin-arm64
           sleep 300
           publish jen-ai ./dist
-      # What a user gets: jen-ai from npm, with its platform package, running,
-      # or no tag.
-      - name: Install the release from npm and run it
+      # What a user on an Apple silicon Mac gets: jen-ai from npm, with its
+      # platform package, complete, or no tag. The launcher isn't compared with
+      # this run's: after a rerun, npm may have an earlier attempt's.
+      - name: Install the release from npm and check it
         run: |
           node scripts/release.ts served "$RUNNER_TEMP/served" "$VERSION" jen-ai @jen-ai/darwin-arm64
           "$RUNNER_TEMP/served/bin/jen" help
+          node scripts/release.ts machine "$RUNNER_TEMP/served/lib/node_modules/jen-ai"
       - name: Tag the merge and create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
