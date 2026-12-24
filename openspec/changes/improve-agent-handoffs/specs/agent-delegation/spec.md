@@ -36,8 +36,12 @@ The view SHALL render one line per shown item, starting with its position in bra
 - **AND** the sender labels, call summaries and runtime notices reveal neither grandchild's address
 
 #### Scenario: A name is missing
-- **WHEN** a saved call or received message names a grandchild only by its ID
+- **WHEN** the viewer has no name for a call's target or a grandchild that sent a message
 - **THEN** the view labels it `sub-agent`
+
+#### Scenario: An address in a malformed call
+- **WHEN** the model puts an address in `agent_id` instead of `to` or passes it as a bare string to `stop_agent`
+- **THEN** neither call summary reveals the address
 
 #### Scenario: Long text
 - **WHEN** a message in the conversation is 5,000 characters long

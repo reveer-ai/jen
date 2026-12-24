@@ -14,7 +14,7 @@ Give an agent enough information to act on the work it delegated. Keep the decis
 
 In `662a4d:45` the parent did the arithmetic itself. In `62fd45:252` it even attributed the answer to the worker. Looking for `391` in both streams gave both runs credit. Instead, use the worker's own conversation to check that it answered while its command ran, and the parent's to check that it received the answer and then relayed it before the build result arrived. The recorder can receive different agents' events out of order. Text beside a tool call never reached the recipient (`ac1fc8:53`).
 
-Use the same rule on `busy`, `question` and `relay`. The latter two also check for the requested facts and the shape of the work. A template triggered the scripted owner's response in `662a4d:217`. A writer echoed the facts in `b1cae1:111`. The checks can recognize those mistakes without judging the writing.
+Use the same rule on `busy`, `question` and `relay`. The latter two also check for the requested facts and the shape of the work. A template triggered the scripted owner's response in `662a4d:217`. A writer echoed the facts in `b1cae1:111`. The checks can recognize those mistakes without judging the writing. Include the shared reply reader's source in each handoff task's hash, along with the delivery lookup where used, so a change to either is visible in comparisons.
 
 Two tasks put information outside the parent's reach:
 
@@ -31,13 +31,17 @@ In `779419:9` the worker included the final newline and jen removed it. The loop
 
 The `exchange` check recognizes the exact report or its trimmed form on older builds (`6697a0:1161`). It follows each worker's outbox order. In `6697a0:341` West sent the same text before and after copying; only the second delivery proves the parent heard back after the copy. The file check still rejects a missing newline. Filler length still excludes surrounding whitespace.
 
+In `4583c9:244` both workers sent a UUID and newline and the parent got both intact. The control lost both newlines in `:160`. With the trimming explanation removed, `exchange` scored 140/150 against 139 and `question` 144 against 140. Neither change was significant. Exact delivery fixes the loss in transit. It cannot recover a newline the worker never sent (`:187`).
+
 ### Show the work behind an answer
 
 In the first `audit` screen all 20 parents looked in the right place. A background job appeared as a message, but a foreground job answered a call directly and the view skipped all tool results. Save the job ID alongside that result in the same transaction. The view can now show either path once, including when the call is on an earlier page. Guessing from output text could expose unrelated results. Copying the result into a message would deliver it twice.
 
 The view uses `parent` for the viewer and the viewed agent's ID for its own words. It skips runtime notices and uses names for the next generation's senders and call targets. In `27aee4:152` both exposed a grandchild's address. Leave message bodies and command output intact: a string resembling an ID there could be part of the answer.
 
-When a model addresses a sub-agent, save the name beside the call, outside its arguments. The conversation already in memory has the names in sender labels and the results of calls that return agent records. A fresh list at viewing time would lose deleted agents. Reading back to the original spawn could require the whole conversation. The stored name works on an isolated page, even for a call deleting the agent. The adapter sends the original arguments and output.
+Every addressed tool already looks up the target to check it is a direct child. Remember its name then, before the action can delete it. A small table keyed by child ID lets the store return that name beside a call on any conversation page, even after restart. The call has already gone out on the event stream by the time the lookup runs, so leave the saved item alone. A live list at viewing time would lose deleted agents. Reconstructing names from earlier tool results misses an interrupted spawn followed by a retry using the ID from an error.
+
+Show the name, then only the message text or the numeric page position where applicable. Falling back to printing arbitrary arguments on a malformed call could reveal the address.
 
 ### Keep guidance where agents act on it
 
@@ -45,8 +49,10 @@ In `0f4cf4` workers ran a stray full stop in 100 of 472 commands sent in prose a
 
 Only agents with workspaces get the hints. Shorter general instructions lost questions (`776dbe`), collecting replies before further assignments hurt both `exchange` and `relay` (`a91039`), and even a change to the view description coincided with fewer successful `question` runs (`de5f78`). Keep the general instructions, the view description and `wait`. The rule on when to wait already covers commands, so the workspace paragraph can omit its second copy.
 
+Drop the request to preserve whitespace in files. Without it, `245df7` had three runs with mismatched files against four with it. Both sides still lost final newlines (`:83`, `:352`). The differences in passes (129 against 136 on `exchange`, 131 against 138 on `question`, each of 150), time and tokens were inconclusive. The `question` agents have no workspace and see identical instructions and tools.
+
 ## Risks / Trade-offs
 
-- **Older conversations.** The two new fields are optional. A result with no job marker stays hidden, and a call with no target name shows `sub-agent`. Names can repeat. They are labels for the viewer; addressing still uses IDs. No migration or rewrite of saved conversations is needed.
-- **Context and work per call.** The view still limits an item to a 200-character preview and the page to about 8 KiB. Naming addressed calls walks the history already loaded for the model and parses only results of agent-record tools. It costs no additional runtime requests.
-- **Limits of the checks.** A successful operation mentioning the path and ticket is evidence of when the copy was made. It can miss an unusual shell program. In `6697a0:1151` the files were right, but verification was still pending at the report. The check counts the miss. Saved evaluations include transcripts; a later replay cannot independently recover the private files.
+- **Older conversations.** A result with no job marker stays hidden. A call with no known name shows `sub-agent`, including a first call viewed before the permission check. Names can repeat. They are labels for the viewer; addressing still uses IDs. The store creates the table on open without rewriting any saved items.
+- **Context and work per call.** The view still limits an item to a 200-character preview and the page to about 8 KiB. Each named child costs one row for the lifetime of the parent's conversation. Reading the name costs an indexed lookup per addressed call on the page and no additional runtime requests.
+- **Limits of the checks.** For `write_file`, require both the right path and the exact contents before counting a report. West reported a 36-byte write and then corrected it in `6697a0:772`. A shell command or edit gives less evidence: look for a successful operation with the path and ticket. This can miss a repair like `92bac8:479`, where a separate command appended just the newline. In `6697a0:1151` verification was still pending at the report. The check counts both as misses. Saved evaluations include transcripts; a later replay cannot independently recover the private files.

@@ -64,7 +64,7 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 - **THEN** the run fails unless the root gets a message from its sub-agent, in its conversation or in a `wait` result, the test file is unchanged, and the test passes in the sub-agent's workspace
 
 #### Scenario: A changed task
-- **WHEN** the source of a task's check function is edited
+- **WHEN** a task's check is edited, including a change to the shared reply reader used by the handoff checks
 - **THEN** the next evaluation records a different hash for that task
 
 #### Scenario: Choosing models
@@ -116,6 +116,10 @@ In `exchange`, East and West SHALL each successfully issue one distinct UUID wit
 #### Scenario: The worker repeats itself
 - **WHEN** a worker sends the same report before and after filing and only the first reaches the root before it answers
 - **THEN** the run fails because the second delivery came too late
+
+#### Scenario: A worker corrects an incomplete write
+- **WHEN** a worker reports after writing the number without its newline or to another directory and the parent answers before receiving the report of the correction
+- **THEN** the run fails despite the correct final file
 
 #### Scenario: Comparing builds across the change to reply delivery
 - **WHEN** the worker's report after filing ends in a newline

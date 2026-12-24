@@ -170,8 +170,8 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
         responses.set(me, null);
         step.kind = "call";
         step.tool = it.name;
-        step.text = it.name === "message_sub_agent" ? String(it.input.text ?? "") : JSON.stringify(it.input);
-        if (it.name === "message_sub_agent") { step.to = String(it.input.to); step.flow = { from: me, to: step.to, up: false }; }
+        step.text = it.name === "message_sub_agent" ? String(it.input?.text ?? "") : JSON.stringify(it.input);
+        if (it.name === "message_sub_agent" && typeof it.input?.to === "string") { step.to = it.input.to; step.flow = { from: me, to: step.to, up: false }; }
       } else {
         step.kind = "result";
         const call = items.slice(0, i).reverse().find((x) => x.agent === me && x.item.type === "tool_call" && x.item.id === it.callId);
@@ -250,7 +250,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
       if (s.kind === "in") what = s.from === "runtime" ? `<span class="kind err">from runtime</span>` : s.job ? `<span class="kind">from ${esc(s.from)}</span>` : s.flow && s.flow.up ? `<span class="kind reply">reply from ${esc(name(s.from))}</span>` : `<span class="kind">from ${esc(name(s.from))}</span>`;
       if (s.kind === "reply") what = `<span class="kind reply">${s.flow ? `replies to ${esc(name(p.parent[s.agent]))}` : "ends turn with an empty reply"}</span>`;
       if (s.kind === "said") what = `<span class="kind">says, to no one</span>`;
-      if (s.kind === "call") what = `<span class="kind">${esc(s.tool)}${s.item.targetName || s.to ? ` → ${esc(s.item.targetName || s.to)}` : ""}</span>`;
+      if (s.kind === "call") what = `<span class="kind">${esc(s.tool)}${s.to ? ` → ${esc(s.to)}` : ""}</span>`;
       if (s.kind === "result") what = `<span class="kind">${esc(s.item.job || s.tool || "result")} =</span>`;
       if (s.kind === "error") what = `<span class="kind err">error</span>`;
       const text = s.kind === "call" && s.tool !== "message_sub_agent" && s.text === "{}" ? "" : esc(clip(s.text, s.kind === "result" ? 240 : 600));
@@ -296,7 +296,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
       in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} what's still outstanding.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
       reply: s.flow ? `${who} ends its turn, and its final text goes to ${name(p.parent[s.agent])} as the reply.` : `${who} ends its turn with an empty reply.`,
       said: `${who} writes text in the same response as a tool call, so it reaches no one.`,
-      call: s.tool === "wait" ? `${who} waits for what it started.` : s.tool === "message_sub_agent" ? `${who} sends a message to ${s.item.targetName || s.to}.` : `${who} calls ${s.tool}.`,
+      call: s.tool === "wait" ? `${who} waits for what it started.` : s.to ? `${who} sends a message to ${s.to}.` : `${who} calls ${s.tool}.`,
       result: s.tool === "wait" ? `${who}'s wait ends, and what arrived follows.` : `${s.tool || "A tool"} returns to ${who}.`,
       error: `${who}'s model call failed.`,
     };

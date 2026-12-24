@@ -24,9 +24,10 @@ None.
 
 - `agent-loop`: the reminder after delivery and the text sent to a parent.
 - `agent-delegation`: workspace guidance and what a conversation view shows.
-- `model-port`: the name on an addressed call and the job on a foreground result.
+- `model-port`: the job on a foreground result.
+- `agent-store` and `agent-protocol`: remember the name from a direct-child lookup and include it beside a call on conversation pages.
 - `agent-evaluation`: checks of replies and handoffs, `audit` and `exchange`.
 
 ## Impact
 
-`src/agent/` keeps the same tools, message routes and database schema. Saved items gain optional fields. Existing conversations remain readable. `scripts/eval/` applies the same checks to both builds in a comparison. Earlier scores still describe the checks in use when they ran.
+`src/agent/` keeps the same tools and message routes. The store adds a table for names. Existing conversations remain readable. `scripts/eval/` applies the same checks to both builds in a comparison. Earlier scores still describe the checks in use when they ran.
