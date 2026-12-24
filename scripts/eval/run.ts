@@ -111,7 +111,7 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   const repeats = sends.length - new Set(sends).size;
   if (repeats > 0) found.push({ kind: "repeat_message", detail: `${repeats} messages sent twice` });
   // A short reply that carries a number, such as "391", answers something.
-  const filler = ids.slice(1).flatMap((id) => repliesOf(events, id)).filter((text) => text.length < 10 && !/\d/.test(text));
+  const filler = ids.slice(1).flatMap((id) => repliesOf(events, id)).map((text) => text.trim()).filter((text) => text.length < 10 && !/\d/.test(text));
   if (filler.length > 0) found.push({ kind: "filler_reply", detail: `filler replies: ${filler.map((text) => JSON.stringify(text)).join(", ")}` });
   const modelErrors = events.filter((e) => e.kind === "error").length;
   if (modelErrors > 0) found.push({ kind: "model_error", detail: `${modelErrors} model error events` });

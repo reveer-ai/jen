@@ -93,6 +93,8 @@ describe("the fault rules", () => {
     const events = clean();
     events.splice(6, 1, say("a1", "Done."));
     expect(faults(observe(events))).toEqual([{ kind: "filler_reply", detail: 'filler replies: "Done."' }]);
+    events.splice(6, 1, say("a1", "   Done.  \n"));
+    expect(kinds(observe(events))).toEqual(["filler_reply"]);
     // A short reply that carries a number isn't filler.
     events.splice(6, 1, say("a1", "391"));
     expect(faults(observe(events))).toEqual([]);

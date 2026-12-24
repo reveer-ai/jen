@@ -521,7 +521,9 @@ export const TASKS: Task[] = [
           }
           return item.type === "message" && item.role === "user" && jobs.has(item.from) && item.text.includes("` exited with code 0.");
         });
-        const reports = repliesIn(worker.items.slice(filed));
+        // Older builds trimmed the report on delivery. Accept exactly
+        // either form here; both files above still have to match byte for byte.
+        const reports = repliesIn(worker.items.slice(filed)).flatMap((text) => [text, text.trim()]);
         const heard = root!.items.findIndex((item, j) => j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && reports.includes(item.text));
         if (sent < 0 || got < 0 || filed < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) {
           faults.push(`the root didn't hear back from ${worker.name} after filing the copy`);

@@ -376,6 +376,18 @@ describe("the harder tasks' checks", () => {
     );
     expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
 
+    const padded = worker("East", eastTicket, westTicket);
+    padded.items.splice(-1, 1, say("  Copy filed.\n"));
+    const delivery = (text: string) => {
+      const receiver = { ...root, items: root.items.with(-2, from("East", text)) };
+      return check!({ agents: [receiver, padded, west], replies: [reply], seed: "s", exec });
+    };
+    expect(await delivery("  Copy filed.\n")).toEqual([]);
+    expect(await delivery("Copy filed.")).toEqual([]);
+    expect(await delivery("Copy filed.\n")).toEqual(["the root didn't hear back from East after filing the copy"]);
+    padded.exec = async (argv) => ({ status: 0, stdout: argv.at(-1) === "/home/agent/ticket.txt" ? `${eastTicket}\n` : westTicket });
+    expect(await delivery("  Copy filed.\n")).toEqual(["East didn't file the other worker's ticket exactly"]);
+
     const failed = worker("East", eastTicket, westTicket);
     failed.items.splice(0, 2,
       { type: "tool_call", id: "c", name: "run_command", input: { command: `${command} .` } },
