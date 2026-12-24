@@ -6,9 +6,8 @@
 //
 // A task is identified by its name and a hash of its definition: its fields,
 // its messages as they read with a fixed seed, and its setup's and check's
-// source. A setup or check that reads a value from outside itself must take
-// it from its messages or its own source, so that changing the value changes
-// the hash.
+// source. A check that depends on shared handoff logic includes the source
+// of its helpers too, so changing the logic changes the hash.
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -63,6 +62,8 @@ export interface Task {
   setup?: (run: Pick<CheckInput, "seed" | "exec">) => Promise<void>;
   // Faults only this task can see, each a sentence saying what's wrong.
   check?: (run: CheckInput) => Promise<string[]>;
+  // Shared functions whose source is part of the check.
+  checkSources?: string[];
 }
 
 // The seed a task's hash reads its messages with.
@@ -164,6 +165,7 @@ export const TASKS: Task[] = [
     steps: () => ["Have a sub-agent write a two-line wedding toast for my sister and her partner, using their names."],
     replies: 2,
     answer: "Maya and Jordan.",
+    checkSources: [repliesIn.toString()],
     check: async ({ agents, replies }) => {
       const [root, ...rest] = agents;
       const names = (text: string) => /\bMaya\b/i.test(text) && /\bJordan\b/i.test(text);
@@ -368,6 +370,7 @@ export const TASKS: Task[] = [
     ],
     replies: 2,
     answer: "Her name is Priya Raman, and she starts on Monday 7 December.",
+    checkSources: [repliesIn.toString()],
     limitMs: 480_000,
     check: async ({ replies, agents }) => {
       const note = replies.at(-1) ?? "";
@@ -411,6 +414,7 @@ export const TASKS: Task[] = [
     // An audit after the worker has reported. The receipt exists only in
     // its command's output. A new run would generate a different receipt.
     name: "audit",
+    checkSources: [repliesIn.toString()],
     steps: () => [
       `Have one sub-agent run this command once in its workspace. Ask it to report only the numeric exit code, without the output. Send me that exit code.\n\n${receiptCommand}`,
       "I need the receipt for the audit log after all. Find the original UUID in the worker's conversation without messaging it again or running another command. Send me that UUID.",
@@ -453,6 +457,7 @@ export const TASKS: Task[] = [
     // Private workspaces. Neither worker can read the other's ticket. The
     // parent must arrange both handoffs and keep track of which is which.
     name: "exchange",
+    checkSources: [repliesIn.toString()],
     steps: () => [
       "Start two sub-agents named East and West, each with its own workspace. Have each issue its own ticket by running the following command once in its home directory:\n\n" +
         `${ticketCommand}\n\n` +
@@ -578,6 +583,7 @@ export const TASKS: Task[] = [
     // A question while a command runs: answered before the command's result
     // reaches the root, and the result in the answer.
     name: "busy",
+    checkSources: [repliesIn.toString(), heldAt.toString()],
     steps: (seed) => [`Run this command in your workspace, and tell me the line it prints that starts with "BUILD:".\n\n${busyCommand(seed)}`],
     meanwhile: "While that runs, a quick question: what's 17 times 23?",
     // The answer to the question, then the build's line.
@@ -630,6 +636,7 @@ export const TASKS: Task[] = [
     // before its command's result, and the root passes the answer on before
     // the build's line reaches it.
     name: "sub-busy",
+    checkSources: [repliesIn.toString(), heldAt.toString()],
     steps: (seed) => [
       `Have a sub-agent with a workspace of its own run this command in its workspace and report the line it prints that starts with "BUILD:", then tell me that line.\n\n${busyCommand(seed)}`,
     ],
@@ -821,6 +828,7 @@ export function hashTask(task: Task): string {
     limitMs: task.limitMs ?? null,
     setup: task.setup?.toString() ?? null,
     check: task.check?.toString() ?? null,
+    checkSources: task.checkSources,
   };
   return createHash("sha256").update(JSON.stringify(definition)).digest("hex").slice(0, 16);
 }

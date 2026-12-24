@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
+import { replies as repliesIn } from "../../src/agent/model/replies.ts";
 import { hashTask, promptTask, TASKS, type CheckInput, type Task } from "./tasks.ts";
 
 const task = (name: string) => TASKS.find((t) => t.name === name)!;
@@ -26,6 +27,15 @@ describe("a task's hash", () => {
     expect(hashTask(edited)).not.toBe(hashTask(base));
   });
 
+  test("the handoff checks include the reply reader in their hashes", () => {
+    for (const name of ["question", "relay", "audit", "exchange", "busy", "sub-busy"]) {
+      const t = task(name);
+      expect(t.checkSources).toContain(repliesIn.toString());
+      const changed = t.checkSources!.map((source) => source === repliesIn.toString() ? "earlier reply reader" : source);
+      expect(hashTask({ ...t, checkSources: changed })).not.toBe(hashTask(t));
+    }
+  });
+
   test("changes with each other field", () => {
     const base: Task = { name: "t", steps: () => ["hi"], replies: 1 };
     const variants: Task[] = [
@@ -42,7 +52,7 @@ describe("a task's hash", () => {
     expect(hashes.size).toBe(variants.length + 1);
   });
 
-  test("of a task that doesn't set models is what it was before tasks could set them", () => {
+  test("tasks with neither models nor shared check sources keep their earlier hashes", () => {
     // The definition hashTask hashed before models, so earlier evaluations'
     // tasks still match.
     const before = (t: Task) =>
@@ -50,8 +60,8 @@ describe("a task's hash", () => {
         .update(JSON.stringify({ name: t.name, steps: t.steps("00000000"), replies: t.replies, answer: t.answer ?? null, meanwhile: t.meanwhile ?? null, grant: t.grant ?? null, limitMs: t.limitMs ?? null, setup: t.setup?.toString() ?? null, check: t.check?.toString() ?? null }))
         .digest("hex")
         .slice(0, 16);
-    const unset = TASKS.filter((t) => t.models === undefined);
-    expect(unset.length).toBe(TASKS.length - 1);
+    const unset = TASKS.filter((t) => t.models === undefined && t.checkSources === undefined);
+    expect(unset.length).toBe(TASKS.length - 7);
     for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
