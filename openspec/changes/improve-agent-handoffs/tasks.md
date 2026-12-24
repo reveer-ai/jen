@@ -18,7 +18,7 @@
 ## 3. Keep only the guidance that helps
 
 - [x] 3.1 Compare general instructions and workspace guidance. Check the quoting and grant descriptions under both grants in `delegation.test.ts`.
-- [ ] 3.2 Isolate untrimmed delivery with its obsolete explanation removed, the message whitespace hint, then the private workspace hint. Compare `exchange` and `question` at 150 runs per side on Luna, inspect transcripts and record the decisions.
+- [x] 3.2 Isolate untrimmed delivery with its obsolete explanation removed, the message whitespace hint, then the private workspace hint. Compare `exchange` and `question` at 150 runs per side on Luna, inspect transcripts and record the decisions (`4583c9`, `245df7`, `23548c`).
 
 ## 4. Verify the combination
 

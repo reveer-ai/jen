@@ -1,5 +1,30 @@
 ## MODIFIED Requirements
 
+### Requirement: The agent is told how to work in a tree
+The agent SHALL send the model system instructions saying:
+- that it's in a tree of agents, who its parent is, and its grant
+- that it works in turns, and a turn ending without a tool call is its reply, the only way to answer its parent, even when asked to send something; and that ending its turn doesn't stop what it started, which wakes it when it reports
+- to end its turn when it has a complete result, the answer to a question its parent asked, as soon as it has it, even while other work runs, or a question only its parent can answer; to call `wait` only when it has nothing for its parent yet and can't go on until what it started reports, when it's offered `wait`; to say so when more is coming from work still running; and to end its turn with an empty reply when the messages that woke it need nothing
+- that its parent's messages have no sender line, a job's message comes from the job, and `runtime` says what's still outstanding
+- when it has a workspace, that each agent's workspace is private, to pass file contents in messages and to carry on with other work while a job runs in the background
+- that every message costs a model call, so it never acknowledges
+
+#### Scenario: Instructions on every call
+- **WHEN** the agent calls the model
+- **THEN** the call carries the instructions, and they say whether its parent is the user or the agent that started it
+
+#### Scenario: Waiting is explained
+- **WHEN** an agent with `workspace` and not `spawn` calls the model
+- **THEN** its instructions say to call `wait` for a command it started when it can't go on and has nothing to report, and to carry on with other work while a job runs in the background
+
+#### Scenario: Moving a file
+- **WHEN** a worker with a workspace calls the model
+- **THEN** its instructions say each workspace is private and to pass file contents in messages
+
+#### Scenario: No notes
+- **WHEN** any agent calls the model
+- **THEN** its instructions don't mention notes
+
 ### Requirement: An agent views a sub-agent's conversation
 `view_sub_agent` SHALL take `id` and an optional `before`, a position. It SHALL read the sub-agent's conversation through the runtime, newest last, backwards from `before` or from the end, until its rendering reaches about 8 KB, and return that rendering. It SHALL fail like `message_sub_agent` for anyone but a direct sub-agent.
 

@@ -11,7 +11,7 @@ When asked what a worker said, a parent sometimes answered before hearing from i
 - Keep the reminder to answer a question promptly while a command runs. When only sub-agents are outstanding, say who is still working and stop there.
 - Deliver a worker's nonblank reply exactly as written.
 - Show the parent a preview of command results whether the job finished in the foreground or the background. Identify the worker's own sub-agents by name in the view.
-- Explain the workspace grant where the parent assigns it and how to quote a command where the parent sends it. Remove duplicate advice on waiting.
+- Tell agents with workspaces to pass file contents in messages. Explain the workspace grant where the parent assigns it and how to quote a command where the parent sends it. Remove duplicate advice on waiting.
 - Check who asked, answered and passed work on. Add tasks for recovering a receipt and exchanging files across two workspaces.
 
 ## Capabilities
