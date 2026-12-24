@@ -666,6 +666,25 @@ describe("an agent views a sub-agent's conversation", () => {
     }
   });
 
+  test("a refused address can't pick up the viewing parent's name", async () => {
+    const store = openStore(":memory:");
+    const model = new ScriptedModel([
+      [{ type: "tool_call", id: "c", name: "stop_agent", input: { id: root.id } }],
+      [{ type: "message", role: "assistant", text: "Can't stop it." }],
+    ]);
+    const agent = new Agent({ store, model, tools: delegationTools(lead, client, store), instructions: "", parent: root.id });
+    try {
+      agent.start();
+      agent.accept({ from: root.id, fromName: "Parent", text: "Stop it." });
+      await agent.idle();
+      serve(store.after(0));
+      expect(await viewOf({ id: lead.id })).toBe(`[1] parent: Stop it.\n[2] → stop_agent sub-agent\n[4] ${lead.id}: Can't stop it.`);
+    } finally {
+      agent.close();
+      store.close();
+    }
+  });
+
   test("text past 200 characters is cut, and says so", async () => {
     serve([entry(1, { type: "message", role: "assistant", text: "x".repeat(5000) })]);
     expect(await viewOf({ id: a2 })).toBe(`[1] ${a2}: ${"x".repeat(200)}… [cut: 5000 characters]`);

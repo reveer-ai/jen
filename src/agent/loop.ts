@@ -333,10 +333,11 @@ export class Agent extends EventEmitter {
           return;
         }
 
+        const conversation = this.#forModel(items);
         let response: Item[];
         this.#modelStep = {};
         try {
-          response = await model.next(this.#forModel(items), this.#specs, instructions);
+          response = await model.next(conversation, this.#specs, instructions);
         } catch (error) {
           this.#finishModelStep();
           this.emit("failure", message(error));
@@ -356,7 +357,7 @@ export class Agent extends EventEmitter {
         }
         failures = 0;
         if (response.some((item) => item.type === "tool_call")) {
-          store.save(nameTargets(items, response));
+          store.save(nameTargets(conversation, response));
           this.#finishModelStep();
           this.#saved();
           continue;
