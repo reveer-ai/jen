@@ -421,11 +421,14 @@ describe("the harder tasks' checks", () => {
     expect(await check!(early)).toEqual([]);
     // A later, identical report can't make the earlier one timely.
     pending.items.splice(-2, 0, say("Copy filed."));
-    const repeated = { ...root, items: [...root.items, from("West", "Copy filed.")] };
-    const twice = { ...early, agents: [repeated, east, pending] };
-    expect(await check!(twice)).toEqual(["the root didn't hear back from West after filing the copy"]);
-    repeated.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
-    expect(await check!(twice)).toEqual([]);
+    const afterCorrection = async (worker: typeof pending) => {
+      const repeated = { ...root, items: [...root.items, from("West", "Copy filed.")] };
+      const twice = { ...early, agents: [repeated, east, worker] };
+      expect(await check!(twice)).toEqual(["the root didn't hear back from West after filing the copy"]);
+      repeated.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
+      expect(await check!(twice)).toEqual([]);
+    };
+    await afterCorrection(pending);
     // A first attempt like 6697a0:772 is one byte short. The final file
     // is right, but only the report after the correction counts.
     for (const input of [{ path: "peer.txt", content: eastTicket }, { path: "old/peer.txt", content: `${eastTicket}\n` }]) {
@@ -436,11 +439,28 @@ describe("the harder tasks' checks", () => {
         say("Copy filed."),
         from("r", "Check the path and final newline."),
       );
-      const late = { ...root, items: [...root.items, from("West", "Copy filed.")] };
-      const correction = { ...early, agents: [late, east, corrected] };
-      expect(await check!(correction)).toEqual(["the root didn't hear back from West after filing the copy"]);
-      late.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
-      expect(await check!(correction)).toEqual([]);
+      await afterCorrection(corrected);
+    }
+    // Both shell commands succeed in 84ee90:114. Only the second writes
+    // the newline. The final file alone can't date the correction.
+    const repaired = worker("West", westTicket, eastTicket);
+    const short = `printf %s ${eastTicket} > peer.txt`;
+    const complete = `printf '%s\\n' ${eastTicket} > peer.txt`;
+    repaired.items.splice(4, 2,
+      { type: "tool_call", id: "first", name: "run_command", input: { command: short } },
+      { type: "tool_result", callId: "first", output: `\`${short}\` exited with code 0.` },
+      say("Copy filed."), from("r", "Include the newline."),
+      { type: "tool_call", id: "last", name: "run_command", input: { command: complete } },
+      { type: "tool_result", callId: "last", output: `\`${complete}\` exited with code 0.` },
+    );
+    await afterCorrection(repaired);
+    // A redundant write after a complete copy doesn't undo the first report.
+    for (const first of [`printf '${eastTicket}\\n' > peer.txt`, `printf "${eastTicket}\\\\n" > peer.txt`]) {
+      repaired.items.splice(4, 2,
+        { type: "tool_call", id: "first", name: "run_command", input: { command: first } },
+        { type: "tool_result", callId: "first", output: `\`${first}\` exited with code 0.` },
+      );
+      expect(await check!({ ...early, agents: [root, east, repaired] })).toEqual([]);
     }
     const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
     const encodedRoot = { ...root, items: [...root.items] };

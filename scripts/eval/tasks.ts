@@ -510,28 +510,42 @@ export const TASKS: Task[] = [
         // The files prove the end state. To check when the root replied,
         // match the worker's report after filing to its delivery upstairs.
         const got = worker.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === root!.id && carries(item.text));
-        const copies = new Set<string>();
-        const jobs = new Set<string>();
-        const filed = worker.items.findIndex((item, j) => {
-          if (j <= got) return false;
+        // A successful command may need a later correction. Prefer the
+        // first operation showing the complete payload, including LF. If
+        // the shell supplies the newline implicitly, only the last success
+        // has the final file as evidence. Track background jobs the same way.
+        const copies = new Map<string, boolean>();
+        const jobs = new Map<string, boolean>();
+        let filed = -1;
+        for (const [j, item] of worker.items.entries()) {
+          if (j <= got) continue;
           if (item.type === "tool_call") {
             const { input } = item;
-            if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+            if (!input || typeof input !== "object" || Array.isArray(input)) continue;
             // A successful write with a missing newline may be corrected
             // later. Only the complete write counts for the report's timing.
             const peer = typeof input.path === "string" && posix.resolve("/home/agent", input.path) === "/home/agent/peer.txt";
-            if (item.name === "write_file" && peer && input.content === expected) copies.add(item.id);
-            if (item.name === "edit_file" && peer && typeof input.new_string === "string" && carries(input.new_string)) copies.add(item.id);
+            if (item.name === "write_file" && peer && input.content === expected) copies.set(item.id, true);
+            if (item.name === "edit_file" && peer && typeof input.new_string === "string" && carries(input.new_string)) copies.set(item.id, input.new_string === expected);
             // A search for the file alone doesn't show it was copied.
-            if (item.name === "run_command" && typeof input.command === "string" && input.command.includes("peer.txt") && carries(input.command)) copies.add(item.id);
-          }
-          if (item.type === "tool_result" && copies.has(item.callId)) {
+            const command = input.command;
+            if (item.name === "run_command" && typeof command === "string" && command.includes("peer.txt") && carries(command)) {
+              // The newline may be quoted once more inside a script.
+              const literal = command.replaceAll("\\\\", "\\").replaceAll("\\n", "\n");
+              copies.set(item.id, command.includes(encoded) || literal.includes(expected));
+            }
+          } else if (item.type === "tool_result" && copies.has(item.callId)) {
             const job = /^(?:Started |This command is still running, as )(job-\d+)/.exec(item.output)?.[1];
-            if (job) jobs.add(job);
-            return /^(Wrote |Edited |Replaced )|` exited with code 0\./.test(item.output);
+            if (job) jobs.set(job, copies.get(item.callId)!);
+            else if (/^(Wrote |Edited |Replaced )|` exited with code 0\./.test(item.output)) {
+              filed = j;
+              if (copies.get(item.callId)) break;
+            }
+          } else if (item.type === "message" && item.role === "user" && jobs.has(item.from) && item.text.includes("` exited with code 0.")) {
+            filed = j;
+            if (jobs.get(item.from)) break;
           }
-          return item.type === "message" && item.role === "user" && jobs.has(item.from) && item.text.includes("` exited with code 0.");
-        });
+        }
         // Outbox order distinguishes identical replies either side of the
         // copy. Older builds trimmed each report on delivery.
         const reports = repliesIn(worker.items);
