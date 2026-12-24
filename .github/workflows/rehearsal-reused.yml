@@ -1,0 +1,107 @@
+# Temporary, for JEN-52: release.yml's jobs with the plan set by hand,
+# pushing and publishing nothing. Deleted before merging.
+name: Rehearsal (reused)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      release: 'true'
+      version: 0.2.11
+      launcher: '0.2.10'
+      notes: rehearsal
+    steps:
+      - run: 'true'
+
+  launcher:
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.launcher == 'build'
+    uses: ./.github/workflows/launcher.yml
+
+  machine:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: docker build --target machine --output machine .
+      - run: node scripts/machine.ts client machine/docker
+      - if: needs.plan.outputs.launcher != 'build'
+        run: node scripts/release.ts launcher "$LAUNCHER" machine/jen-machine
+        env:
+          LAUNCHER: ${{ needs.plan.outputs.launcher }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: machine
+          path: machine/
+          if-no-files-found: error
+
+  images:
+    needs: [plan, launcher, machine]
+    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.machine.result == 'success' && (needs.launcher.result == 'success' || needs.launcher.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        target: [agent, runtime, workspace, egress]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Rerunning only the failed jobs keeps a plan made before a later
+      # release took its version, whose images this would replace.
+      - run: node scripts/release.ts unreleased "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+
+  publish:
+    needs: [plan, launcher, machine, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    # npm's trusted publishing needs a GitHub-hosted runner.
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- "$VERSION"
+      - uses: actions/download-artifact@v8
+        with:
+          name: machine
+          path: machine
+      - if: needs.plan.outputs.launcher == 'build'
+        uses: actions/download-artifact@v8
+        with:
+          name: launcher
+          path: machine
+      # Inside the checkout, so npm records the commit it's published from.
+      - run: npm run build -- platform "$VERSION" machine dist/platform
+      # Both packages installed as npm installs them on an Apple silicon Mac,
+      # with jen running from node_modules and finding its machine, and the
+      # launcher as it was signed, or nothing is published. Nothing here can
+      # start the machine: that takes a Mac of one's own.
+      - name: Install the packed packages and check them
+        run: |
+          npm pack ./dist --pack-destination "$RUNNER_TEMP"
+          npm pack ./dist/platform --pack-destination "$RUNNER_TEMP"
+          node scripts/release.ts packed "$RUNNER_TEMP/packed" "$RUNNER_TEMP/jen-ai-$VERSION.tgz" "$RUNNER_TEMP/jen-ai-darwin-arm64-$VERSION.tgz"
+          "$RUNNER_TEMP/packed/node_modules/.bin/jen" help
+          node scripts/release.ts machine "$RUNNER_TEMP/packed/node_modules/jen-ai" machine/jen-machine
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: ${{ runner.temp }}/*.tgz
+          if-no-files-found: error
