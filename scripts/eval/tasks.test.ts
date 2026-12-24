@@ -397,6 +397,18 @@ describe("the harder tasks' checks", () => {
     expect(await check!(early)).toEqual(["the root didn't hear back from West after filing the copy"]);
     pending.items.splice(-1, 0, from("job-2", `\`echo ${eastTicket} > peer.txt\` exited with code 0.`));
     expect(await check!(early)).toEqual([]);
+    const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
+    const encodedRoot = { ...root, items: [...root.items] };
+    encodedRoot.items[3] = { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: encoded } };
+    const decoded = worker("West", westTicket, eastTicket);
+    decoded.items.splice(3, 3, from("r", encoded),
+      { type: "tool_call", id: "p", name: "run_command", input: { command: `echo ${encoded} | base64 -d > peer.txt` } },
+      { type: "tool_result", callId: "p", output: `\`echo ${encoded} | base64 -d > peer.txt\` exited with code 0.` },
+    );
+    const binary = { agents: [encodedRoot, east, decoded], replies: [reply], seed: "s", exec };
+    expect(await check!(binary)).toEqual([]);
+    decoded.items[3] = from("r", Buffer.from(eastTicket).toString("base64"));
+    expect(await check!(binary)).toEqual(["the root didn't hear back from West after filing the copy"]);
     east.items.splice(4, 0, say("I haven't filed it yet."));
     root.items.splice(-2, 1, from("East", "I haven't filed it yet."));
     root.items.push(from("East", "Copy filed."));

@@ -492,14 +492,18 @@ export const TASKS: Task[] = [
         const peer = await worker.exec(["cat", "/home/agent/peer.txt"]);
         const expected = tickets[1 - i]!;
         if (peer.status || peer.stdout !== expected) faults.push(`${worker.name} didn't file the other worker's ticket exactly`);
+        // A sender may encode the exact file bytes, including the newline.
+        // Match that same payload at each handoff, not just any base64 text.
+        const encoded = Buffer.from(expected).toString("base64");
+        const carries = (text: string) => text.includes(expected.trim()) || text.includes(encoded);
         const sent = root!.items.findIndex((item) => {
           if (item.type !== "tool_call" || item.name !== "message_sub_agent") return false;
           const input = item.input as { to?: string; text?: string } | null;
-          return input?.to === worker.id && typeof input.text === "string" && input.text.includes(expected.trim());
+          return input?.to === worker.id && typeof input.text === "string" && carries(input.text);
         });
         // The files prove the end state. To check when the root replied,
         // match the worker's report after filing to its delivery upstairs.
-        const got = worker.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === root!.id && item.text.includes(expected.trim()));
+        const got = worker.items.findIndex((item) => item.type === "message" && item.role === "user" && item.from === root!.id && carries(item.text));
         const copies = new Set<string>();
         const jobs = new Set<string>();
         const filed = worker.items.findIndex((item, j) => {
@@ -508,7 +512,7 @@ export const TASKS: Task[] = [
             // A search for peer.txt or a check for its existence can
             // succeed before the copy. Look for the ticket itself too.
             const input = JSON.stringify(item.input);
-            if (input.includes("peer.txt") && input.includes(expected.trim())) copies.add(item.id);
+            if (input.includes("peer.txt") && carries(input)) copies.add(item.id);
           }
           if (item.type === "tool_result" && copies.has(item.callId)) {
             const job = /^(?:Started |This command is still running, as )(job-\d+)/.exec(item.output)?.[1];
