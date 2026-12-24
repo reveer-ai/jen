@@ -794,6 +794,8 @@ describe("the agent is told how to work in a tree", () => {
     expect(instructions(child)).not.toMatch(/job-<n>/);
     const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });
     expect(working).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    expect(working).toContain("Each agent's workspace is private. Pass file contents in messages.");
+    expect(instructions(child)).not.toContain("workspace is private");
     expect(working).toContain("While a job runs in the background, carry on with other work");
   });
 
