@@ -142,17 +142,6 @@ export function unreachable(runtime: RuntimeClient) {
   };
 }
 
-// The sub-agent a saved call acts on, which a check must not report while the
-// call is out or once it's saved: message_sub_agent and start_agent can start
-// it, and stop_agent and delete_agent end what it owes themselves.
-export function subAgentTarget(item: Item): string | undefined {
-  if (item.type !== "tool_call") return;
-  const { input } = item;
-  if (!input || typeof input !== "object" || Array.isArray(input)) return;
-  if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
-  if (["start_agent", "stop_agent", "delete_agent"].includes(item.name) && typeof input.id === "string") return input.id;
-}
-
 // A refusal from the runtime, with its status.
 export class RuntimeRefusal extends Error {
   readonly status: number;
@@ -496,17 +485,18 @@ function render(sub: string, parent: string, seq: number, item: Item): string | 
       const sender = item.from === parent ? "parent" : item.from.startsWith("job-") ? item.from : item.fromName ?? "sub-agent";
       return `[${seq}] ${sender}: ${cut(item.text)}`;
     case "tool_call":
-      return `[${seq}] → ${item.name} ${cut(summary(item.input))}`.trimEnd();
+      return `[${seq}] → ${item.name} ${cut(summary(item))}`.trimEnd();
     case "tool_result":
       return item.job ? `[${seq}] ${item.job}: ${cut(item.output)}` : undefined;
   }
 }
 
-// A tool call's input in brief, without its target agent's address.
-function summary(input: Json): string {
+// Name the target first so long messages can't crowd it out.
+function summary({ input, targetName }: Extract<Item, { type: "tool_call" }>): string {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return JSON.stringify(input);
   const { to, id, ...rest } = input;
-  return Object.values(rest)
+  const target = to === undefined && id === undefined ? [] : [targetName ?? "sub-agent"];
+  return [...target, ...Object.values(rest)]
     .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
     .join(" ");
 }

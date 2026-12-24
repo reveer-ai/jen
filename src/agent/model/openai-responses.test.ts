@@ -61,6 +61,23 @@ test("sends every request to a configured base URL", async () => {
   expect(sent[0]!.url).toBe("https://openrouter.ai/api/v1/responses");
 });
 
+test("the saved target name and foreground job are for the view alone", async () => {
+  const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
+  const input = { to: "a1", text: "Write it." };
+  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next([
+    { type: "tool_call", id: "c1", name: "message_sub_agent", input, targetName: "Writer" },
+    { type: "tool_result", callId: "c1", output: "Delivered." },
+    { type: "tool_call", id: "c2", name: "run_command", input: { command: "pwd" } },
+    { type: "tool_result", callId: "c2", output: "/home/agent", job: "job-1" },
+  ], [], "");
+  expect(sent[0]!.body.input).toEqual([
+    { type: "function_call", call_id: "c1", name: "message_sub_agent", arguments: JSON.stringify(input) },
+    { type: "function_call_output", call_id: "c1", output: "Delivered." },
+    { type: "function_call", call_id: "c2", name: "run_command", arguments: JSON.stringify({ command: "pwd" }) },
+    { type: "function_call_output", call_id: "c2", output: "/home/agent" },
+  ]);
+});
+
 test("sends the whole conversation with storage off and no stored references", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hi")]));
   await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(exchange, [lookup], "");
@@ -191,8 +208,8 @@ test("a received message is sent as a user message naming its sender", async () 
 
 test("a received message from a named sender names both", async () => {
   const { fetch, sent } = stubFetch(200, response([outputMessage("hello")]));
-  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next([{ type: "message", role: "user", from: "a1b2c3d4e5f6", fromName: "Writer", text: "hi" }], [], "");
-  expect(sent[0]!.body.input).toEqual([{ role: "user", content: "From: a1b2c3d4e5f6 (Writer)\n\nhi" }]);
+  await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next([{ type: "message", role: "user", from: "a1b2c3d4e5f6", fromName: "Writer", text: "  hi\n" }], [], "");
+  expect(sent[0]!.body.input).toEqual([{ role: "user", content: "From: a1b2c3d4e5f6 (Writer)\n\n  hi\n" }]);
 });
 
 test("a received message with an empty sender and a name is sent as its text alone", async () => {

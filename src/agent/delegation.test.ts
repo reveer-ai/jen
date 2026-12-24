@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, subAgentTarget, type Identity } from "./delegation.ts";
+import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, type Identity } from "./delegation.ts";
+import { subAgentTarget } from "./targets.ts";
 import { Agent, ALL_REPLIED, INTERRUPTED, jobEnded, LOST, NOTHING_TO_WAIT_FOR, NOT_RUN_STOPPED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
@@ -613,7 +614,56 @@ describe("an agent views a sub-agent's conversation", () => {
       entry(5, { type: "message", role: "user", from: id, fromName: "Writer", text: "Draft" }),
       entry(6, { type: "message", role: "user", from: id, text: "Revision" }),
     ]);
-    expect(await viewOf({ id: a2 })).toBe("[2] → message_sub_agent Write it.\n[4] → view_sub_agent\n[5] Writer: Draft\n[6] sub-agent: Revision");
+    expect(await viewOf({ id: a2 })).toBe("[2] → message_sub_agent sub-agent Write it.\n[4] → view_sub_agent sub-agent\n[5] Writer: Draft\n[6] sub-agent: Revision");
+  });
+
+  test("a page of calls names each target without needing the grandchildren to still exist", async () => {
+    const writer = "f1f1f1f1f1f1";
+    const editor = "e1e1e1e1e1e1";
+    const call = (id: string, name: string, input: Json): Item => ({ type: "tool_call", id, name, input });
+    const store = openStore(":memory:");
+    store.save([
+      call("bad", "spawn_agent", {}),
+      { type: "tool_result", callId: "bad", output: INTERRUPTED },
+      call("l", "list_agents", {}),
+      { type: "tool_result", callId: "l", output: JSON.stringify([{ id: editor, name: "Editor" }]) },
+      call("s", "spawn_agent", { name: "Writer", grant: { spawn: false } }),
+      { type: "tool_result", callId: "s", output: JSON.stringify({ id: writer, name: "Writer" }) },
+      call("read", "read_file", { path: "record" }),
+      { type: "tool_result", callId: "read", output: JSON.stringify({ id: writer, name: "Wrong" }) },
+    ]);
+    const calls = [
+      call("m", "message_sub_agent", { text: "Write it.", to: writer }),
+      call("v", "view_sub_agent", { id: editor, before: 25 }),
+      call("stop", "stop_agent", { id: editor }),
+      call("start", "start_agent", { id: writer }),
+      call("delete", "delete_agent", { id: writer }),
+    ];
+    const model = new ScriptedModel([calls, [{ type: "message", role: "assistant", text: "Done." }]]);
+    const agent = new Agent({ store, model, tools: delegationTools({ ...lead, id: a2 }, client, store), instructions: "" });
+    try {
+      lookup = subAgentOf(a2);
+      serve([]);
+      agent.start();
+      await agent.idle();
+      expect(requests).toContainEqual(expect.objectContaining({ method: "POST", path: `/agents/${writer}/messages`, body: { text: "Write it." } }));
+      expect(requests.at(-1)).toMatchObject({ method: "DELETE", path: `/agents/${writer}` });
+      lookup = subAgentOf(root.id);
+      requests.length = 0;
+      const saved = store.after(8, calls.length);
+      serve(saved);
+      expect(await viewOf({ id: a2 })).toBe([
+        "[9] → message_sub_agent Writer Write it.",
+        "[10] → view_sub_agent Editor 25",
+        "[11] → stop_agent Editor",
+        "[12] → start_agent Writer",
+        "[13] → delete_agent Writer",
+      ].join("\n"));
+      expect(requests.map((r) => r.path)).toEqual([`/agents/${a2}`, `/agents/${a2}/conversation?limit=50`]);
+    } finally {
+      agent.close();
+      store.close();
+    }
   });
 
   test("text past 200 characters is cut, and says so", async () => {

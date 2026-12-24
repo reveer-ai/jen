@@ -12,7 +12,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Item =
   | { type: "message"; role: "user"; from: string; fromName?: string; text: string }
   | { type: "message"; role: "assistant"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: Json }
+  // The name of an addressed sub-agent, when known, for a parent's view.
+  | { type: "tool_call"; id: string; name: string; input: Json; targetName?: string }
   // When a foreground command finishes, the result is its job's message.
   // Older stores kept only the call ID and output.
   | { type: "tool_result"; callId: string; output: string; job?: string };
