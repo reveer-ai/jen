@@ -5,6 +5,7 @@ import { FakeRuntime } from "./fake-runtime.ts";
 import { describe as summarize, Watcher } from "./watch.ts";
 
 const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+const owner = (text: string): Item => from("owner", text);
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
 const call = (id: string, name: string, input: any = {}): Item => ({ type: "tool_call", id, name, input });
 const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
@@ -36,8 +37,8 @@ test("an agent's latest action comes from its history, passing over tool results
   runtime.save(home.id, [from("owner", "run the tests"), call("c1", "run_command", { command: "npm test" }), result("c1", "ok")]);
   runtime.save(notes.id, [from("owner", "hi"), assistant("hello"), from("runtime", "Still working: abc.")]);
   const w = await watch();
-  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "call", name: "run_command", text: "npm test" }));
-  await vi.waitFor(() => expect(w.get(notes.id)?.latest).toEqual({ kind: "text", text: "hello" }));
+  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "call", name: "run_command", text: "npm test", seq: 2 }));
+  await vi.waitFor(() => expect(w.get(notes.id)?.latest).toEqual({ kind: "text", text: "hello", seq: 2 }));
   // Each stream opened after the page it read.
   expect(runtime.opened.sort()).toEqual(["3", "3"]);
 });
@@ -170,9 +171,9 @@ test("a named sub-agent shows by its name, plain, and a sender the tree no longe
   await vi.waitFor(() => expect(runtime.streams(home.id)).toBe(1));
   expect(w.get(sub.id)).toMatchObject({ name: "Release 2.3", model: "openai/gpt-6.2-sol" });
   runtime.save(home.id, [{ type: "message", role: "user", from: sub.id, fromName: "Release 2.3", text: "done" }]);
-  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Release 2.3", text: "done" }));
+  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Release 2.3", text: "done", seq: 1 }));
   runtime.save(home.id, [{ type: "message", role: "user", from: "c0c0c0c0c0c0", fromName: "Gone", text: "bye" }]);
-  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Gone", text: "bye" }));
+  await vi.waitFor(() => expect(w.get(home.id)?.latest).toEqual({ kind: "in", from: "Gone", text: "bye", seq: 2 }));
 });
 
 test("a tool call's input is put in a few words by tool", () => {
@@ -189,4 +190,116 @@ test("a tool call's input is put in a few words by tool", () => {
   expect(summarize("stop_command", { job: "job-1" })).toBe("job-1");
   // An input that isn't as the tool says falls back to its values.
   expect(summarize("run_command", { cmd: "ls" })).toBe("ls");
+});
+
+// A watch that keeps each root's thread, as the full-screen view's does.
+async function threads() {
+  const api = new Api(`http://127.0.0.1:${runtime.port}`, runtime.token);
+  watcher = new Watcher({ api, threads: true, pollMs: 20, retryMs: 10 });
+  await watcher.start();
+  return watcher;
+}
+
+const texts = (w: Watcher, id: string) => w.get(id)!.thread!.entries().map((e) => e.text);
+
+test("kept threads: a running root's first read is 200 items, giving its latest action and its thread, and a sub-agent's is 50", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  const sub = runtime.add({ parent: home.id });
+  runtime.save(home.id, [owner("hi"), assistant("Hello.")]);
+  runtime.save(sub.id, [from(home.id, "go")]);
+  const w = await threads();
+  await vi.waitFor(() => expect(texts(w, home.id)).toEqual(["hi", "Hello."]));
+  expect(w.get(home.id)!.latest).toEqual({ kind: "text", text: "Hello.", seq: 2 });
+  expect(w.get(sub.id)!.thread).toBeUndefined();
+  await vi.waitFor(() => expect(runtime.reads).toHaveLength(2));
+  expect(runtime.reads.sort((a, b) => (a.id === home.id ? -1 : b.id === home.id ? 1 : 0))).toEqual([
+    { id: home.id, query: "limit=200" },
+    { id: sub.id, query: "limit=50" },
+  ]);
+  await vi.waitFor(() => expect(runtime.opened.sort()).toEqual(["1", "2"]));
+  runtime.save(home.id, [owner("more")]);
+  runtime.save(home.id, [assistant("Sure.")]);
+  await vi.waitFor(() => expect(texts(w, home.id)).toEqual(["hi", "Hello.", "more", "Sure."]));
+});
+
+test("a watch that keeps no threads reads 50 items of a root, as before", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  const w = await watch();
+  await vi.waitFor(() => expect(runtime.reads).toEqual([{ id: home.id, query: "limit=50" }]));
+  expect(w.get(home.id)!.thread).toBeUndefined();
+});
+
+test("earlier pages are read when asked, one at a time for each root, back to the start", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  const steps: Item[] = [];
+  for (let i = 0; i < 250; i++) steps.push(owner(`m${i}`), assistant(`r${i}`));
+  runtime.save(home.id, steps);
+  const w = await threads();
+  await vi.waitFor(() => expect(w.get(home.id)!.thread!.read).toBe(true));
+  const thread = w.get(home.id)!.thread!;
+  expect(thread.first).toBe(301);
+  w.earlier(home.id);
+  w.earlier(home.id);
+  await vi.waitFor(() => expect(thread.first).toBe(101));
+  expect(runtime.reads.filter((r) => r.id === home.id).map((r) => r.query)).toEqual(["limit=200", "before=301&limit=200"]);
+  w.earlier(home.id);
+  await vi.waitFor(() => expect(thread.start).toBe(true));
+  expect(texts(w, home.id)).toHaveLength(500);
+  expect(texts(w, home.id)[0]).toBe("m0");
+  w.earlier(home.id);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(runtime.reads.filter((r) => r.id === home.id)).toHaveLength(3);
+});
+
+test("a stopped root's thread is read once when asked, and it isn't streamed", async () => {
+  await serve();
+  const archive = runtime.add({ name: "archive", state: "stopped" });
+  runtime.save(archive.id, [owner("hi"), assistant("Hello.")]);
+  const w = await threads();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(runtime.reads).toEqual([]);
+  w.read(archive.id);
+  w.read(archive.id);
+  await vi.waitFor(() => expect(texts(w, archive.id)).toEqual(["hi", "Hello."]));
+  w.read(archive.id);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(runtime.reads).toEqual([{ id: archive.id, query: "limit=200" }]);
+  expect(runtime.streams(archive.id)).toBe(0);
+  expect(w.get(archive.id)!.state).toBe("stopped");
+});
+
+test("a root that stops keeps its thread, and one that starts again streams after it with no read", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  runtime.save(home.id, [owner("hi"), assistant("Hello.")]);
+  const w = await threads();
+  await vi.waitFor(() => expect(runtime.streams(home.id)).toBe(1));
+  runtime.agents.get(home.id)!.state = "stopped";
+  runtime.cut(home.id);
+  await vi.waitFor(() => expect(w.get(home.id)!.state).toBe("stopped"));
+  expect(texts(w, home.id)).toEqual(["hi", "Hello."]);
+  runtime.agents.get(home.id)!.state = "running";
+  await vi.waitFor(() => expect(runtime.streams(home.id)).toBe(1));
+  expect(runtime.opened).toEqual(["2", "2"]);
+  expect(runtime.reads).toHaveLength(1);
+  runtime.save(home.id, [owner("again")]);
+  await vi.waitFor(() => expect(texts(w, home.id)).toEqual(["hi", "Hello.", "again"]));
+});
+
+test("a root's notice that it gave up is kept once in its thread across a reopened stream, and has no position as an action", async () => {
+  await serve();
+  const home = runtime.add({ name: "home" });
+  runtime.save(home.id, [owner("go")]);
+  runtime.gaveUp.set(home.id, "My model is failing, so I've stopped working.");
+  const w = await threads();
+  await vi.waitFor(() => expect(texts(w, home.id)).toEqual(["go", "My model is failing, so I've stopped working."]));
+  expect(w.get(home.id)!.latest).toEqual({ kind: "error", text: "My model is failing, so I've stopped working.", gaveUp: true });
+  runtime.cut(home.id);
+  await vi.waitFor(() => expect(runtime.opened).toHaveLength(2));
+  await vi.waitFor(() => expect(runtime.streams(home.id)).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(w.get(home.id)!.thread!.entries().map((e) => e.kind)).toEqual(["owner", "gaveUp"]);
 });

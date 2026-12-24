@@ -17,6 +17,8 @@ import type { Item } from "../agent/model/port.ts";
 import type { Agent, Grant } from "../runtime/runtime.ts";
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
+// The most items an agent serves in a page of its conversation.
+const MAX_PAGE = 200;
 // The model a root runs on here, and every agent added without one.
 export const DEFAULT_MODEL = "openai/gpt-6-luna";
 
@@ -34,6 +36,8 @@ export class FakeRuntime {
   readonly silent = new Set<string>();
   // Every request, as "<method> <path>", in order.
   readonly requests: string[] = [];
+  // The query of each read of a conversation, by agent, in order.
+  readonly reads: { id: string; query: string }[] = [];
   // Every message posted, in order.
   readonly messages: { id: string; text: string }[] = [];
   // The Last-Event-ID of each stream opened, or undefined.
@@ -180,10 +184,19 @@ export class FakeRuntime {
       return;
     }
     if (action === "conversation" && method === "GET") {
-      // The latest items, oldest first, each with its position.
-      const limit = Number(new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("limit") ?? 50);
-      const items = this.conversations.get(agent.id)!.map((item, i) => ({ seq: i + 1, item }));
-      return json(200, { items: items.slice(Math.max(0, items.length - limit)) });
+      // The latest items before before, or the latest, oldest first, each
+      // with its position, and at most MAX_PAGE of them, as an agent serves
+      // them (src/agent/server.ts). Positions here are only an item's index
+      // from 1; an agent's are its store's.
+      this.reads.push({ id: agent.id, query: (req.url ?? "").split("?")[1] ?? "" });
+      const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+      const number = (value: string | null, max: number) => (value === null ? undefined : /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max ? Number(value) : null);
+      const before = number(query.get("before"), Number.MAX_SAFE_INTEGER);
+      const limit = number(query.get("limit"), MAX_PAGE);
+      if (before === null) return json(400, { error: "before must be a whole number from 1" });
+      if (limit === null) return json(400, { error: `limit must be a whole number from 1 to ${MAX_PAGE}` });
+      const items = this.conversations.get(agent.id)!.map((item, i) => ({ seq: i + 1, item })).filter((x) => before === undefined || x.seq < before);
+      return json(200, { items: items.slice(Math.max(0, items.length - (limit ?? 50))) });
     }
     json(404, { error: `no route for ${method} ${path}` });
   }

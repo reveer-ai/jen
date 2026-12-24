@@ -1,6 +1,6 @@
 // The commands that act on root agents by name: new, list, stop @<name>,
-// delete @<name>, @<name> open and @<name> <message>, and the live view of
-// jen and jen @<name>. Each starts the runtime
+// delete @<name>, @<name> open and @<name> <message>, and the full-screen
+// view of jen and jen @<name>. Each starts the runtime
 // first if it isn't running. A root is found by its name in the owner's list
 // of agents.
 
@@ -9,7 +9,8 @@ import { openURL } from "./browser.ts";
 import { follow } from "./follow.ts";
 import { ensureRuntime, type Context } from "./runtime.ts";
 import { Refusal } from "./settings.ts";
-import { leaving, openView, poster, type Terminal as Screen, type View } from "./view.ts";
+import { openScreen, type ScreenView } from "./screen.ts";
+import { leaving, openView, type Terminal as Screen, type View } from "./view.ts";
 import { Watcher } from "./watch.ts";
 
 export type Root = Agent & { name: string };
@@ -101,7 +102,7 @@ export async function send(
   const watcher = new Watcher({ api, root: root.id, onChange: () => view?.changed() });
   try {
     await watcher.start();
-    view = openView({ terminal: screen, tree: watcher, now: ctx.now, single: name, onLeave: () => left.abort() });
+    view = openView({ terminal: screen, tree: watcher, now: ctx.now, onLeave: () => left.abort() });
     const cleared = <T extends unknown[]>(f: (...args: T) => void) => (...args: T) => (view!.close(), f(...args));
     return await follow({ ...options, say: cleared(ctx.say), write: cleared(write), progress: () => {}, interrupt: AbortSignal.any([interrupt, left.signal]) });
   } finally {
@@ -110,28 +111,29 @@ export async function send(
   }
 }
 
-// jen and jen @<name>: the live view of every root, or of that one, with a
-// line for messages to them, until the user leaves. The exit code is 0.
-export async function watchRoots(ctx: Context, name: string | undefined, screen: Screen): Promise<number> {
+// jen and jen @<name>: the full-screen view of every root, on the overview
+// or that root's page, with a line for messages to them, until the user
+// leaves. The exit code is 0.
+export async function watchRoots(ctx: Context, name: string | undefined, screen: Screen & { keys: NonNullable<Screen["keys"]> }): Promise<number> {
   const api = await ensureRuntime(ctx);
   const root = name === undefined ? undefined : await findRoot(api, name);
   if (!root && roots(await api.list()).length === 0) {
     ctx.say("no root agents yet. Create one with: jen new <name>");
     return 0;
   }
-  let view: View | undefined;
-  const watcher = new Watcher({ api, root: root?.id, onChange: () => view?.changed() });
+  let view: ScreenView | undefined;
+  const watcher = new Watcher({ api, threads: true, onChange: () => view?.changed() });
   try {
     await watcher.start();
     await new Promise<void>((resolve) => {
-      view = openView({
+      view = openScreen({
         terminal: screen,
         tree: watcher,
         now: ctx.now,
-        single: name,
-        send: poster(api, watcher),
+        root: root?.id,
+        send: (id, text) => api.post(id, text),
         onLeave: () => {
-          view!.close(leaving(watcher.roots(), name));
+          view!.close(leaving(watcher.roots()));
           resolve();
         },
       });

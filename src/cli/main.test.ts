@@ -70,8 +70,8 @@ test("jen help prints the usage in its groups, and exits 0 without Docker", asyn
   h.docker.reachable = false;
   expect(await run({ kind: "help" }, d)).toBe(0);
   expect(out.join("")).toBe(`\
-  jen                       watch every root and its sub-agents work, and message them
-  jen @<name>               watch that root and its sub-agents work, and message it
+  jen                       watch your roots work, read their replies, and message them
+  jen @<name>               open that root's conversation with you, and message it
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
@@ -178,7 +178,13 @@ function screen({ keys = true } = {}) {
     onExit: () => () => {},
   };
   const plain = () => drawn.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
-  return { screen: s, drawn, plain, press: (data: string) => key!(data), listening: () => key !== undefined };
+  // The full-screen view's rows, from every row it addressed.
+  const rows = () => {
+    const at: string[] = Array.from({ length: s.out.rows }, () => "");
+    for (const w of drawn) for (const m of w.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[K/g)) at[Number(m[1]) - 1] = m[2]!.replace(/\x1b\[[0-9;]*m/g, "");
+    return at;
+  };
+  return { screen: s, drawn, plain, rows, press: (data: string) => key!(data), listening: () => key !== undefined };
 }
 
 test.each([[[]], [["@home"]]])("jen %j without a terminal to draw on and type in prints the usage and exits 2", async (args) => {
@@ -206,14 +212,16 @@ test("jen @<name> with no such root fails as a message does", async () => {
   expect(s.drawn).toEqual([]);
 });
 
-test("jen shows the roots, sends a message from its line, and leaves saying which roots are still working", async () => {
+test("jen opens the overview on the alternate screen, sends a message from its line, and leaves restoring the terminal, saying which roots are still working", async () => {
   const { deps: d, h } = await deps();
   await run(parse(["new", "home"]), d);
   await run(parse(["new", "notes"]), d);
   const s = screen();
   const exit = run(parse([]), { ...d, screen: s.screen });
   await vi.waitFor(() => expect(s.listening()).toBe(true));
-  await vi.waitFor(() => expect(s.plain()).toContain("○ @home\n\n○ @notes\n\n›  @name and a message\n\nesc leave"));
+  expect(s.drawn[0]).toContain("\x1b[?1049h");
+  await vi.waitFor(() => expect(s.rows().slice(0, 5)).toEqual([" jen", "─".repeat(79), " ○ @home", "", " ○ @notes"]));
+  expect(s.rows().slice(-2)).toEqual([" ›  @name and a message", "─".repeat(79)]);
   const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
   h.api.onMessage = (id, text) => {
     h.api.working.add(id);
@@ -221,24 +229,31 @@ test("jen shows the roots, sends a message from its line, and leaves saying whic
   };
   s.press("@home fix the tests\r");
   await vi.waitFor(() => expect(h.api.messages).toEqual([{ id: home.id, text: "fix the tests" }]));
-  await vi.waitFor(() => expect(s.plain()).toMatch(/@home 0s {2}← you: fix the tests/));
-  s.press("\x1b");
+  await vi.waitFor(() => expect(s.rows()[2]).toMatch(/@home 0s {2}← you: fix the tests/));
+  s.press("\x03");
   expect(await exit).toBe(0);
-  expect(s.plain().endsWith("@home is still working. Run jen to watch again.\n")).toBe(true);
-  expect(s.drawn.at(-1)).toMatch(/\x1b\[\?7h\x1b\[\?25h$/);
+  // The terminal is restored, then the line written.
+  expect(s.drawn.at(-1)).toBe("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l@home is still working. Run jen to watch again.\n");
 });
 
-test("jen @<name> shows that root alone, and sends the whole line to it", async () => {
+test("jen @<name> opens that root's page, sends the whole line to it, and goes to the overview of every root with Esc", async () => {
   const { deps: d, h } = await deps();
   await run(parse(["new", "home"]), d);
   await run(parse(["new", "notes"]), d);
+  const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
+  h.api.save(home.id, [
+    { type: "message", role: "user", from: "owner", text: "hi" },
+    { type: "message", role: "assistant", text: "Hello." },
+  ]);
   const s = screen();
   const exit = run(parse(["@home"]), { ...d, screen: s.screen });
-  await vi.waitFor(() => expect(s.plain()).toContain("○ @home\n\n›  Message @home"));
-  expect(s.plain()).not.toContain("@notes");
+  await vi.waitFor(() => expect(s.rows().filter((r) => r !== "")).toEqual([" ‹ @home", "─".repeat(79), " you", "   hi", " @home", "   Hello.", " ›  Message @home", "─".repeat(79)]));
   s.press("@notes hi\r");
-  const home = [...h.api.agents.values()].find((a) => a.name === "home")!;
   await vi.waitFor(() => expect(h.api.messages).toEqual([{ id: home.id, text: "@notes hi" }]));
+  await vi.waitFor(() => expect(s.rows().filter((r) => r !== "").slice(-4, -2)).toEqual([" you", "   @notes hi"]));
+  s.press("\x1b");
+  await vi.waitFor(() => expect(s.rows()[0]).toBe(" jen"));
+  expect(s.rows().filter((r) => r.includes("@notes"))).toEqual([" ○ @notes"]);
   s.press("\x03");
   expect(await exit).toBe(0);
 });

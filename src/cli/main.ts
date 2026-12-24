@@ -22,8 +22,8 @@ import { uninstall } from "./uninstall.ts";
 import { update } from "./update.ts";
 import type { Terminal as Screen } from "./view.ts";
 
-export const USAGE = `  jen                       watch every root and its sub-agents work, and message them
-  jen @<name>               watch that root and its sub-agents work, and message it
+export const USAGE = `  jen                       watch your roots work, read their replies, and message them
+  jen @<name>               open that root's conversation with you, and message it
   jen @<name> <message>     send <message> to that root, show its progress and print its reply
   jen @<name> open          open that root's UI in the browser
 
@@ -44,7 +44,8 @@ export const USAGE = `  jen                       watch every root and its sub-a
 export type Command =
   | { kind: "help" }
   | { kind: "usage" }
-  // jen, or jen @<name>: the live view of every root, or of that one.
+  // jen, or jen @<name>: the full-screen view, on the overview or that
+  // root's page.
   | { kind: "watch"; name?: string }
   | { kind: "new"; name: string; offline: boolean }
   | { kind: "list" }
@@ -111,7 +112,7 @@ export interface Deps {
 
 // Runs the command and answers its exit code.
 export async function run(command: Command, deps: Deps): Promise<number> {
-  // The live view needs a terminal to draw on and one to type in.
+  // The full-screen view needs a terminal to draw on and one to type in.
   if (command.kind === "watch" && !deps.screen?.keys) command = { kind: "usage" };
   if (command.kind === "help" || command.kind === "usage") {
     (command.kind === "help" ? deps.stdout : deps.stderr)(`${USAGE}\n`);
@@ -182,7 +183,7 @@ export async function run(command: Command, deps: Deps): Promise<number> {
       case "message":
         return await send(ctx, command.name, command.text, { interrupt: deps.interrupt, columns: deps.columns, write: deps.stdout, screen: deps.screen });
       case "watch":
-        return await watchRoots(ctx, command.name, deps.screen!);
+        return await watchRoots(ctx, command.name, deps.screen as Screen & { keys: NonNullable<Screen["keys"]> });
     }
   } catch (error) {
     if ([Refusal, MissingImage, EngineError, ApiError, DockerError, Unanswered].some((type) => error instanceof type)) {

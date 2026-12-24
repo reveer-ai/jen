@@ -94,10 +94,12 @@ export class Api {
     await res.body?.cancel();
   }
 
-  // The latest limit items of the agent's conversation, oldest first, each
-  // with its position. For a stopped agent the runtime starts a reader.
-  async conversation(id: string, limit: number): Promise<{ seq: number; item: Item }[]> {
-    return (await this.#json<{ items: { seq: number; item: Item }[] }>(`/agents/${id}/conversation?limit=${limit}`)).items;
+  // The latest limit items of the agent's conversation, or the latest before
+  // position before, oldest first, each with its position. The agent serves
+  // at most 200 a page. For a stopped agent the runtime starts a reader.
+  async conversation(id: string, limit: number, before?: number): Promise<{ seq: number; item: Item }[]> {
+    const query = before === undefined ? `limit=${limit}` : `before=${before}&limit=${limit}`;
+    return (await this.#json<{ items: { seq: number; item: Item }[] }>(`/agents/${id}/conversation?${query}`)).items;
   }
 
   // The agent's event stream, after lastEventId when given, until it ends or

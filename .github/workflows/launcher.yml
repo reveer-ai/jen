@@ -1,0 +1,34 @@
+# The machine's launcher, built and signed, and its tests of what needs no VM.
+# Hosted Macs can build Swift but can't start one. GitHub often has no Mac to
+# give, so this runs only on a pull request that changes the launcher, which is
+# a SwiftPM package with nothing outside its folder, and in a release whose
+# launcher isn't the last release's. A release compares only that folder, so a
+# change here to how the launcher is built or signed ships with the folder's
+# next change.
+name: Launcher
+
+on:
+  pull_request:
+    paths:
+      - src/machine/launcher/**
+      - .github/workflows/launcher.yml
+  workflow_call:
+
+jobs:
+  launcher:
+    runs-on: macos-latest
+    env:
+      LAUNCHER: src/machine/launcher/.build/release/jen-machine
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift build -c release --package-path src/machine/launcher
+      - run: codesign --force --sign - --entitlements src/machine/launcher/jen-machine.entitlements "$LAUNCHER"
+      - run: codesign --verify --strict "$LAUNCHER"
+      - run: codesign --display --entitlements - "$LAUNCHER" | grep -q com.apple.security.virtualization
+      - run: swift test --package-path src/machine/launcher
+      # Last, so a release never gets a launcher whose tests failed.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher
+          path: src/machine/launcher/.build/release/jen-machine
+          if-no-files-found: error

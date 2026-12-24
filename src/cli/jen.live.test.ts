@@ -116,7 +116,15 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
         resolve(exit);
       }),
     );
-    return { screen: () => screen.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), raw: () => screen, type: (text: string) => child.stdin.write(text), code };
+    // The full-screen view's rows, from every row it addressed since it last
+    // cleared the screen.
+    const rows = () => {
+      const at: string[] = [];
+      const drawn = screen.slice(screen.lastIndexOf("\x1b[2J") + 1);
+      for (const m of drawn.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[K/g)) at[Number(m[1]) - 1] = m[2]!.replace(/\x1b\[[0-9;]*m/g, "");
+      return Array.from(at, (row) => row ?? "");
+    };
+    return { screen: () => screen.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), raw: () => screen, rows, type: (text: string) => child.stdin.write(text), code };
   };
   const until = async (what: string, check: () => boolean | Promise<boolean>, timeoutMs = 240_000) => {
     const deadline = Date.now() + timeoutMs;
@@ -209,18 +217,28 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
     expect(viewed.raw()).toMatch(/\x1b\[\?7h\x1b\[\?25h/);
     expect(readFileSync(replyFile, "utf8")).toMatch(/^(x86_64|aarch64|arm64)\n$/);
 
-    // jen @live: a message typed into its line reaches the root as the owner.
+    // jen @live: the full-screen view opens on @live's page, and a message
+    // typed into its line reaches the root as the owner, its reply shown
+    // there in full. Esc goes to the overview, and Esc again leaves,
+    // restoring the terminal.
     const live = (await owner("/agents")).find((a) => a.parent === null && a.name === "live")!;
     const watching = onTerminal(["@live"]);
-    await until("the view of @live", () => watching.screen().includes("Message @live"));
-    watching.type("Reply with just the word ibis.\r");
+    await until("the page of @live", () => watching.rows().some((row) => row.includes("Message @live")));
+    expect(watching.raw()).toContain("\x1b[?1049h");
+    expect(watching.rows()[0]).toBe(" ‹ @live");
+    const ask = "Reply with three lines and nothing else: kestrel, then plover, then avocet.";
+    watching.type(`${ask}\r`);
     const messages = async () => (await owner<{ items: { item: { type: string; role?: string; from?: string; text?: string } }[] }>(`/agents/${live.id}/conversation?limit=20`)).items.map((e) => e.item);
-    await until("the message in @live's conversation", async () => (await messages()).some((i) => i.role === "user" && i.from === "owner" && i.text === "Reply with just the word ibis."));
-    await until("the view to show the message", () => watching.screen().includes("← you: Reply with just the word ibis."));
-    await until("the reply", async () => (await messages()).some((i) => i.role === "assistant" && /ibis/i.test(i.text ?? "")));
+    await until("the message in @live's conversation", async () => (await messages()).some((i) => i.role === "user" && i.from === "owner" && i.text === ask));
+    await until("the page to show the message", () => watching.rows().join("\n").includes(` you\n   ${ask}`));
+    await until("every line of the reply on the page", () => ["kestrel", "plover", "avocet"].every((word) => watching.rows().some((row) => new RegExp(`^   \\W*${word}\\W*$`, "i").test(row))));
+    expect(watching.rows().filter((row) => /^ @live/.test(row)).length, watching.rows().join("\n")).toBeGreaterThan(0);
+    watching.type("\x1b");
+    await until("the overview", () => watching.rows()[0] === " jen");
+    expect(watching.rows()[2]).toMatch(/^ \S @live/);
     watching.type("\x1b");
     expect(await watching.code, watching.screen()).toBe(0);
-    expect(watching.raw()).toMatch(/\x1b\[\?7h\x1b\[\?25h/);
+    expect(watching.raw()).toContain("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l");
 
     const opened = await jen(["@live", "open"]);
     expect(opened.code, opened.stderr).toBe(0);

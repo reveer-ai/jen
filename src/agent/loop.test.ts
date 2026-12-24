@@ -203,6 +203,22 @@ describe("a step settles calls, delivers messages, then calls the model", () => 
     ]);
   });
 
+  // jen's thread (src/cli/thread.ts) reads a response as a run of assistant
+  // items, so no two responses may meet.
+  test("one response is set apart from the next by another item: the tool's result, or a message delivered after a reply", async () => {
+    const model = new HeldModel();
+    const a = agent(model, [tool("a")]);
+    a.start();
+    a.accept(plain("go"));
+    (await model.called(1)).answer([assistant("Looking."), call("c1", "a")]);
+    const second = await model.called(2);
+    a.accept(plain("one more thing"));
+    second.answer([assistant("Done.")]);
+    (await model.called(3)).answer([assistant("Sure.")]);
+    await a.idle();
+    expect(store.load()).toEqual([user("go"), assistant("Looking."), call("c1", "a"), result("c1", "A"), assistant("Done."), user("one more thing"), assistant("Sure.")]);
+  });
+
   test("a message never lands between a call and its result", async () => {
     const running = deferred();
     const done = deferred<string>();
