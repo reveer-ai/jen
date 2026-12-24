@@ -527,7 +527,7 @@ export function instructions(identity: Identity): string {
     `So end your turn when you have something for ${them}: your result, complete; the answer to a question ${them} asked, as soon as you have it, even while other work runs; or a question only ${them} can answer.${offersWait(grant) ? " When you have nothing for them yet and can't go on until a command or sub-agent you started reports, call wait." : ""} If more is coming after your reply, from work that's still running, say so. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
     `Messages from others arrive as user messages that start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" say what you started that's still outstanding.`,
   ];
-  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages. While a job runs in the background, carry on with other work; its output reaches you between steps.");
+  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages, spelling out leading and trailing whitespace because replies are trimmed. While a job runs in the background, carry on with other work; its output reaches you between steps.");
   if (grant.spawn) {
     lines.push(
       "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
