@@ -20,4 +20,4 @@
 
 ## 4. On a Mac
 
-- [ ] 4.1 The maintainer starts jen's machine from the packages the rehearsal assembled with the reused launcher, installed into a temporary prefix under a runtime name of their own so their jen isn't touched, and `codesign --verify --strict` passes on the installed launcher
+- [x] 4.1 The maintainer starts jen's machine from the packages the rehearsal assembled with the reused launcher, installed into a temporary prefix under a runtime name of their own so their jen isn't touched, and `codesign --verify --strict` passes on the installed launcher
