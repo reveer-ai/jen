@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 2026-12-23.
+Last updated 2026-12-24.
 
 ## Current project: Agent harness & UI engine
 
@@ -29,6 +29,7 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-24 | [JEN-52](https://linear.app/reveer/issue/JEN-52) | [#47](https://github.com/reveer-ai/jen/pull/47) | CI and releases ask for a GitHub-hosted Mac only when the launcher changed. Otherwise a release ships the last release's signed launcher and publishes from Ubuntu, checking the packages as npm installs them on an Apple silicon Mac. |
 | 2026-12-23 | [JEN-48](https://linear.app/reveer/issue/JEN-48) | [#46](https://github.com/reveer-ai/jen/pull/46) | `jen` and `jen @<name>` take the whole screen: an overview of the roots at work with each one's last reply in full, and a page for each root holding its whole conversation with the owner, read backwards as it scrolls. `jen @<name> <message>` keeps its inline view. Not yet checked on a Mac. |
 | 2026-12-16 | [JEN-45](https://linear.app/reveer/issue/JEN-45) | [#44](https://github.com/reveer-ai/jen/pull/44) | edda 0.4.0: the record left `main` for its own `edda` branch, checked out at `.edda/` in every checkout and saved as it changes with `npx edda-ai save`, with its history. `deliver-change` saves it at handoff and briefs what it saved. |
 | 2026-12-16 | [JEN-41](https://linear.app/reveer/issue/JEN-41) | [#43](https://github.com/reveer-ai/jen/pull/43) | `internet` is a grant a parent passes on, and roots are online unless made with `--offline`: a granted workspace gets a computer's full networking through a helper and jen's egress proxy, which reaches only public IPv4 addresses and records every connection. The agent's own container stays offline. |
