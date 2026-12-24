@@ -521,10 +521,18 @@ export const TASKS: Task[] = [
           }
           return item.type === "message" && item.role === "user" && jobs.has(item.from) && item.text.includes("` exited with code 0.");
         });
-        // Older builds trimmed the report on delivery. Accept exactly
-        // either form here; both files above still have to match byte for byte.
-        const reports = repliesIn(worker.items.slice(filed)).flatMap((text) => [text, text.trim()]);
-        const heard = root!.items.findIndex((item, j) => j > sent && item.type === "message" && item.role === "user" && item.from === worker.id && reports.includes(item.text));
+        // Outbox order distinguishes identical replies either side of the
+        // copy. Older builds trimmed each report on delivery.
+        const reports = repliesIn(worker.items);
+        const earlier = repliesIn(worker.items.slice(0, filed)).length;
+        let delivered = 0;
+        const heard = root!.items.findIndex((item, j) => {
+          if (item.type !== "message" || item.role !== "user" || item.from !== worker.id) return false;
+          const report = reports[delivered];
+          if (report === undefined || (item.text !== report && item.text !== report.trim())) return false;
+          delivered++;
+          return j > sent && delivered > earlier;
+        });
         if (sent < 0 || got < 0 || filed < 0 || heard < 0 || !repliesIn(root!.items.slice(heard)).length) {
           faults.push(`the root didn't hear back from ${worker.name} after filing the copy`);
         }

@@ -409,6 +409,13 @@ describe("the harder tasks' checks", () => {
     expect(await check!(early)).toEqual(["the root didn't hear back from West after filing the copy"]);
     pending.items.splice(-1, 0, from("job-2", `\`echo ${eastTicket} > peer.txt\` exited with code 0.`));
     expect(await check!(early)).toEqual([]);
+    // A later, identical report can't make the earlier one timely.
+    pending.items.splice(-2, 0, say("Copy filed."));
+    const repeated = { ...root, items: [...root.items, from("West", "Copy filed.")] };
+    const twice = { ...early, agents: [repeated, east, pending] };
+    expect(await check!(twice)).toEqual(["the root didn't hear back from West after filing the copy"]);
+    repeated.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
+    expect(await check!(twice)).toEqual([]);
     const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
     const encodedRoot = { ...root, items: [...root.items] };
     encodedRoot.items[3] = { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: encoded } };
