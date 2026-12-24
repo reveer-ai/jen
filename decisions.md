@@ -2,6 +2,14 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-24
+
+Set by the maintainer in [JEN-52](https://linear.app/reveer/issue/JEN-52):
+
+- **A release needs a Mac only when the launcher changed. Otherwise it ships the last release's launcher and publishes from Ubuntu.** Supersedes 2026-11-25's "A release builds and checks the packages on a macOS runner, and publishes from there". *Why:* GitHub often has no hosted Mac to give and cancels a job that waits 15 minutes for one, which failed JEN-48's release four times, while the launcher had changed in one commit ever.
+- **Installing the packages on Ubuntu, as npm installs them on an Apple silicon Mac, replaces both installs on a real Mac, before publishing and before tagging.** *Why:* neither ever started the machine, and the new checks also show that the platform package is complete and its launcher is the signed one. What's given up is a real Mac's npm choosing the package and its Node starting `jen`. *Rejected:* `rcodesign` on Linux, a downloaded third-party binary that shows no more than comparing bytes with a file a Mac signed; and a Mac job after the release, which would hold the queue for a Mac to run `jen help`.
+- **A changed launcher is built and tested before the images are pushed.** *Why:* a failed test would otherwise leave images published for a release that never happened.
+
 ## 2026-12-23
 
 Set by the maintainer while trying [JEN-48](https://linear.app/reveer/issue/JEN-48)'s prototype:
@@ -188,7 +196,7 @@ Made fixing [JEN-35](https://linear.app/reveer/issue/JEN-35):
 Set by the maintainer, implementing JEN-31:
 
 - **The machine's engine is Docker's static build for Linux, at the bundled client's version and pinned to its checksum, not Alpine's packages.** Alpine provides only the kernel and the OS. *Why:* set by the maintainer, once the boundary check found that Alpine's musl-built `runc` starts every container with signal 34 ignored, and Docker's static `runc` doesn't. It's the engine Docker ships for Linux, and pins exactly where Alpine's could be pinned only to a minor version. *Rejected:* Docker's `runc` alone beside Alpine's engine, the smaller change.
-- **The machine's version is a hash of its kernel, initramfs, system disk and launcher, worked out where the launcher is built, not the release's version.** It supersedes 2026-11-24's hash of the system alone. *Why:* set by the maintainer at the close of JEN-31's review. Without the launcher, an upgrade that changed only the launcher left the old one running until `jen stop all` or a restart. The machine still restarts only when what it runs changed, and a checkout's rebuild counts as a new version with none of its own to bump.
+- **The machine's version is a hash of its kernel, initramfs, system disk and launcher, worked out where the platform package is put together, not the release's version.** It supersedes 2026-11-24's hash of the system alone. *Why:* set by the maintainer at the close of JEN-31's review. Without the launcher, an upgrade that changed only the launcher left the old one running until `jen stop all` or a restart. The machine still restarts only when what it runs changed, and a checkout's rebuild counts as a new version with none of its own to bump.
 - **jen doesn't host the sources of the machine's GPL software.** `src/machine/NOTICE` names the Linux kernel and BusyBox and points to Alpine's aports for their sources. *Why:* set by the maintainer at the close of JEN-31's review, asked whether jen should host them itself.
 
 Made implementing JEN-31:
@@ -211,7 +219,7 @@ Made implementing JEN-31:
 - **The machine's Linux is asked to shut down through a vsock port of its own, 2378, not Virtualization.framework's stop request.** *Why:* the VM offers its power button through gpio-keys, and Alpine's virt kernel has no driver for it, so the request never reaches Linux (measured on 2026-11-24, in the design's Context).
 - *Superseded on 2026-11-25 by the machine's version including its launcher.* **The machine's version is a hash of its kernel, initramfs and system disk, not the release's version.** *Why:* the machine then restarts only when its system changed, and a checkout's rebuild counts as a new system with no version of its own to bump.
 - **jen points its own `docker` at the machine with `DOCKER_HOST`, gives it a `DOCKER_CONFIG` in the machine's folder, and removes the user's other `DOCKER_` variables.** *Why:* a Mac that had Docker Desktop keeps its `config.json`, whose credential helper and contexts would otherwise reach jen's `docker`, and a variable such as `DOCKER_TLS_VERIFY` or `DOCKER_API_VERSION` left the machine looking unanswered. A `DOCKER_CONFIG` alone didn't keep the keychain's logins out: see 2026-11-25's config.
-- **A release builds and checks the packages on a macOS runner, and publishes from there.** *Why:* npm won't install the platform package on Linux, so only a Mac installs both as a user does, and the launcher builds and signs only there. Docker's client is checked against its checksum in the arm64 job that builds the machine, which the images wait for, so a changed download publishes nothing.
+- **A release builds and checks the packages on a macOS runner, and publishes from there.** *Superseded by [JEN-52's decisions](#2026-12-24) above.* *Why:* npm won't install the platform package on Linux, so only a Mac installs both as a user does, and the launcher builds and signs only there. Docker's client is checked against its checksum in the arm64 job that builds the machine, which the images wait for, so a changed download publishes nothing.
 
 Made in [JEN-30](https://linear.app/reveer/issue/JEN-30), whose OpenSpec change is `make-tests-reliable`:
 
