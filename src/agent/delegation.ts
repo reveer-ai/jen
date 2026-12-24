@@ -291,7 +291,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       type: "object",
       properties: {
         to: { type: "string", description: "The exact ID returned by spawn_agent or list_agents." },
-        text: { type: "string", description: identity.grant.workspace ? "The message. Put commands in backticks or a code block. Preserve whitespace in file contents." : "The message." },
+        text: { type: "string", description: identity.grant.workspace ? "The message. Put commands in backticks or a code block." : "The message." },
       },
       required: ["to", "text"],
     },
