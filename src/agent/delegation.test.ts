@@ -653,29 +653,28 @@ describe("the agent is told how to work in a tree", () => {
   test("a root's instructions say its parent is the user, and say what matters", () => {
     const text = instructions(root);
     expect(text).toMatch(/Your parent is the user\./);
-    expect(text).toMatch(/End it with text and no tool calls to reply to the user/);
-    expect(text).toMatch(/only way to reach the user, even when asked to send or report something/);
+    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
+    expect(text).toMatch(/send or report something, reply with it/);
     expect(text).toMatch(/no sender line/);
     expect(text).toMatch(/message_sub_agent/);
     expect(text).toMatch(/call spawn_agent, then give its returned ID and the task to message_sub_agent/);
     expect(text).toMatch(/call wait/);
-    expect(text).toContain("Before delegating, ask the user for missing facts only they know, unless getting those facts is part of the assignment.");
-    expect(text).toContain("If a sub-agent asks a question, get it the answer so it can finish.");
-    expect(text).toContain("Don't re-ask it or do its work yourself.");
-    expect(text).toMatch(/start_agent to resume it or delete_agent to do without it/);
-    expect(text).toMatch(/Never send acknowledgements/);
+    expect(text).toMatch(/leave the work alone/);
+    expect(text).toMatch(/If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent/);
+    expect(text).toMatch(/Never acknowledge/);
     expect(text).not.toMatch(/urgent/i);
+    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
+    expect(text).toMatch(/end your turn when you have something for the user/);
     expect(text).toMatch(/Ending your turn doesn't stop what you started/);
-    expect(text).toMatch(/can't go on until it reports, call wait\./);
-    expect(text).toMatch(/Say if more is coming/);
-    expect(text).toMatch(/"runtime" says what's still outstanding/);
+    expect(text).toMatch(/the answer to a question the user asked, as soon as you have it, even while other work runs/);
+    expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
+    expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
+    expect(text).toMatch(/Messages from "runtime" say what you started that's still outstanding\./);
     expect(text).toMatch(/view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting/);
   });
 
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
-    for (const identity of [root, lead, child]) {
-      expect(instructions(identity)).toMatch(/Reply with a complete result, the answer to a question .* asked as soon as you have it \(even while other work runs\), or a question only/);
-    }
+    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn when you have something for/);
     expect(instructions(child)).not.toMatch(/job-<n>/);
     const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });
     expect(working).toMatch(/A command's result comes from its job, "job-<n>"\./);
@@ -686,7 +685,7 @@ describe("the agent is told how to work in a tree", () => {
   test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {
     const text = instructions(child);
     expect(text).toMatch(/Your parent is the agent that started you\./);
-    expect(text).toMatch(/End it with text and no tool calls to reply to your parent/);
+    expect(text).toMatch(/Your reply goes to your parent/);
     expect(text).not.toMatch(/message_sub_agent|view_sub_agent|wait/);
   });
 

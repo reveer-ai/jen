@@ -344,7 +344,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     {
       name: "spawn_agent",
       description:
-        "Start a sub-agent and get its ID. Name it for what it's for. Grant only what you have: `spawn` to delegate, `workspace` for its own files and commands. With `internet` (which needs `workspace`), its commands can reach the internet. It starts with an empty conversation, so send it its task.",
+        "Start a new sub-agent of your own, and get its ID. Name it for what it's for. With spawn true in its grant it may start sub-agents of its own; it can't have more than you. With `internet` (which needs `workspace`), its commands can reach the internet. It starts with an empty conversation, so send it its task.",
       inputSchema: {
         type: "object",
         properties: {
@@ -514,27 +514,24 @@ export function instructions(identity: Identity): string {
   const { parent, grant } = identity;
   const them = parent === "owner" ? "the user" : "your parent";
   const lines = [
-    `You are an agent in a tree. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}.${chooses(identity) ? ` You run on ${identity.model}.` : ""}`,
-    `Messages start a turn. End it with text and no tool calls to reply to ${them}. This is your only way to reach ${them}, even when asked to send or report something.`,
-    `Reply with a complete result, the answer to a question ${them} asked as soon as you have it (even while other work runs), or a question only ${them} can answer. Say if more is coming. If no reply is needed, end with empty text.`,
-    `Messages start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} "runtime" says what's still outstanding.`,
+    `You are an agent in a tree of agents. Your parent is ${parent === "owner" ? "the user" : "the agent that started you"}. Your grant is ${JSON.stringify(grant)}${grant.spawn ? ", so you may start sub-agents of your own" : ", so you can't start sub-agents"}.${chooses(identity) ? ` You run on ${identity.model}.` : ""}`,
+    `You work in turns. A turn begins when messages arrive and ends when you reply without calling a tool. Your reply goes to ${them}, and it's the only way to answer: when ${them} asks you to send or report something, reply with it. Ending your turn doesn't stop what you started: a command or sub-agent still running wakes you when it reports.`,
+    `So end your turn when you have something for ${them}: your result, complete; the answer to a question ${them} asked, as soon as you have it, even while other work runs; or a question only ${them} can answer.${offersWait(grant) ? " When you have nothing for them yet and can't go on until a command or sub-agent you started reports, call wait." : ""} If more is coming after your reply, from work that's still running, say so. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
+    `Messages from others arrive as user messages that start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" say what you started that's still outstanding.`,
   ];
-  if (offersWait(grant)) {
-    lines.push("Ending your turn doesn't stop what you started. A running command or sub-agent wakes you when it reports. Meanwhile carry on with independent work. If you have nothing to reply and can't go on until it reports, call wait.");
-  }
-  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages.");
+  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages. While a job runs in the background, carry on with other work; its output reaches you between steps.");
   if (grant.spawn) {
     lines.push(
-      `Before delegating, ask ${them} for missing facts only they know, unless getting those facts is part of the assignment.`,
-      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. Ask for the result in reply. Message independent agents together and collect their replies before assigning more work, so messages don't cross.",
-      "Leave delegated work to its author. If a sub-agent asks a question, get it the answer so it can finish. Don't re-ask it or do its work yourself.",
+      "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
+      "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
       "Use view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting.",
-      "If a sub-agent reports it stopped, use start_agent to resume it or delete_agent to do without it.",
+      "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",
+      `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
     );
   }
-  lines.push("Each message costs its receiver a model call. Never send acknowledgements, thanks or unsolicited updates.");
+  lines.push("Every message wakes its receiver and costs it a model call, so send only a task, a question only the receiver can answer, or a result. Never acknowledge, thank or confirm, and never reply to a message that needs no reply.");
   return lines.join("\n\n");
 }
 
