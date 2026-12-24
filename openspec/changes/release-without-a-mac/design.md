@@ -45,7 +45,7 @@ The workflow says which job runs when. What a job checks is in the script, where
 
 ### The `machine` job takes a reused launcher
 
-It's a checked download, like Docker's client, which that job already takes and the images already wait for. So a launcher that can't be had stops the release before anything is pushed, whether it's built or reused. `publish` downloads the `machine` artifact, and the `launcher` artifact over it when one was built.
+It's a checked download, like Docker's client, which that job already takes and the images already wait for. So a launcher that can't be had stops the release before anything is pushed, whether it's built or reused. `publish` downloads the `machine` artifact, and the `launcher` artifact over it when one was built. The job stops after 15 minutes, since `npm pack` can hang on a reply cut short, and a release that hangs holds every later one.
 
 *Alternatives rejected:*
 - *Taking it in `publish`*, after the images are out.
@@ -60,4 +60,4 @@ It's a checked download, like Docker's client, which that job already takes and 
 - **npm refuses to publish the platform package from Ubuntu** → its trusted publisher names the repo and `release.yml`, not a system, and `jen-ai` was published from Ubuntu up to v0.1.3. A refusal comes before anything reaches npm, and moving `publish` back to a Mac undoes it.
 - **A problem only a Mac's npm or Node shows reaches users** → accepted by the maintainer on 2026-12-24.
 - **A changed launcher still waits for a Mac**, and may be cancelled → rerunning all jobs plans again and asks for one again, with nothing pushed meanwhile.
-- **The changed-launcher path isn't used by the first release** → a rehearsal on this pull request runs both paths on GitHub, up to publishing (see `tasks.md`).
+- **The changed-launcher path isn't used by the first release** → a rehearsal on this pull request ran both on GitHub on 2026-12-24, up to publishing, and a third with the launcher failing, which skipped the images and `publish`.

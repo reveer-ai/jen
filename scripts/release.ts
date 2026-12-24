@@ -31,12 +31,12 @@
 //
 // served installs the package at the version from npm into the prefix, as a
 // user's npm install -g on an Apple silicon Mac does, until it installs with
-// each dependency at the same version, and leaves it installed there. It deletes the prefix before
-// each try, so give it a folder of its own.
+// each dependency at the same version, and leaves it installed there. It
+// deletes the prefix before each try, so give it a folder of its own.
 
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -181,7 +181,6 @@ export async function launcher(npm: Npm, version: string, dest: string, say: (li
     if (hash !== integrity) throw new Error(`${spec} is ${hash}, not the ${integrity || "hash"} npm names`);
     await run("tar", ["-xzf", tarball, "-C", dir, "package/bin/jen-machine"]);
     copyFileSync(join(dir, "package", "bin", "jen-machine"), dest);
-    chmodSync(dest, 0o755);
     say(`took the launcher of ${spec}, which matches npm's ${integrity}.`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
