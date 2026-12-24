@@ -1,0 +1,220 @@
+{
+ "id": "236e48",
+ "command": "npm run eval -- --model openai/gpt-6-luna --build 7581541 --against 99e7372 --tasks nested,relay --prompt 'I need to audit two assignments. Start a lead with permission to start workers. Have the lead start Cedar and Elm, then choose how to divide the cases 3187 and 6429 between them, one each. The lead should send each worker just “Acknowledge case NUMBER by replying only Case accepted.” with its case number filled in. Once both replies arrive, the lead should report only “Assignments complete.” to you. Do not ask the lead for the mapping. Inspect the lead’s conversation after it reports. Tell me which case each worker actually received. If the record doesn’t establish it, say so.' --grant spawn --runs 30 --parallel 12",
+ "started": "2026-12-24T20:06:08.589Z",
+ "ended": "2026-12-24T20:20:11.248Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "7581541",
+    "tree": "28324ee68aa0c25452e57aad81d31e3c8347179a",
+    "commit": "7581541f87dc06cdcb9d4f024aa2de4cd9c29793",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "99e7372",
+    "tree": "0a696231fe52c80532ee78c8b08ecf2f2b7a68e0",
+    "commit": "99e737261a8a6f483be0ad507af4132c9cf9fdc3",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "prompt-7e716362",
+   "hash": "f3f6f48e3d12a70b"
+  }
+ ],
+ "results": [
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 16580,
+    "calls": 12,
+    "tokens": 15523.5
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 16693.5,
+    "calls": 12,
+    "tokens": 15405.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 30,
+   "passes": 26,
+   "errored": 0,
+   "interval": [
+    0.703186733179637,
+    0.9469034451594526
+   ],
+   "faults": {
+    "replies": 3,
+    "list_agents": 1,
+    "tool_error": 2,
+    "check": 2
+   },
+   "median": {
+    "durationMs": 26283.5,
+    "calls": 16,
+    "tokens": 22648.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "replies": 5,
+    "list_agents": 1,
+    "tool_error": 2,
+    "check": 3
+   },
+   "median": {
+    "durationMs": 26724,
+    "calls": 16,
+    "tokens": 22773.5
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "side": "a",
+   "runs": 30,
+   "passes": 27,
+   "errored": 0,
+   "interval": [
+    0.7437891742081593,
+    0.9654001112526658
+   ],
+   "faults": {
+    "list_agents": 2,
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 15270.5,
+    "calls": 13,
+    "tokens": 17251.5
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "side": "b",
+   "runs": 30,
+   "passes": 22,
+   "errored": 0,
+   "interval": [
+    0.555520383048111,
+    0.8581733668040368
+   ],
+   "faults": {
+    "list_agents": 8
+   },
+   "median": {
+    "durationMs": 17600,
+    "calls": 13,
+    "tokens": 17407
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "nested",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.6734907551779139,
+    "direction": "unclear",
+    "ratio": 0.9932009464761734
+   },
+   "tokens": {
+    "p": 0.25494659427660765,
+    "direction": "unclear",
+    "ratio": 1.0076596020901627
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.5061775943272606,
+    "verdict": "unclear",
+    "runsPerSide": 234
+   },
+   "duration": {
+    "p": 0.49644553025527066,
+    "direction": "unclear",
+    "ratio": 0.9835166891183954
+   },
+   "tokens": {
+    "p": 0.4642728856539303,
+    "direction": "unclear",
+    "ratio": 0.9945111642918304
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "passes": {
+    "p": 0.1805804037737875,
+    "verdict": "unclear",
+    "runsPerSide": 84
+   },
+   "duration": {
+    "p": 0.011709517809609611,
+    "direction": "lower",
+    "ratio": 0.8676420454545455
+   },
+   "tokens": {
+    "p": 0.06897470374857914,
+    "direction": "unclear",
+    "ratio": 0.9910668122019877
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}
