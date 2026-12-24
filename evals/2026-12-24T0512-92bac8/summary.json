@@ -1,0 +1,170 @@
+{
+ "id": "92bac8",
+ "command": "npm run eval -- --model openai/gpt-6-luna --against origin/main --runs 150 --parallel 12 --tasks exchange,relay",
+ "started": "2026-12-24T05:12:07.974Z",
+ "ended": "2026-12-24T06:00:49.186Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "f1fcf37628ca92bd5f15e6535539cbb2a3acdc57",
+    "commit": "596b8a07367da1af399981b12f4edb989e03e5cc",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "daa7db82aa1e31f14c107d76d491b0e42ab5ebfc",
+    "commit": "1117479f567afc988cb4de1387112060c3bf3275",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "ba66a7e52a157be9"
+  },
+  {
+   "name": "relay",
+   "hash": "8f971b648b94c39f"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 150,
+   "passes": 129,
+   "errored": 0,
+   "interval": [
+    0.7954479122405028,
+    0.9065735118144821
+   ],
+   "faults": {
+    "replies": 6,
+    "list_agents": 3,
+    "tool_error": 5,
+    "check": 14
+   },
+   "median": {
+    "durationMs": 19597,
+    "calls": 20,
+    "tokens": 48191.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 150,
+   "passes": 107,
+   "errored": 0,
+   "interval": [
+    0.6363508226083401,
+    0.7796618731279474
+   ],
+   "faults": {
+    "settle": 2,
+    "replies": 14,
+    "list_agents": 1,
+    "tool_error": 3,
+    "repeat_message": 2,
+    "check": 32
+   },
+   "median": {
+    "durationMs": 21891.5,
+    "calls": 20,
+    "tokens": 50089.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 150,
+   "passes": 121,
+   "errored": 0,
+   "interval": [
+    0.7361371418228314,
+    0.8618811082980816
+   ],
+   "faults": {
+    "replies": 18,
+    "tool_error": 13,
+    "check": 15
+   },
+   "median": {
+    "durationMs": 24807.5,
+    "calls": 16,
+    "tokens": 22339
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 150,
+   "passes": 122,
+   "errored": 0,
+   "interval": [
+    0.7434428016958636,
+    0.8675758451668085
+   ],
+   "faults": {
+    "replies": 18,
+    "list_agents": 3,
+    "tool_error": 11,
+    "check": 14
+   },
+   "median": {
+    "durationMs": 25225.5,
+    "calls": 16,
+    "tokens": 22655
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.0028900569546100575,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 2.23992149901649e-9,
+    "direction": "lower",
+    "ratio": 0.8951876299020167
+   },
+   "tokens": {
+    "p": 0.07318349729971146,
+    "direction": "unclear",
+    "ratio": 0.9621078269896884
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.9999999999993008,
+    "verdict": "unclear",
+    "runsPerSide": 54357
+   },
+   "duration": {
+    "p": 0.31714878052141154,
+    "direction": "unclear",
+    "ratio": 0.983429466214743
+   },
+   "tokens": {
+    "p": 0.00001522018157793786,
+    "direction": "lower",
+    "ratio": 0.9860516442286471
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}
