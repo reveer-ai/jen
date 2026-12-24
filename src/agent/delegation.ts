@@ -349,7 +349,15 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         type: "object",
         properties: {
           name: { type: "string", description: 'A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.' },
-          grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" }, internet: { type: "boolean" } }, required: ["spawn"] },
+          grant: {
+            type: "object",
+            properties: {
+              spawn: { type: "boolean" },
+              workspace: { type: "boolean", description: "Required to run commands or work with files." },
+              internet: { type: "boolean" },
+            },
+            required: ["spawn"],
+          },
           ...(choice
             ? {
                 model: {

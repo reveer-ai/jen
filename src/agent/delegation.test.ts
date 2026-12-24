@@ -297,6 +297,7 @@ describe("delegation tools follow the grant", () => {
   test("spawn_agent can pass workspace on", () => {
     const schema = toolOf(root, "spawn_agent").inputSchema as { properties: { grant: { properties: object } } };
     expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace", "internet"]);
+    expect(schema.properties.grant.properties).toMatchObject({ workspace: { type: "boolean", description: expect.stringContaining("run commands") } });
   });
 
   test("stop, start and delete call their routes and return the runtime's answer, without the parent", async () => {
