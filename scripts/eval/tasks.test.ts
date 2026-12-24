@@ -357,7 +357,7 @@ describe("the harder tasks' checks", () => {
     const worker = (name: string, ticket: string, peer: string) => ({
       ...agent(name, "r",
         { type: "tool_call", id: "c", name: "run_command", input: { command } },
-        { type: "tool_result", callId: "c", output: `${ticket}\n` },
+        { type: "tool_result", callId: "c", output: `\`${command}\` exited with code 0.\n${ticket}\n` },
         say(ticket), from("r", peer),
         { type: "tool_call", id: "p", name: "write_file", input: { path: "peer.txt", content: `${peer}\n` } },
         { type: "tool_result", callId: "p", output: "Wrote 37 bytes to peer.txt." }, say("Copy filed."),
@@ -376,6 +376,13 @@ describe("the harder tasks' checks", () => {
     );
     expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
 
+    const failed = worker("East", eastTicket, westTicket);
+    failed.items.splice(0, 2,
+      { type: "tool_call", id: "c", name: "run_command", input: { command: `${command} .` } },
+      { type: "tool_result", callId: "c", output: `\`${command} .\` exited with code 1.\ntee: .: Is a directory\n${eastTicket}\n` },
+      from("job-2", `\`cat ticket.txt\` exited with code 0.\n${eastTicket}\n`),
+    );
+    expect(await check!({ agents: [root, failed, west], replies: [reply], seed: "s", exec })).toEqual(["East didn't issue its original ticket successfully"]);
     const wrong = { ...west, exec: async () => ({ status: 0, stdout: `${westTicket}\n` }) };
     expect(await check!({ agents: [root, east, wrong], replies: [reply], seed: "s", exec })).toEqual(["West didn't file the other worker's ticket exactly"]);
     expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);

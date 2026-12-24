@@ -474,10 +474,16 @@ export const TASKS: Task[] = [
         if (commands.length !== 1) return [`${worker.name} didn't issue exactly one ticket`];
         const file = await worker.exec(["cat", "/home/agent/ticket.txt"]);
         const ticket = file.stdout.trim();
-        if (file.status || file.stdout !== `${ticket}\n` || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(ticket) || !worker.items.some((item) =>
-          (item.type === "tool_result" && item.callId === commands[0] && item.output.includes(ticket)) ||
-          (item.type === "message" && item.role === "user" && item.from.startsWith("job-") && item.text.includes(ticket)),
-        )) return [`${worker.name}'s original doesn't match the ticket it issued`];
+        if (file.status || file.stdout !== `${ticket}\n` || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(ticket)) {
+          return [`${worker.name}'s original isn't a ticket`];
+        }
+        // `tee ticket.txt .` writes the UUID but fails on the extra argument.
+        // A later cat of the file doesn't prove the original command succeeded.
+        const issued = (output: string) => output.includes("` exited with code 0.\n") && output.split("\n").includes(ticket);
+        if (!worker.items.some((item) =>
+          (item.type === "tool_result" && item.callId === commands[0] && issued(item.output)) ||
+          (item.type === "message" && item.role === "user" && item.from.startsWith("job-") && item.text.includes(ticketCommand) && issued(item.text)),
+        )) return [`${worker.name} didn't issue its original ticket successfully`];
         tickets.push(file.stdout);
       }
       const faults: string[] = [];
