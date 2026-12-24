@@ -588,13 +588,13 @@ const fromParent = (text: string) => plain(text, P);
 const waitCall = (id: string) => call(id, "wait");
 
 describe("a turn's final text is the agent's reply to its parent", () => {
-  test("a sub-agent's final text is posted to its parent", async () => {
+  test("a sub-agent's final text is posted to its parent exactly as written", async () => {
     const { sent, post } = poster();
-    const a = agent(new ScriptedModel([[assistant("Herons wait "), assistant("in reeds")]]), [], { parent: P, post });
+    const a = agent(new ScriptedModel([[assistant("  Herons wait "), assistant("in reeds\t\n")]]), [], { parent: P, post });
     a.start();
     a.accept(fromParent("write a haiku"));
     await a.idle();
-    expect(sent).toEqual(["Herons wait in reeds"]);
+    expect(sent).toEqual(["  Herons wait in reeds\t\n"]);
     expect(store.outbox()).toEqual([]);
   });
 
@@ -607,9 +607,9 @@ describe("a turn's final text is the agent's reply to its parent", () => {
     expect(sent).toEqual([]);
   });
 
-  test("an empty final text sends an empty reply when one is owed", async () => {
+  test.each(["", " \t\n"])("blank final text (%j) sends an empty reply when one is owed", async (text) => {
     const { sent, post } = poster();
-    const a = agent(new ScriptedModel([[assistant("")]]), [], { parent: P, post });
+    const a = agent(new ScriptedModel([[assistant(text)]]), [], { parent: P, post });
     a.start();
     a.accept(fromParent("Thanks"));
     await a.idle();

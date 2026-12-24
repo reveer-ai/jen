@@ -12,6 +12,7 @@
 
 import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
+import { replies } from "./model/replies.ts";
 import { endsDebtOnDelivery, isJob, type Inbound, type Owed, type Store } from "./store.ts";
 
 export interface Tool extends ToolSpec {
@@ -366,7 +367,7 @@ export class Agent extends EventEmitter {
         // The turn ends, and its final text is the reply. A response with no
         // message, such as reasoning alone, ends it with an empty one, so the
         // end is on the event stream and isn't run again.
-        const reply = response.map((item) => (item.type === "message" && item.role === "assistant" ? item.text : "")).join("").trim();
+        const reply = replies(response)[0] ?? "";
         const turn: Item[] = response.some(isAssistant) ? response : [...response, { type: "message", role: "assistant", text: "" }];
         store.endTurn(turn, this.#o.post ? reply : undefined);
         this.#finishModelStep();
