@@ -1,0 +1,347 @@
+{
+ "id": "a91039",
+ "command": "npm run eval -- --model openai/gpt-6-luna --against origin/main --runs 30 --parallel 12 --tasks exchange,relay,nested,sub-busy,question",
+ "started": "2026-12-24T01:09:00.279Z",
+ "ended": "2026-12-24T01:38:09.827Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": null,
+    "tree": "f8c8ed3f62584247d655e5511476902dd2d209c5",
+    "commit": "ea59613265e24a5faf9a081e4aba7120d0b6f531",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "d4efd96d558a1967d5f21a6e0b5107c1d2047e30",
+    "commit": "621bd995e01edd761dc65f061db0e7a0460766de",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "e796550fba27a909"
+  },
+  {
+   "name": "relay",
+   "hash": "8f971b648b94c39f"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "36f8ad74449e5df3"
+  },
+  {
+   "name": "question",
+   "hash": "31f4ee3410c780fe"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 30,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.33154125640533766,
+    0.6684587435946623
+   ],
+   "faults": {
+    "replies": 7,
+    "list_agents": 1,
+    "check": 8
+   },
+   "median": {
+    "durationMs": 20814,
+    "calls": 20,
+    "tokens": 46474.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 30,
+   "passes": 26,
+   "errored": 0,
+   "interval": [
+    0.703186733179637,
+    0.9469034451594526
+   ],
+   "faults": {
+    "replies": 1,
+    "list_agents": 1,
+    "check": 2
+   },
+   "median": {
+    "durationMs": 19629,
+    "calls": 19,
+    "tokens": 48065
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 30,
+   "passes": 18,
+   "errored": 0,
+   "interval": [
+    0.42320360253322475,
+    0.7540937188319815
+   ],
+   "faults": {
+    "replies": 8,
+    "list_agents": 1,
+    "tool_error": 6,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 24114.5,
+    "calls": 16,
+    "tokens": 19941
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "replies": 1,
+    "tool_error": 1,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 23662.5,
+    "calls": 16,
+    "tokens": 22586
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 15345.5,
+    "calls": 13,
+    "tokens": 14283.5
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "replies": 1
+   },
+   "median": {
+    "durationMs": 14864.5,
+    "calls": 12,
+    "tokens": 15551.5
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "list_agents": 1,
+    "tool_error": 1,
+    "repeat_message": 1,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 97074.5,
+    "calls": 10,
+    "tokens": 22459.5
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "tool_error": 1,
+    "check": 7
+   },
+   "median": {
+    "durationMs": 97743.5,
+    "calls": 10,
+    "tokens": 24722
+   }
+  },
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 30,
+   "passes": 23,
+   "errored": 0,
+   "interval": [
+    0.5907167384187784,
+    0.8820761185551049
+   ],
+   "faults": {
+    "check": 7
+   },
+   "median": {
+    "durationMs": 10130.5,
+    "calls": 6,
+    "tokens": 5900.5
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 9878,
+    "calls": 6,
+    "tokens": 7035
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.004788880469513682,
+    "verdict": "worse"
+   },
+   "duration": {
+    "p": 0.29727170593796537,
+    "direction": "unclear",
+    "ratio": 1.0603698609200674
+   },
+   "tokens": {
+    "p": 0.4825168735089916,
+    "direction": "unclear",
+    "ratio": 0.9669093935295954
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.004769170151986128,
+    "verdict": "worse"
+   },
+   "duration": {
+    "p": 0.5105978977627542,
+    "direction": "unclear",
+    "ratio": 1.0191019545694664
+   },
+   "tokens": {
+    "p": 0.004032977632050769,
+    "direction": "lower",
+    "ratio": 0.8828920570264766
+   }
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 231
+   },
+   "duration": {
+    "p": 0.24581381934369423,
+    "direction": "unclear",
+    "ratio": 1.0323589760839584
+   },
+   "tokens": {
+    "p": 2.920076586838723e-9,
+    "direction": "lower",
+    "ratio": 0.9184644568048098
+   }
+  },
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 0.14549922499361057,
+    "verdict": "unclear",
+    "runsPerSide": 71
+   },
+   "duration": {
+    "p": 0.040594996769115856,
+    "direction": "lower",
+    "ratio": 0.9931555551008507
+   },
+   "tokens": {
+    "p": 5.569601635618327e-10,
+    "direction": "lower",
+    "ratio": 0.9084823234366152
+   }
+  },
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.14549922499361057,
+    "verdict": "unclear",
+    "runsPerSide": 71
+   },
+   "duration": {
+    "p": 0.3952670091301141,
+    "direction": "unclear",
+    "ratio": 1.0255618546264427
+   },
+   "tokens": {
+    "p": 4.427758565495022e-7,
+    "direction": "lower",
+    "ratio": 0.8387348969438522
+   }
+  }
+ ],
+ "chanceFlags": 0.25,
+ "errors": []
+}
