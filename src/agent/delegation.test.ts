@@ -297,7 +297,9 @@ describe("delegation tools follow the grant", () => {
   test("spawn_agent can pass workspace on", () => {
     const schema = toolOf(root, "spawn_agent").inputSchema as { properties: { grant: { properties: object } } };
     expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace", "internet"]);
-    expect(schema.properties.grant.properties).toMatchObject({ workspace: { type: "boolean", description: expect.stringContaining("run commands") } });
+    expect(schema.properties.grant.properties).toHaveProperty("workspace", { type: "boolean" });
+    const sender = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "spawn_agent");
+    expect(sender.inputSchema).toMatchObject({ properties: { grant: { properties: { workspace: { description: expect.stringContaining("run commands") } } } } });
   });
 
   test("stop, start and delete call their routes and return the runtime's answer, without the parent", async () => {
@@ -680,7 +682,7 @@ describe("the agent is told how to work in a tree", () => {
     expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
     expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
     expect(text).toMatch(/Messages from "runtime" say what you started that's still outstanding\./);
-    expect(text).toMatch(/view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting/);
+    expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
   });
 
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {

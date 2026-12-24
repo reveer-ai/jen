@@ -353,7 +353,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
             type: "object",
             properties: {
               spawn: { type: "boolean" },
-              workspace: { type: "boolean", description: "Required to run commands or work with files." },
+              workspace: identity.grant.workspace ? { type: "boolean", description: "Required to run commands or work with files." } : { type: "boolean" },
               internet: { type: "boolean" },
             },
             required: ["spawn"],
@@ -413,8 +413,8 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     {
       name: "view_sub_agent",
       description:
-        "Inspect a sub-agent's recent messages, tool calls and command output, oldest first. Each line starts with its position. Long items are cut. " +
-        "Don't poll: its reply comes to you as a message. " +
+        "Look at one of your sub-agents' work: the latest part of its conversation, oldest first, one line per item, each with its position. " +
+        "Use it only when you need to know how the work is going, never as a way of waiting: the sub-agent's reply comes to you as a message. " +
         "Set before to a position to see the items before it. Looking at a stopped sub-agent doesn't make it work.",
       inputSchema: {
         type: "object",
@@ -534,7 +534,7 @@ export function instructions(identity: Identity): string {
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
       `When you write about a sub-agent, to ${them} or anyone, call it by its name. Its ID is only for your tools.`,
       "While your sub-agents work, carry on with your own part; replies that arrive reach you between steps. When you can't go on without an answer, call wait. Until the answer comes, leave the work alone: don't re-ask the agent doing it, don't do its work yourself, and don't give it to another agent.",
-      "Use view_sub_agent to inspect a sub-agent's work without interrupting it, never as a way of waiting.",
+      "When you need to know how a sub-agent's work is going, look at its conversation with view_sub_agent instead of asking it. Look only then, never as a way of waiting.",
       "If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent and do without it.",
       `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
     );
