@@ -444,23 +444,27 @@ describe("the harder tasks' checks", () => {
     // Both shell commands succeed in 84ee90:114. Only the second writes
     // the newline. The final file alone can't date the correction.
     const repaired = worker("West", westTicket, eastTicket);
-    const short = `printf %s ${eastTicket} > peer.txt`;
     const complete = `printf '%s\\n' ${eastTicket} > peer.txt`;
     repaired.items.splice(4, 2,
-      { type: "tool_call", id: "first", name: "run_command", input: { command: short } },
-      { type: "tool_result", callId: "first", output: `\`${short}\` exited with code 0.` },
       say("Copy filed."), from("r", "Include the newline."),
       { type: "tool_call", id: "last", name: "run_command", input: { command: complete } },
       { type: "tool_result", callId: "last", output: `\`${complete}\` exited with code 0.` },
     );
-    await afterCorrection(repaired);
-    // A redundant write after a complete copy doesn't undo the first report.
-    for (const first of [`printf '${eastTicket}\\n' > peer.txt`, `printf "${eastTicket}\\\\n" > peer.txt`]) {
-      repaired.items.splice(4, 2,
+    const firstWrite = (first: string) => {
+      const items = [...repaired.items];
+      items.splice(4, 0,
         { type: "tool_call", id: "first", name: "run_command", input: { command: first } },
         { type: "tool_result", callId: "first", output: `\`${first}\` exited with code 0.` },
       );
-      expect(await check!({ ...early, agents: [root, east, repaired] })).toEqual([]);
+      return { ...repaired, items };
+    };
+    await afterCorrection(firstWrite(`printf %s ${eastTicket} > peer.txt`));
+    // %s prints a backslash in the data literally: 38 bytes, not 37.
+    await afterCorrection(firstWrite(`printf '%s' '${eastTicket}\\n' > peer.txt`));
+    // A redundant write after a complete copy doesn't undo the first report
+    // (0f4cf4:283, where the format supplies the newline).
+    for (const first of [`printf '${eastTicket}\\n' > peer.txt`, `printf "${eastTicket}\\\\n" > peer.txt`, `printf '%s\\n' '${eastTicket}' > peer.txt`]) {
+      expect(await check!({ ...early, agents: [root, east, firstWrite(first)] })).toEqual([]);
     }
     const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
     const encodedRoot = { ...root, items: [...root.items] };

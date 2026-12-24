@@ -530,6 +530,13 @@ export const TASKS: Task[] = [
             // A search for the file alone doesn't show it was copied.
             const command = input.command;
             if (item.name === "run_command" && typeof command === "string" && command.includes("peer.txt") && carries(command)) {
+              // printf interprets \n in its format, but %s copies its
+              // argument literally. Check this common write directly.
+              const printf = /\bprintf\s+['"]?%s(\\n)?['"]?\s+['"]?([0-9a-f-]+(?:\\n|\n)?)['"]?\s*>\s*(?:\.\/|\/home\/agent\/)?peer\.txt\b/.exec(command);
+              if (printf) {
+                if (printf[2] + (printf[1] ? "\n" : "") === expected) copies.set(item.id, true);
+                continue;
+              }
               // The newline may be quoted once more inside a script.
               const literal = command.replaceAll("\\\\", "\\").replaceAll("\\n", "\n");
               copies.set(item.id, command.includes(encoded) || literal.includes(expected));
