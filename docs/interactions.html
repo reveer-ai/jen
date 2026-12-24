@@ -253,7 +253,10 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
       if (s.kind === "call") what = `<span class="kind">${esc(s.tool)}${s.to ? ` → ${esc(s.to)}` : ""}</span>`;
       if (s.kind === "result") what = `<span class="kind">${esc(s.item.job || s.tool || "result")} =</span>`;
       if (s.kind === "error") what = `<span class="kind err">error</span>`;
-      const text = s.kind === "call" && s.tool !== "message_sub_agent" && s.text === "{}" ? "" : esc(clip(s.text, s.kind === "result" ? 240 : 600));
+      // The view already bounds its previews. Cutting it again can hide
+      // the job result that the parent read in audit.
+      const preview = s.kind === "result" ? (s.tool === "view_sub_agent" ? s.text : clip(s.text, 240)) : clip(s.text, 600);
+      const text = s.kind === "call" && s.tool !== "message_sub_agent" && s.text === "{}" ? "" : esc(preview);
       return `<div class="row ${s.kind}" data-i="${i}"><span class="t">${(s.t / 1000).toFixed(0)}s</span><span class="a">${esc(s.agent)}</span><span class="x">${what}${text}</span></div>`;
     }).join("");
   }

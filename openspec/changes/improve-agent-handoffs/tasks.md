@@ -23,4 +23,4 @@
 ## 4. Verify the combination
 
 - [ ] 4.1 Compare the finished build against `origin/main` at 30 runs per task and side on Luna, `--parallel 12`. Commit every evaluation. Recount with and without `audit` and on the original tasks.
-- [ ] 4.2 Run `npm run check`, `npm test`, the model adapter, agent container and runtime live checks, and strict OpenSpec validation.
+- [x] 4.2 Run `npm run check`, `npm test`, the model adapter, agent container and runtime live checks, and strict OpenSpec validation.
