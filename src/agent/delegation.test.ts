@@ -146,6 +146,15 @@ describe("an agent messages only its own sub-agents", () => {
     expect(requests.at(-1)!.body).toEqual({ text: "stop" });
   });
 
+  test("only a workspace sender gets quoting guidance; the message is delivered literally", async () => {
+    const send = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "message_sub_agent");
+    expect(send.inputSchema).toMatchObject({ properties: { text: { description: expect.stringContaining("backticks") } } });
+    expect(toolOf(root, "message_sub_agent").inputSchema).toMatchObject({ properties: { text: { description: "The message." } } });
+    const text = "Run `pwd`. Save these lines:\n```\n  hello\n```\n";
+    await send.run({ to: "d1d1d1d1d1d1", text }, signal);
+    expect(requests.at(-1)!.body).toEqual({ text });
+  });
+
   test("a send with a missing receiver or text is refused before any request", async () => {
     const send = toolOf(root, "message_sub_agent");
     await expect(send.run({ text: "hi" }, signal)).rejects.toThrow(/to/);
