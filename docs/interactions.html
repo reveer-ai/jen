@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="describes" content="src/agent/loop.ts src/agent/delegation.ts src/agent/model/port.ts scripts/eval/tasks.ts scripts/eval/run.ts scripts/eval/results.ts">
-<meta name="checked" content="2026-12-13">
+<meta name="describes" content="src/agent/loop.ts src/agent/delegation.ts src/agent/targets.ts src/agent/model/port.ts src/agent/model/replies.ts scripts/eval/tasks.ts scripts/eval/run.ts scripts/eval/results.ts">
+<meta name="checked" content="2026-12-24">
 <title>jen Agent Interactions</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -117,11 +117,12 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
   </div>
 
   <ul class="key">
-    <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>message_sub_agent</code>. Green arrows are replies going up: an agent answers its parent by ending its turn, and its final text is the reply.</li>
+    <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>message_sub_agent</code>. Green arrows are replies going up. A response without tool calls ends the turn. Its text reaches the parent with indentation and final newlines intact. Whitespace alone counts as empty.</li>
     <li>A reply sent while a sub-agent or job the agent started is still outstanding is marked working: its parent keeps waiting on it until a reply that isn't.</li>
     <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. A foreground job answers the call directly unless another message arrives first. Then the job carries on in the background and reports later by message. A parent can inspect a preview of either result with <code>view_sub_agent</code>.</li>
     <li>A delivery receipt means the message reached the inbox. Unless it has independent work, the sender should call <code>wait</code> for the reply, which may be a question to pass on.</li>
-    <li>The loop answers <code>wait</code> when a message arrives or nothing is outstanding. The messages follow the result. If work remains outstanding, <code>runtime</code> names it. An agent can answer a question now and report the result later. Even when everyone has replied, there may still be work to do before returning the result.</li>
+    <li>The loop answers <code>wait</code> when a message arrives or nothing is outstanding. The messages follow the result. If work remains outstanding, <code>runtime</code> names it. Only an agent with a command still running gets the reminder to answer a question now and report the result later.</li>
+    <li>In <code>audit</code>, look for the receipt in the worker’s command result and then in the parent’s view. The view identifies the worker’s own sub-agents by name. In <code>exchange</code>, follow the tickets through the parent to the opposite workers. The check reads both copies, including their final newlines.</li>
     <li>A node shows what that agent is doing as of the current step: thinking (its model is being called), calling a tool, waiting, or done with its turn.</li>
   </ul>
 </main>
@@ -140,9 +141,13 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     const parent = Object.fromEntries(run.agents.map((a) => [a.id, a.parent]));
     const items = run.events;
     const steps = [];
+    // One response per agent at a time. Its first call rules out a reply,
+    // including any text before or after that call.
+    const responses = new Map();
     items.forEach((e, i) => {
       const it = e.item, me = e.agent;
       const step = { t: e.t, agent: me, item: it, kind: "", text: "", flow: null };
+      if (it.role === "user" || it.type === "tool_result") responses.delete(me);
       if (e.kind === "error") { step.kind = "error"; step.text = it.message; }
       else if (it.type === "message" && it.role === "user") {
         step.kind = "in";
@@ -154,13 +159,15 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
         if (step.from === parent[me]) step.flow = { from: step.from, to: me, up: false };
         else if (step.from !== "runtime" && !step.job) step.flow = { from: step.from, to: me, up: true };
       } else if (it.type === "message") {
-        // The turn's final text is the reply: nothing after it in the same response calls a tool.
-        const next = items.slice(i + 1).find((x) => x.agent === me && x.kind === "item");
-        const isReply = !next || next.item.type !== "tool_call";
-        step.kind = isReply ? "reply" : "said";
+        const prior = responses.get(me);
+        if (prior) { prior.text += it.text; return; }
+        step.kind = prior === null ? "said" : "reply";
         step.text = it.text;
-        if (isReply) step.flow = { from: me, to: parent[me], up: true };
+        if (step.kind === "reply") responses.set(me, step);
       } else if (it.type === "tool_call") {
+        const prior = responses.get(me);
+        if (prior) prior.kind = "said";
+        responses.set(me, null);
         step.kind = "call";
         step.tool = it.name;
         step.text = it.name === "message_sub_agent" ? String(it.input.text ?? "") : JSON.stringify(it.input);
@@ -176,6 +183,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     // Each agent appears with its first saved item, or with the spawn result that names it.
     const appear = {};
     steps.forEach((s, i) => {
+      if (s.kind === "reply" && s.text.trim()) s.flow = { from: s.agent, to: parent[s.agent], up: true };
       if (!(s.agent in appear)) appear[s.agent] = i;
       if (s.kind === "result" && s.tool === "spawn_agent") for (const a of run.agents) if (!(a.id in appear) && s.text.includes(`"${a.id}"`)) appear[a.id] = i;
     });
@@ -240,10 +248,10 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     $("log").innerHTML = (p ? p.steps : []).map((s, i) => {
       let what = "";
       if (s.kind === "in") what = s.from === "runtime" ? `<span class="kind err">from runtime</span>` : s.job ? `<span class="kind">from ${esc(s.from)}</span>` : s.flow && s.flow.up ? `<span class="kind reply">reply from ${esc(name(s.from))}</span>` : `<span class="kind">from ${esc(name(s.from))}</span>`;
-      if (s.kind === "reply") what = `<span class="kind reply">replies to ${esc(name(p.parent[s.agent]))}</span>`;
+      if (s.kind === "reply") what = `<span class="kind reply">${s.flow ? `replies to ${esc(name(p.parent[s.agent]))}` : "ends turn with an empty reply"}</span>`;
       if (s.kind === "said") what = `<span class="kind">says, to no one</span>`;
-      if (s.kind === "call") what = s.tool === "message_sub_agent" ? `<span class="kind">message_sub_agent → ${esc(s.to)}</span>` : `<span class="kind">${esc(s.tool)}</span>`;
-      if (s.kind === "result") what = `<span class="kind">${esc(s.tool || "result")} =</span>`;
+      if (s.kind === "call") what = `<span class="kind">${esc(s.tool)}${s.item.targetName || s.to ? ` → ${esc(s.item.targetName || s.to)}` : ""}</span>`;
+      if (s.kind === "result") what = `<span class="kind">${esc(s.item.job || s.tool || "result")} =</span>`;
       if (s.kind === "error") what = `<span class="kind err">error</span>`;
       const text = s.kind === "call" && s.tool !== "message_sub_agent" && s.text === "{}" ? "" : esc(clip(s.text, s.kind === "result" ? 240 : 600));
       return `<div class="row ${s.kind}" data-i="${i}"><span class="t">${(s.t / 1000).toFixed(0)}s</span><span class="a">${esc(s.agent)}</span><span class="x">${what}${text}</span></div>`;
@@ -259,7 +267,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     }
     const s = p.steps[step];
     const outcome = p.run.outcome ? `<span class="outcome ${esc(p.run.outcome)}">${esc(p.run.outcome)}</span>` : "";
-    $("task").innerHTML = `<b>${esc(label(p.run))}</b>${opened ? "" : outcome} · ${p.run.agents.length} agent${p.run.agents.length > 1 ? "s" : ""}, ${p.steps.length} saved items${verdict(p.run)}`;
+    $("task").innerHTML = `<b>${esc(label(p.run))}</b>${opened ? "" : outcome} · ${p.run.agents.length} agent${p.run.agents.length > 1 ? "s" : ""}, ${p.steps.length} steps${verdict(p.run)}`;
     $("scrub").max = p.steps.length - 1; $("scrub").value = step;
     $("clock").textContent = `${step + 1}/${p.steps.length} · ${(s.t / 1000).toFixed(0)}s`;
 
@@ -286,9 +294,9 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     const who = name(s.agent);
     const lines = {
       in: s.flow && s.flow.up ? `${who} receives a reply from ${name(s.from)}.` : s.from === "runtime" ? `The runtime tells ${who} what's still outstanding.` : s.job ? `${who} receives the result of ${s.from}.` : `${who} receives a message from ${name(s.from)}.`,
-      reply: `${who} ends its turn, and its final text goes to ${name(p.parent[s.agent])} as the reply.`,
+      reply: s.flow ? `${who} ends its turn, and its final text goes to ${name(p.parent[s.agent])} as the reply.` : `${who} ends its turn with an empty reply.`,
       said: `${who} writes text in the same response as a tool call, so it reaches no one.`,
-      call: s.tool === "wait" ? `${who} waits for what it started.` : s.tool === "message_sub_agent" ? `${who} sends a message to ${s.to}.` : `${who} calls ${s.tool}.`,
+      call: s.tool === "wait" ? `${who} waits for what it started.` : s.tool === "message_sub_agent" ? `${who} sends a message to ${s.item.targetName || s.to}.` : `${who} calls ${s.tool}.`,
       result: s.tool === "wait" ? `${who}'s wait ends, and what arrived follows.` : `${s.tool || "A tool"} returns to ${who}.`,
       error: `${who}'s model call failed.`,
     };
