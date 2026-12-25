@@ -354,7 +354,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
             properties: {
               spawn: { type: "boolean", description: "Start sub-agents of its own." },
               ...(identity.grant.workspace ? { workspace: { type: "boolean", description: "Run commands and work with files, in a workspace of its own." } } : {}),
-              ...(identity.grant.internet ? { internet: { type: "boolean", description: "With `workspace`, let its commands reach the internet." } } : {}),
+              ...(identity.grant.internet ? { internet: { type: "boolean", description: "Let its commands reach the internet. Needs `workspace`." } } : {}),
             },
             required: ["spawn"],
           },

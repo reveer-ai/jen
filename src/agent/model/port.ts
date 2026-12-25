@@ -8,11 +8,14 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 // agent's parent as its model sees it. fromName is the sending agent's name,
 // when it has one. An assistant message is the agent's
 // own. A store saved before 2026-12-03 may mark one a note, which every
-// reader now treats as any assistant message.
+// reader now treats as any assistant message. reasoning is what the model
+// thought before an item of its own, in a form only the model can read: jen
+// saves it and gives it back, so the model remembers why it did what it did,
+// and shows it to no one.
 export type Item =
   | { type: "message"; role: "user"; from: string; fromName?: string; text: string }
-  | { type: "message"; role: "assistant"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: Json }
+  | { type: "message"; role: "assistant"; text: string; reasoning?: string[] }
+  | { type: "tool_call"; id: string; name: string; input: Json; reasoning?: string[] }
   // When a foreground command finishes, the result is its job's message.
   // Older stores kept only the call ID and output.
   | { type: "tool_result"; callId: string; output: string; job?: string };

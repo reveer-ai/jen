@@ -706,6 +706,16 @@ describe("the agent serves its conversation in pages", () => {
     expect(await resumed.items(1)).toEqual([streamed[4]]);
   });
 
+  test("neither a page nor the stream shows the model's reasoning, which the store keeps", async () => {
+    const call: Item = { type: "tool_call", id: "c1", name: "lookup", input: {} };
+    store.save([user("1"), { ...call, reasoning: ["encrypted"] }, { type: "tool_result", callId: "c1", output: "x" }, { type: "message", role: "assistant", text: "2", reasoning: ["encrypted"] }]);
+    await serve(stalled, { wake: "w1" });
+    const shown = [user("1"), call, { type: "tool_result", callId: "c1", output: "x" }, assistant("2")];
+    expect((await page()).body.items.map((e: { item: Item }) => e.item)).toEqual(shown);
+    expect((await (await openEvents()).items(4)).map((e) => e.item)).toEqual(shown);
+    expect(store.load()[1]).toEqual({ ...call, reasoning: ["encrypted"] });
+  });
+
   test("a limit or before out of range gets 400", async () => {
     await serve(stalled);
     for (const query of ["?limit=500", "?limit=0", "?limit=x", "?before=0", "?before=-1", "?limit=1.5"]) {

@@ -80,17 +80,16 @@ export interface Store {
   // The inbox, in arrival order.
   inbox(): Inbound[];
   // When the inbox holds a non-empty message, moves every inbox message into
-  // the conversation, in arrival order, then, when
-  // anything is still outstanding, the message from "runtime" that status
-  // renders from what's outstanding and the messages delivered, all in one
-  // transaction. Returns how many
-  // items it saved. Otherwise empty messages stay until a wait shows them or
-  // they're dropped. A message from parent records a reply owed, in the same
+  // the conversation, in arrival order, then the message from "runtime" that
+  // status renders from what's still outstanding and the messages delivered,
+  // unless it's empty, all in one transaction. Returns how many items it
+  // saved. Otherwise empty messages stay until a wait shows them or they're
+  // dropped. A message from parent records a reply owed, in the same
   // transaction.
   deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string): number;
   // Answers the wait call callId, then delivers every inbox message, empty
-  // ones too, in arrival order, then, when anything is still outstanding, the
-  // message from "runtime" that status renders, all in one transaction. The
+  // ones too, in arrival order, then the message from "runtime" that status
+  // renders, unless it's empty, all in one transaction. The
   // call's result is rendered from the messages and what's outstanding after
   // them. A message from parent records a reply owed, in the same transaction.
   answerWait(
@@ -244,6 +243,13 @@ export function openStore(path: string): Store {
     return call;
   };
   const saveItem = (item: Item) => insert.run(JSON.stringify(item));
+  // Saves a message from "runtime" unless it's empty, and returns how many
+  // items it saved.
+  const saveStatus = (text: string): number => {
+    if (text === "") return 0;
+    saveItem({ type: "message", role: "user", from: "runtime", text });
+    return 1;
+  };
   // A delivered message as the conversation keeps it, with its sender's name
   // when it has one.
   const received = ({ from, fromName, text }: Inbound): Item => (fromName === undefined ? { type: "message", role: "user", from, text } : { type: "message", role: "user", from, fromName, text });
@@ -291,10 +297,7 @@ export function openStore(path: string): Store {
         }
         owing(messages, parent);
         clearInbox.run();
-        const outstanding = owed();
-        if (outstanding.length === 0) return messages.length;
-        saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
-        return messages.length + 1;
+        return messages.length + saveStatus(status(owed(), messages));
       });
     },
     answerWait(callId, parent, render, status) {
@@ -306,7 +309,7 @@ export function openStore(path: string): Store {
         for (const message of messages) saveItem(received(message));
         owing(messages, parent);
         clearInbox.run();
-        if (messages.length > 0 && outstanding.length > 0) saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
+        if (messages.length > 0) saveStatus(status(outstanding, messages));
       });
     },
     dropEmpty: () =>

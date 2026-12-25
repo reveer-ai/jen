@@ -343,7 +343,7 @@ describe("delegation tools follow the grant", () => {
     expect(Object.keys(offered({ spawn: true, workspace: true, internet: false }))).toEqual(["spawn", "workspace"]);
     const all = offered({ spawn: true, workspace: true, internet: true });
     expect(Object.keys(all)).toEqual(["spawn", "workspace", "internet"]);
-    expect(all.internet!.description).toContain("With `workspace`");
+    expect(all.internet!.description).toContain("Needs `workspace`.");
   });
 
   // Without the quotes, luna ran a command with a full stop on its end (crew,

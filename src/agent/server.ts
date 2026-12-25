@@ -22,6 +22,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Agent } from "./loop.ts";
+import type { Item } from "./model/port.ts";
 import type { Store } from "./store.ts";
 import { PAGE, TEXTBOX } from "./ui.ts";
 
@@ -85,7 +86,7 @@ export function createServer({ store, agent, token }: { store: Store; agent: Age
       }
       for (const { seq, item } of page) {
         stream.seq = seq;
-        if (!res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(item)}\n\n`)) return;
+        if (!res.write(`id: ${seq}\nevent: item\ndata: ${JSON.stringify(shown(item))}\n\n`)) return;
       }
     }
     while (!res.writableNeedDrain && stream.errors.length > 0) {
@@ -261,7 +262,15 @@ function conversation(store: Store, req: http.IncomingMessage, res: http.ServerR
   const limit = number("limit", MAX_PAGE);
   if (before === null) return json(res, 400, { error: "before must be a whole number from 1" });
   if (limit === null) return json(res, 400, { error: `limit must be a whole number from 1 to ${MAX_PAGE}` });
-  json(res, 200, { items: store.before(before, limit ?? PAGE_SIZE) });
+  json(res, 200, { items: store.before(before, limit ?? PAGE_SIZE).map(({ seq, item }) => ({ seq, item: shown(item) })) });
+}
+
+// An item as a reader sees it: without the model's reasoning, which only the
+// model can read.
+function shown(item: Item): Item {
+  if (!("reasoning" in item)) return item;
+  const { reasoning: _reasoning, ...rest } = item;
+  return rest;
 }
 
 // Hashing both sides gives them equal lengths for timingSafeEqual.

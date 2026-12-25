@@ -8,8 +8,8 @@ import { openStore, type Owed } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-// The snapshot a delivery saves while anything is outstanding.
-const status = (owed: Owed[]) => `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
+// The snapshot a delivery saves, empty with nothing outstanding.
+const status = (owed: Owed[]) => owed.length === 0 ? "" : `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
 
 let dir: string;
 let path: string;
@@ -226,12 +226,12 @@ describe("a wait is answered, and the inbox delivered after it", () => {
     store.close();
   });
 
-  test("with nothing outstanding after the messages, no status follows them", () => {
+  test("no empty status follows the messages", () => {
     const store = openStore(path);
     store.owe("a1");
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "a1", text: "done" });
-    store.answerWait("w1", undefined, () => "all", () => "status");
+    store.answerWait("w1", undefined, () => "all", status);
     expect(store.load().slice(1)).toEqual([
       { type: "tool_result", callId: "w1", output: "all" },
       { type: "message", role: "user", from: "a1", text: "done" },
@@ -393,7 +393,7 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     expect(store.deliver("owner", (owed) => owed.map((o) => o.id).join())).toBe(2);
     expect(store.owed()).toEqual([{ id: "a1" }]);
     store.accept({ from: "a1", text: "Second draft." });
-    expect(store.deliver("owner", () => "none")).toBe(1);
+    expect(store.deliver("owner", status)).toBe(1);
     expect(store.owed()).toEqual([]);
     store.close();
   });
