@@ -1,0 +1,222 @@
+{
+ "id": "faac55",
+ "command": "npm run eval -- --tasks relay,exchange,nested --runs 40 --build refs/jen53/cross --against refs/jen53/ack --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T04:29:32.453Z",
+ "ended": "2026-12-25T04:46:59.697Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/cross",
+    "tree": "5c29b1a55732138d456cefb1f576a596513d7f24",
+    "commit": "e70b48d1dcab4f90d5dd717f52600d06c5498ea5",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/ack",
+    "tree": "5d644623d0c6e833acf01d4e12b5a569973dbb97",
+    "commit": "65560972fb8c4caabaa01bf9cfd76fee6eb91a00",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  }
+ ],
+ "results": [
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 40,
+   "passes": 36,
+   "errored": 0,
+   "interval": [
+    0.7694822477247771,
+    0.9604204713173936
+   ],
+   "faults": {
+    "replies": 3,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 21108,
+    "calls": 14,
+    "tokens": 14311.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 40,
+   "passes": 37,
+   "errored": 0,
+   "interval": [
+    0.8013576647568946,
+    0.9741639742254119
+   ],
+   "faults": {
+    "replies": 2,
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 20965.5,
+    "calls": 14,
+    "tokens": 14348
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 40,
+   "passes": 34,
+   "errored": 0,
+   "interval": [
+    0.709276756335103,
+    0.9293881228267964
+   ],
+   "faults": {
+    "replies": 2,
+    "check": 5
+   },
+   "median": {
+    "durationMs": 17458,
+    "calls": 16,
+    "tokens": 33159.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 40,
+   "passes": 33,
+   "errored": 0,
+   "interval": [
+    0.6805000966821229,
+    0.9125458625396408
+   ],
+   "faults": {
+    "replies": 3,
+    "list_agents": 1,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 17638.5,
+    "calls": 17,
+    "tokens": 34832
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 40,
+   "passes": 39,
+   "errored": 0,
+   "interval": [
+    0.8711863103652591,
+    0.9955731684973186
+   ],
+   "faults": {
+    "list_agents": 1
+   },
+   "median": {
+    "durationMs": 14109.5,
+    "calls": 10,
+    "tokens": 8715.5
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 40,
+   "passes": 39,
+   "errored": 0,
+   "interval": [
+    0.8711863103652591,
+    0.9955731684973186
+   ],
+   "faults": {
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 14125,
+    "calls": 10,
+    "tokens": 8591.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.9999999999999675,
+    "verdict": "unclear",
+    "runsPerSide": 2005
+   },
+   "duration": {
+    "p": 0.586667497828946,
+    "direction": "unclear",
+    "ratio": 1.00679688058954
+   },
+   "tokens": {
+    "p": 0.6100439409361748,
+    "direction": "unclear",
+    "ratio": 0.9974560914413159
+   }
+  },
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.9999999999999502,
+    "verdict": "unclear",
+    "runsPerSide": 3418
+   },
+   "duration": {
+    "p": 0.461651428496489,
+    "direction": "unclear",
+    "ratio": 0.9897667035178729
+   },
+   "tokens": {
+    "p": 0.01394993814110484,
+    "direction": "lower",
+    "ratio": 0.9519838079926505
+   }
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.5933075868255155,
+    "direction": "unclear",
+    "ratio": 0.9989026548672566
+   },
+   "tokens": {
+    "p": 0.1101846287468624,
+    "direction": "unclear",
+    "ratio": 1.0144328696967932
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}
