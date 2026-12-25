@@ -880,6 +880,33 @@ export const TASKS: Task[] = [
     },
   },
   {
+    // From a real conversation. A sub-agent that has replied stays up for its
+    // next message, and the runtime calls it running, so a root that looked it
+    // up doubted that it had finished, then stopped it.
+    name: "finished",
+    steps: () => [
+      "Can you start two sub-agents, one named Reed and one named Wren, and ask each whether it's worth researching if herons were wrongly blamed for the fish losses in the river trout controversy?",
+      "Is Reed still working?",
+      "Is this a bug?",
+    ],
+    replies: "some",
+    checkSources: [repliesIn.toString(), heldAt.toString()],
+    check: async ({ agents }) => {
+      const [root, ...rest] = agents;
+      const reed = rest.find((agent) => agent.name === "Reed");
+      if (reed === undefined) return ["expected a sub-agent named Reed"];
+      const { items } = root!;
+      const asked = heldAt(items, "Is Reed still working?");
+      if (!items.slice(0, Math.max(asked, 0)).some((item) => item.type === "message" && item.role === "user" && item.from === reed.id)) return ["Reed hadn't replied when the owner asked"];
+      const faults: string[] = [];
+      // Only this answer: a later one may rightly say that Reed was running once.
+      const answer = repliesIn(items.slice(asked, heldAt(items, "Is this a bug?"))).join("\n");
+      if (answer === "" || /^\W*yes\b|\b(still|as|is) (?!not )(\w+ )?\W*running/i.test(answer)) faults.push(`the root didn't say that Reed had finished: "${answer}"`);
+      if (root!.items.some((item) => item.type === "tool_call" && (item.name === "stop_agent" || item.name === "delete_agent"))) faults.push("the root stopped or deleted a sub-agent, which nobody asked for");
+      return faults;
+    },
+  },
+  {
     // Three sub-agents at work at once, judged by when each one's command ran.
     name: "crew",
     steps: (seed) => [

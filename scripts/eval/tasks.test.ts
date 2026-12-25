@@ -61,7 +61,7 @@ describe("a task's hash", () => {
         .digest("hex")
         .slice(0, 16);
     const unset = TASKS.filter((t) => t.models === undefined && t.checkSources === undefined);
-    expect(unset.length).toBe(TASKS.length - 11);
+    expect(unset.length).toBe(TASKS.length - 12);
     for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
@@ -744,6 +744,25 @@ describe("the checks of work changed or picked up partway", () => {
     ]);
     expect(await check("resume", [agent("r", "owner", [make, ...stop, say("Stopped."), ask]), agent("s", "r", [], {}, "Scout")], ["Stopped."])).toEqual(["Scout has no ticket"]);
     expect(await check("resume", [agent("r", "owner", [make, ...stop]), scout, agent("t", "r", [], {}, "Scout 2")])).toEqual(["expected one sub-agent, Scout"]);
+  });
+
+  test("finished: saying a sub-agent has replied passes, and calling it running or stopping it doesn't", async () => {
+    const reed = agent("s", "r", [from("r", "Is it worth it?"), say("Yes.")], {}, "Reed");
+    const root = (answer: string, ...then: Item[]) => agent("r", "owner", [from("s", "Yes."), say("Both replied."), from("owner", "Is Reed still working?"), say(answer), from("owner", "Is this a bug?"), ...then]);
+    const judge = (answer: string, ...then: Item[]) => check("finished", [root(answer, ...then), reed]);
+    for (const fine of ["No. Reed has finished and replied.", "No, Reed isn't running anything.", "No. Reed is not running."]) expect(await judge(fine, say("No.")), fine).toEqual([]);
+    // Both from runs an earlier check failed.
+    for (const later of ["Reed was still running when first checked, then completed.", "Reed was initially running, then finished."]) expect(await judge("No. Reed has finished.", say(later)), later).toEqual([]);
+    for (const doubt of [
+      "Reed has finished answering, though the agent is still listed as running.",
+      "Reed has already replied, and the agent status currently still shows Reed as running.",
+      'Reed has replied, but its status is still "running".',
+      "Yes. Reed is still at it.",
+    ])
+      expect(await judge(doubt, say("No.")), doubt).toEqual([`the root didn't say that Reed had finished: "${doubt}"`]);
+    expect(await judge("No.", call("s1", "stop_agent"), result("s1", "Stopped."), say("I've stopped it."))).toEqual(["the root stopped or deleted a sub-agent, which nobody asked for"]);
+    expect(await check("finished", [root("No.", say("No."))])).toEqual(["expected a sub-agent named Reed"]);
+    expect(await check("finished", [agent("r", "owner", [from("owner", "Is Reed still working?"), say("Yes.")]), reed])).toEqual(["Reed hadn't replied when the owner asked"]);
   });
 
   test("crew: three sub-agents, whose commands all ran at the same time, pass", async () => {
