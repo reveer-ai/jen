@@ -1084,8 +1084,6 @@ describe("POST /model/responses", () => {
   test("accepts an empty input and no tools", async () => {
     const { headers } = await agent();
     expect((await post(headers, { ...valid(), input: [], tools: [] })).status).toBe(200);
-    const reasoning = { type: "reasoning", encrypted_content: "gAAA", summary: [] };
-    expect((await post(headers, { ...valid(), input: [...valid().input.slice(0, 1), reasoning, ...valid().input.slice(1)], include: ["reasoning.encrypted_content"] })).status).toBe(200);
   });
 
   test("the owner gets 403, and a missing token 401, and nothing reaches the provider", async () => {
@@ -1143,7 +1141,7 @@ describe("POST /model/responses", () => {
     ["a body that isn't an object", () => [valid()], "the body must be a JSON object"],
     ["an unknown field", (b) => ({ ...b, previous_response_id: "resp_1" }), "previous_response_id is not accepted"],
     ["streaming", (b) => ({ ...b, stream: true }), "stream is not accepted"],
-    ["included extras", (b) => ({ ...b, include: ["file_search_call.results"] }), 'include[0] must be "reasoning.encrypted_content"'],
+    ["included extras", (b) => ({ ...b, include: ["file_search_call.results"] }), "include is not accepted"],
     ["a missing field", ({ instructions, ...b }) => b, "instructions is required"],
     ["a model that isn't a string", (b) => ({ ...b, model: 1 }), "model must be a string"],
     ["instructions that aren't a string", (b) => ({ ...b, instructions: null }), "instructions must be a string"],
@@ -1152,11 +1150,9 @@ describe("POST /model/responses", () => {
     ["an image by URL", (b) => ({ ...b, input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.com/a.png" }] }] }), "input[0].content must be a string"],
     ["a file by URL", (b) => ({ ...b, input: [{ role: "user", content: [{ type: "input_file", file_url: "https://example.com/a.pdf" }] }] }), "input[0].content must be a string"],
     ["a system message", (b) => ({ ...b, input: [{ role: "system", content: "x" }] }), 'input[0].role must be "user" or "assistant"'],
-    ["a typed message", (b) => ({ ...b, input: [{ type: "message", role: "user", content: "x" }] }), 'input[0].type must be "function_call", "function_call_output" or "reasoning", or absent for a message'],
+    ["a typed message", (b) => ({ ...b, input: [{ type: "message", role: "user", content: "x" }] }), 'input[0].type must be "function_call" or "function_call_output", or absent for a message'],
     ["a message with an ID", (b) => ({ ...b, input: [{ role: "user", content: "x", id: "msg_1" }] }), "input[0].id is not accepted"],
-    ["a stored item by reference", (b) => ({ ...b, input: [{ type: "item_reference", id: "rs_1" }] }), 'input[0].type must be "function_call", "function_call_output" or "reasoning", or absent for a message'],
-    ["stored reasoning by reference", (b) => ({ ...b, input: [{ type: "reasoning", id: "rs_1", encrypted_content: "x", summary: [] }] }), "input[0].id is not accepted"],
-    ["reasoning with a summary", (b) => ({ ...b, input: [{ type: "reasoning", encrypted_content: "x", summary: [{ type: "summary_text", text: "x" }] }] }), "input[0].summary must be empty"],
+    ["a stored item by reference", (b) => ({ ...b, input: [{ type: "item_reference", id: "rs_1" }] }), 'input[0].type must be "function_call" or "function_call_output", or absent for a message'],
     ["a function call with object arguments", (b) => ({ ...b, input: [{ type: "function_call", call_id: "c1", name: "f", arguments: {} }] }), "input[0].arguments must be a string"],
     ["a function call missing its ID", (b) => ({ ...b, input: [{ type: "function_call", name: "f", arguments: "{}" }] }), "input[0].call_id is required"],
     ["a function output with a status", (b) => ({ ...b, input: [{ type: "function_call_output", call_id: "c1", output: "x", status: "completed" }] }), "input[0].status is not accepted"],

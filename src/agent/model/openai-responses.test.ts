@@ -125,7 +125,7 @@ test("offers each tool as a non-strict function tool", async () => {
   ]);
 });
 
-test("maps output messages and function calls in order, and drops reasoning it can't return", async () => {
+test("maps output messages and function calls in order, and drops reasoning", async () => {
   const { fetch } = stubFetch(
     200,
     response([
@@ -145,50 +145,6 @@ test("maps output messages and function calls in order, and drops reasoning it c
     { type: "message", role: "assistant", text: "checking" },
     { type: "tool_call", id: "c1", name: "lookup", input: { key: "a" } },
   ]);
-});
-
-test("keeps the model's reasoning with the item it led to, and returns it there", async () => {
-  const { fetch, sent } = stubFetch(
-    200,
-    response([
-      { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "why-c1" },
-      { type: "function_call", id: "fc_1", call_id: "c1", name: "lookup", arguments: '{"key":"a"}', status: "completed" },
-      { type: "function_call", id: "fc_2", call_id: "c2", name: "lookup", arguments: '{"key":"b"}', status: "completed" },
-      { type: "reasoning", id: "rs_2", summary: [], encrypted_content: "why-text" },
-      outputMessage("checking"),
-    ]),
-  );
-  const model = new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch });
-  const items = await model.next(exchange, [lookup], "");
-  expect(items).toEqual([
-    { type: "tool_call", id: "c1", name: "lookup", input: { key: "a" }, reasoning: ["why-c1"] },
-    { type: "tool_call", id: "c2", name: "lookup", input: { key: "b" } },
-    { type: "message", role: "assistant", text: "checking", reasoning: ["why-text"] },
-  ]);
-  await model.next([...items, { type: "message", role: "assistant", text: "", reasoning: ["unsent"] }], [lookup], "");
-  expect(sent[1]!.body.include).toEqual(["reasoning.encrypted_content"]);
-  expect(sent[1]!.body.input).toEqual([
-    { type: "reasoning", encrypted_content: "why-c1", summary: [] },
-    { type: "function_call", call_id: "c1", name: "lookup", arguments: '{"key":"a"}' },
-    { type: "function_call", call_id: "c2", name: "lookup", arguments: '{"key":"b"}' },
-    { type: "reasoning", encrypted_content: "why-text", summary: [] },
-    { role: "assistant", content: "checking" },
-  ]);
-});
-
-test("a call refused with reasoning is made again without it", async () => {
-  const sent: Record<string, unknown>[] = [];
-  const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
-    sent.push(body);
-    const refused = "include" in body;
-    const answer = refused ? { error: { code: "invalid_encrypted_content", message: "The encrypted content could not be verified." } } : response([outputMessage("hi")]);
-    return new Response(JSON.stringify(answer), { status: refused ? 400 : 200, headers: { "content-type": "application/json" } });
-  }) as typeof globalThis.fetch;
-  const items: Item[] = [{ type: "message", role: "user", from: "", text: "hi" }, { type: "message", role: "assistant", text: "checking", reasoning: ["another account's"] }];
-  expect(await new OpenAIResponsesModel({ model: "m", apiKey: "k", fetch }).next(items, [], "")).toEqual([{ type: "message", role: "assistant", text: "hi" }]);
-  expect(sent).toHaveLength(2);
-  expect(sent[1]!.input).toEqual([{ role: "user", content: "hi" }, { role: "assistant", content: "checking" }]);
 });
 
 test("keeps a refusal's explanation as the assistant's text", async () => {

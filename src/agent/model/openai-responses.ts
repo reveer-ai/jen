@@ -28,28 +28,18 @@ export class OpenAIResponsesModel implements Model {
   }
 
   async next(items: readonly Item[], tools: readonly ToolSpec[], instructions: string, signal?: AbortSignal): Promise<Item[]> {
-    // Nothing is stored with the provider, so the model's reasoning comes back
-    // encrypted, for later calls to return.
-    const send = (reasoning: boolean) =>
-      this.#client.responses.create(
+    let response: OpenAIResponse;
+    try {
+      response = await this.#client.responses.create(
         {
           model: this.#model,
           instructions,
-          input: items.flatMap((item) => toInput(item, reasoning)),
+          input: items.flatMap(toInput),
           tools: tools.map(toFunctionTool),
           store: false,
-          ...(reasoning ? { include: ["reasoning.encrypted_content" as const] } : {}),
         },
         { signal },
       );
-    let response: OpenAIResponse;
-    try {
-      response = await send(true).catch((error) => {
-        // Only the account that got it can return reasoning, and not every
-        // model has any, so a refused call is made again without it.
-        if (error instanceof OpenAI.BadRequestError) return send(false);
-        throw error;
-      });
     } catch (error) {
       // A cancelled call fails with the signal's reason, as the port requires.
       signal?.throwIfAborted();
@@ -60,21 +50,11 @@ export class OpenAIResponsesModel implements Model {
       const message = response.error?.message ?? "generation failed";
       throw new Error(`OpenAIResponsesModel: ${message}`, { cause: response.error });
     }
-    return fromOutputs(response.output);
+    return response.output.flatMap(fromOutput);
   }
 }
 
-// An item, after the reasoning that led to it. Reasoning is refused without
-// the item that followed it, so one that isn't sent takes its reasoning along.
-function toInput(item: Item, reasoning: boolean): ResponseInputItem[] {
-  const own = toOwnInput(item);
-  if (!reasoning || own.length === 0 || !("reasoning" in item)) return own;
-  // The SDK's type requires an ID, which only a stored item has.
-  const before = (item.reasoning ?? []).map((encrypted_content) => ({ type: "reasoning", encrypted_content, summary: [] }) as unknown as ResponseInputItem);
-  return [...before, ...own];
-}
-
-function toOwnInput(item: Item): ResponseInputItem[] {
+function toInput(item: Item): ResponseInputItem[] {
   switch (item.type) {
     case "message":
       // A received message names its sender in a header line, with the
@@ -103,22 +83,6 @@ function toFunctionTool(tool: ToolSpec): FunctionTool {
   };
 }
 
-// Each item, with the reasoning that came before it.
-function fromOutputs(output: readonly ResponseOutputItem[]): Item[] {
-  let reasoning: string[] = [];
-  return output.flatMap((out) => {
-    if (out.type === "reasoning") {
-      if (out.encrypted_content) reasoning.push(out.encrypted_content);
-      return [];
-    }
-    const items = fromOutput(out);
-    if (reasoning.length === 0) return items;
-    const kept = { reasoning };
-    reasoning = [];
-    return items.map((item) => ({ ...item, ...kept }));
-  });
-}
-
 function fromOutput(item: ResponseOutputItem): Item[] {
   switch (item.type) {
     case "message": {
@@ -135,6 +99,8 @@ function fromOutput(item: ResponseOutputItem): Item[] {
       }
       return [{ type: "tool_call", id: item.call_id, name: item.name, input }];
     }
+    case "reasoning":
+      return [];
     default:
       throw new Error(`OpenAIResponsesModel: unmapped output item type "${item.type}"`);
   }
