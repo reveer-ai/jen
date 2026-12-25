@@ -86,9 +86,10 @@ function isGrant(value: unknown): value is Partial<Grant> {
 }
 
 // Without its second sentence, luna ended its turn to say it had asked
-// (followup, evals/2026-12-25T0700-c8090f). Without its third, a parent given a
-// question to pass on more often answered its sub-agent first, which replied,
-// and so on up the tree (relay, evals/2026-12-25T0814-fbc4cb).
+// (followup, evals/2026-12-25T0700-c8090f). Its third keeps a parent given a
+// question to pass on from answering its sub-agent first. relay passed 36 of 40
+// with it here and 32 of 40 with it in a tool's description, which is within
+// chance (evals/2026-12-25T0814-fbc4cb).
 export const DELIVERED = "Delivered. Call wait now to receive the reply, unless you have independent work to do. If the reply is a question for you to pass on, end your turn with it.";
 
 interface SubAgent {
@@ -275,8 +276,9 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   };
   const choice = chooses(identity);
   // A sub-agent can't read the agent's files, or another's, so what they hold
-  // travels in messages. Without this, luna left out a file's final newline
-  // (exchange, evals/2026-12-25T1607-022da5).
+  // travels in messages. Without this, luna copied a file wrongly more often,
+  // mostly by leaving out its final newline (exchange,
+  // evals/2026-12-25T1607-022da5).
   const exact = identity.grant.workspace ? " Give a file's contents exactly, whitespace and final newline included." : "";
   // Without quotes, luna added a full stop to a command that ended a task
   // (crew, evals/2026-12-25T0448-d2eaab).
