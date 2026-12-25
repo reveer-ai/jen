@@ -274,6 +274,10 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     return all;
   };
   const choice = chooses(identity);
+  // A sub-agent can't read the agent's files, or another's, so what they hold
+  // travels in messages. Without this, luna left out a file's final newline
+  // (exchange, evals/2026-12-25T1607-022da5).
+  const exact = identity.grant.workspace ? " Give a file's contents exactly, whitespace and final newline included." : "";
   // Without quotes, luna added a full stop to a command that ended a task
   // (crew, evals/2026-12-25T0448-d2eaab).
   const quoting = identity.grant.workspace ? " Put each command in backticks or a code block, so that nothing around it is run with it." : "";
@@ -305,7 +309,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       type: "object",
       properties: {
         to: { type: "string", description: "The sub-agent's ID, as spawn_agent returned it." },
-        text: { type: "string", description: `The message.${quoting}` },
+        text: { type: "string", description: `The message.${exact}${quoting}` },
       },
       required: ["to", "text"],
     },

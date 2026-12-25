@@ -150,7 +150,7 @@ describe("an agent messages only its own sub-agents", () => {
 
   test("only a workspace sender gets quoting guidance; the message is delivered literally", async () => {
     const send = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "message_sub_agent");
-    expect(send.inputSchema).toMatchObject({ properties: { text: { description: "The message. Put each command in backticks or a code block, so that nothing around it is run with it." } } });
+    expect(send.inputSchema).toMatchObject({ properties: { text: { description: "The message. Give a file's contents exactly, whitespace and final newline included. Put each command in backticks or a code block, so that nothing around it is run with it." } } });
     expect(toolOf(root, "message_sub_agent").inputSchema).toMatchObject({ properties: { text: { description: "The message." } } });
     const text = "Run `pwd`. Save these lines:\n```\n  hello\n```\n";
     await send.run({ to: "d1d1d1d1d1d1", text }, signal);
