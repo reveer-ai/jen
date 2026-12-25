@@ -47,6 +47,8 @@ Show the name, then only the message text or the numeric page position where app
 
 In `236e48:2` the parent saw exactly which case went to Cedar and which went to Elm. In `:43` it saw two messages without recipients and couldn't tell. The two recipients were visible in 30/30 views with the change and 0/30 without it. Checking the answers against the workers' inboxes, 30 vs 23 parents gave both assignments. All 60 leads chose the same order, so a guess could be right. This was a one-off prompt; its shared checks alone don't test the mapping.
 
+In `1fd655`, we compared looking up names at view time with keeping them in the database (`68d2dc9`). Both builds recovered 30/30 receipts and showed both recipients in 30/30 assignment runs. Every answer matched the workers' inboxes. The shared checks scored 29 vs 30: in `:105` the lead tried to message `parent`, got a refusal and replied normally, all before the parent opened the view. Neither task showed a significant difference in pass rate, time or tokens. The unit test that opens the same view before and after deletion covers the accepted loss of a name.
+
 ### Keep guidance where agents act on it
 
 In `0f4cf4` workers ran a stray full stop in 100 of 472 commands sent in prose and none of 248 marked as code. General advice still let punctuation through (`ce9593`). Put the quoting hint on the message text. After that change, seven of 210 workers' tasks started without a required workspace. Explain that grant on `spawn_agent` itself. The next 210 had no omissions. This was a before/after observation; the grant wording was part of a combined comparison.
@@ -59,7 +61,7 @@ Keep the two sentences about private workspaces and passing file contents. In `2
 
 ## Combined result
 
-In `84933c`, the branch passed 640/660 against 598/660 on `main`. Showing the receipt accounted for 30 of the 42 extra passes (`:28` vs `:27`). Without `audit` it was 610 vs 598 of 630; on the original 20 tasks, 585 vs 576 of 600. Neither smaller difference was significant. In `sub-busy`, parents gave the answer before receiving it in 0 vs 11 runs. Two of those controls still passed by relaying the answer a second time (`:830,1095`).
+In `84933c`, before the switch to live names, the branch passed 640/660 against 598/660 on `main`. Showing the receipt accounted for 30 of the 42 extra passes (`:28` vs `:27`). Without `audit` it was 610 vs 598 of 630; on the original 20 tasks, 585 vs 576 of 600. Neither smaller difference was significant. In `sub-busy`, parents gave the answer before receiving it in 0 vs 11 runs. Two of those controls still passed by relaying the answer a second time (`:830,1095`).
 
 `relay` fell from 28 to 21 of 30 (p=.042). The lead sometimes asked before hearing from the writer (`:373`); repeated questions could prompt the root to ask the owner several times (`:461`). A separate comparison on the same builds (`647ecb`) found 115 vs 105 of 150 (p=.240). Neither comparison had any worker text with surrounding whitespace on `relay`. Leave the general delegation instructions alone.
 

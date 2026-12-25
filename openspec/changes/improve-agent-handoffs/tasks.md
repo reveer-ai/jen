@@ -22,6 +22,6 @@
 
 ## 4. Verify the combination
 
-- [x] 4.1 Compare the finished build against `origin/main` at 30 runs per task and side on Luna, `--parallel 12` (`84933c`). Commit every evaluation. Recount with and without `audit` and on the original tasks. Check the `relay` loss separately at 150 per side (`647ecb`).
+- [x] 4.1 Compare the combined changes before the switch to live names against `origin/main` at 30 runs per task and side on Luna, `--parallel 12` (`84933c`). Commit every evaluation. Recount with and without `audit` and on the original tasks. Check the `relay` loss separately at 150 per side (`647ecb`).
 - [x] 4.2 Run `npm run check`, `npm test`, the model adapter, agent container and runtime live checks, and strict OpenSpec validation.
-- [ ] 4.3 Compare lookup at view time with `68d2dc9` on `audit` and the assignment prompt from `236e48` at 30 runs per side. Run the view tests, typecheck, unit suite and live runtime check.
+- [x] 4.3 Compare lookup at view time with `68d2dc9` on `audit` and the assignment prompt from `236e48` at 30 runs per side (`1fd655`). Check the names and answers against both inboxes. Run the view tests, typecheck, unit suite and live runtime check.
