@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="describes" content="src/agent/loop.ts src/agent/delegation.ts src/agent/targets.ts src/agent/model/port.ts src/agent/model/replies.ts scripts/eval/tasks.ts scripts/eval/run.ts scripts/eval/results.ts">
+<meta name="describes" content="src/agent/loop.ts src/agent/delegation.ts src/agent/model/port.ts src/agent/model/replies.ts scripts/eval/tasks.ts scripts/eval/run.ts scripts/eval/results.ts">
 <meta name="checked" content="2026-12-25">
 <title>jen Agent Interactions</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -122,7 +122,7 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
     <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. A foreground job answers the call directly unless another message arrives first. Then the job carries on in the background and reports later by message. A parent can inspect a preview of either result with <code>view_sub_agent</code>.</li>
     <li>A delivery receipt means the message reached the inbox. Unless it has independent work, the sender should call <code>wait</code> for the reply, which may be a question to pass on.</li>
     <li>The loop answers <code>wait</code> when a message arrives or nothing is outstanding. The messages follow the result. If work remains outstanding, <code>runtime</code> names it. Only an agent with a command still running gets the reminder to answer a question now and report the result later.</li>
-    <li>In <code>audit</code>, look for the receipt in the worker’s command result and then in the parent’s view. The view identifies the worker’s own sub-agents by name. In <code>exchange</code>, follow the tickets through the parent to the opposite workers. The check reads both copies, including their final newlines.</li>
+    <li>In <code>audit</code>, look for the receipt in the worker’s command result and then in the parent’s view. When the view opens, the parent looks up the worker’s children by ID and sees their names on calls and messages. A deleted or unnamed child appears as <code>sub-agent</code>. In <code>exchange</code>, follow the tickets through the parent to the opposite workers. The check reads both copies, including their final newlines.</li>
     <li>A node shows what that agent is doing as of the current step: thinking (its model is being called), calling a tool, waiting, or done with its turn.</li>
   </ul>
 </main>

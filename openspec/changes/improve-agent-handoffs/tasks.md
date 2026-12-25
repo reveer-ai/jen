@@ -11,7 +11,7 @@
 - [x] 2.1 Restrict the answer reminder to running jobs. Check ordinary delivery and waits in `loop.test.ts` and compare `sub-busy` and controls (`781899`).
 - [x] 2.2 Keep the job ID with a foreground answer. Test a result separated from its call and compare `audit` (`0faa73`).
 - [x] 2.3 Preserve nonblank text through the outbox. Test blank responses and joined text, both forms of report delivery and a missing newline in a peer file.
-- [x] 2.4 Name targets in the view. Test all five addressed calls across a page boundary, interrupted spawn, deletion, reopening and malformed arguments. Check that stored items and model arguments stay unchanged.
+- [x] 2.4 Use one runtime list per view for ownership and names. Test all five addressed calls across a page boundary, interrupted spawn, stopped children, deletion between views, malformed calls and refusal of a listed grandchild. Keep the store and page format unchanged.
 - [x] 2.5 Compare target names with the preceding build and inspect the views in the saved transcripts (`236e48`). Check both workers' inboxes against the parent's answer.
 - [x] 2.6 Check the updated architecture and interaction views against a recorded conversation, including text beside a tool call.
 
@@ -24,3 +24,4 @@
 
 - [x] 4.1 Compare the finished build against `origin/main` at 30 runs per task and side on Luna, `--parallel 12` (`84933c`). Commit every evaluation. Recount with and without `audit` and on the original tasks. Check the `relay` loss separately at 150 per side (`647ecb`).
 - [x] 4.2 Run `npm run check`, `npm test`, the model adapter, agent container and runtime live checks, and strict OpenSpec validation.
+- [ ] 4.3 Compare lookup at view time with `68d2dc9` on `audit` and the assignment prompt from `236e48` at 30 runs per side. Run the view tests, typecheck, unit suite and live runtime check.

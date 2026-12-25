@@ -14,7 +14,6 @@ import { EventEmitter } from "node:events";
 import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { replies } from "./model/replies.ts";
 import { endsDebtOnDelivery, isJob, type Inbound, type Owed, type Store } from "./store.ts";
-import { subAgentTarget } from "./targets.ts";
 
 export interface Tool extends ToolSpec {
   // Runs the tool. Once signal fires, its result is no longer wanted. A
@@ -105,6 +104,9 @@ export interface AgentOptions {
   // Asked as the agent starts, when check() is called, and a later after
   // each check.
   unreachable?: (ids: readonly string[]) => Promise<Inbound[]>;
+  // The sub-agent a saved tool call acts on, if any. A check doesn't report a
+  // sub-agent such a call may have started, stopped or deleted since it looked.
+  targets?: (item: Item) => string | undefined;
 }
 
 export const POST_DEADLINE_MS = 60_000;
@@ -243,17 +245,18 @@ export class Agent extends EventEmitter {
     const { store } = this.#o;
     const owing = store.owed().filter((o) => !isJob(o)).map((o) => o.id);
     if (owing.length === 0) return;
+    const target = this.#o.targets ?? (() => undefined);
     // A call can start a stopped sub-agent or end what it owes. Exclude its
     // target if the call was pending at lookup start or has been saved since.
     const position = store.before(undefined, 1)[0]?.seq ?? 0;
-    const pending = new Set(outstandingCalls(store.load()).map(subAgentTarget));
+    const pending = new Set(outstandingCalls(store.load()).map(target));
     const asked = new Set(owing.filter((id) => !pending.has(id)));
     if (asked.size === 0) return;
     const found = await unreachable([...asked]);
     const report = () => {
       if (found.length === 0) return;
       for (const { item } of store.after(position)) {
-        const acted = subAgentTarget(item);
+        const acted = target(item);
         if (acted !== undefined) asked.delete(acted);
       }
       const still = new Set(store.owed().map((o) => o.id));

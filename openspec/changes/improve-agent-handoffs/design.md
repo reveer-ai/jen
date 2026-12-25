@@ -39,7 +39,9 @@ In the first `audit` screen all 20 parents looked in the right place. A backgrou
 
 The view uses `parent` for the viewer and the viewed agent's ID for its own words. It skips runtime notices and uses names for the next generation's senders and call targets. In `27aee4:152` both exposed a grandchild's address. Leave message bodies and command output intact: a string resembling an ID there could be part of the answer.
 
-Every addressed tool already looks up the target to check it is a direct child. Remember its name then, before the action can delete it. A small table keyed by child ID lets the store return that name beside a call on any conversation page, even after restart. The call has already gone out on the event stream by the time the lookup runs, so leave the saved item alone. A live list at viewing time would lose deleted agents. Reconstructing names from earlier tool results misses an interrupted spawn followed by a retry using the ID from an error.
+When the view opens, call `GET /agents` once. The runtime lists all the viewer's descendants. Check that the requested agent is a direct child of the viewer before reading any conversation. Use the same list to name only that agent's own children on every page. The view can resolve a call even if the spawn result is on another page or was lost to an interruption. If the viewer supplied a name in place of an ID, the list also supplies the usual correction.
+
+The first version kept a name for every child in its parent's database and added it to conversation pages. A label after deletion wasn't worth permanent storage and a change to the page format. The current list covers stopped agents. A deleted or unnamed child appears as `sub-agent` on both calls and sender lines.
 
 Show the name, then only the message text or the numeric page position where applicable. Falling back to printing arbitrary arguments on a malformed call could reveal the address.
 
@@ -63,7 +65,7 @@ In `84933c`, the branch passed 640/660 against 598/660 on `main`. Showing the re
 
 ## Risks / Trade-offs
 
-- **Older conversations.** A result with no job marker stays hidden. A call with no known name shows `sub-agent`, including a first call viewed before the permission check. Names can repeat. They are labels for the viewer; addressing still uses IDs. The store creates the table on open without rewriting any saved items.
-- **Context and work per call.** The view still limits an item to a 200-character preview and the page to about 8 KiB. Each named child costs one row for the lifetime of the parent's conversation. Reading the name costs an indexed lookup per addressed call on the page and no additional runtime requests.
+- **Older conversations.** A result with no job marker stays hidden. Names can repeat. They are labels for the viewer; addressing still uses IDs.
+- **Context and work per call.** The view still limits an item to a 200-character preview and the page to about 8 KiB. Fetching the list replaces the lookup of one agent and costs more bytes on a large tree. The next view picks up changes to the tree.
 - **Dating a copy.** For `write_file`, require the right path and exact contents. West reported a 36-byte write and then corrected it in `6697a0:772`. Both commands succeeded in `84ee90:114`, but only the second included the newline. For the common `printf` writes, distinguish a newline supplied by the format (`0f4cf4:283`) from a literal backslash in a `%s` argument. A later verification or redundant write can follow a correct report (`4583c9:29,42`).
 - **Limits of the checks.** Other commands and edits are harder to date. Use the first successful operation showing the complete payload, or the last successful one mentioning the path and ticket if none shows the newline. This can miss a repair like `92bac8:479`, where a separate command appended just the newline. In `6697a0:1151` verification was still pending at the report. The check counts both as misses. The evaluation reads the actual files; a later transcript replay cannot recover them independently.

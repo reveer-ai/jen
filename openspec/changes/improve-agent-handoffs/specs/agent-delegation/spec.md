@@ -26,7 +26,7 @@ The agent SHALL send the model system instructions saying:
 - **THEN** its instructions don't mention notes
 
 ### Requirement: An agent views a sub-agent's conversation
-`view_sub_agent` SHALL take `id` and an optional `before`, a position. It SHALL read the sub-agent's conversation through the runtime, newest last, backwards from `before` or from the end, until its rendering reaches about 8 KB, and return that rendering. It SHALL fail like `message_sub_agent` for anyone but a direct sub-agent.
+`view_sub_agent` SHALL take `id` and an optional `before`, a position. It SHALL use one `GET /agents` per view to verify that the target is a direct sub-agent and to find the names of that sub-agent's own children. It SHALL fail like `message_sub_agent` for anyone but a direct sub-agent. It SHALL read the sub-agent's conversation through the runtime, newest last, backwards from `before` or from the end, until its rendering reaches about 8 KB, and return that rendering.
 
 #### Scenario: The latest work
 - **WHEN** the model calls `view_sub_agent` for `a2`, whose conversation is short
@@ -38,7 +38,11 @@ The agent SHALL send the model system instructions saying:
 
 #### Scenario: Not a sub-agent
 - **WHEN** the model calls `view_sub_agent` with its own parent's ID
-- **THEN** nothing is read, and the result starts with `Error:`
+- **THEN** no conversation is read, and the result starts with `Error:`
+
+#### Scenario: A grandchild appears in the list
+- **WHEN** the viewer asks to view a grandchild listed under its own sub-agent
+- **THEN** the tool refuses without reading the grandchild's conversation
 
 ### Requirement: The view renders a conversation for a model
 The view SHALL render one line per shown item, starting with its position in brackets. A message SHALL show its sender and text: `parent` for the viewer, the viewed sub-agent's ID for its own text, and a name for its children's messages. A job's message SHALL show its job ID and text, including when saved as a foreground call's result. The view SHALL omit other tool results and messages from `runtime`. A tool call SHALL show an arrow, its name and a summary of its input. Calls addressing a child of the viewed agent SHALL show the child's name in place of its address. For an unknown name the view SHALL use `sub-agent`. Text past 200 characters SHALL be cut. When older items exist, the result SHALL end by saying to call again with `before` set to the first position included in the page.
@@ -56,13 +60,17 @@ The view SHALL render one line per shown item, starting with its position in bra
 - **THEN** the view omits that result
 
 #### Scenario: Two grandchildren
-- **WHEN** the agent being viewed sent "Write it." to Writer, viewed Editor's work, stopped and started Editor and deleted Writer
-- **THEN** the calls identify Writer, Editor, Editor, Editor and Writer in order, even when the agents were created on an earlier page
+- **WHEN** the agent being viewed sent "Write it." to Writer, viewed Editor's work and stopped Editor, and both children are still listed
+- **THEN** the calls identify Writer, Editor and Editor in order, even across pages and even when Editor is stopped
 - **AND** the sender labels, call summaries and runtime notices reveal neither grandchild's address
 
 #### Scenario: A name is missing
 - **WHEN** the viewer has no name for a call's target or a grandchild that sent a message
 - **THEN** the view labels it `sub-agent`
+
+#### Scenario: A child has been deleted
+- **WHEN** the viewer opens the conversation again after Writer has been deleted
+- **THEN** earlier calls to Writer, including the delete call, and messages from Writer use `sub-agent` as the label
 
 #### Scenario: An address in a malformed call
 - **WHEN** the model puts an address in `agent_id` instead of `to` or passes it as a bare string to `stop_agent`

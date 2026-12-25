@@ -6,6 +6,7 @@ import type { Item, Json, Model, ToolSpec } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { Agent, ALL_REPLIED, ARRIVED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_WAIT_FOR, WAITED, jobEnded, LOST, MOVED, type AgentOptions, type Held, type Tool } from "./loop.ts";
 import { openStore, type Store } from "./store.ts";
+import { subAgentTarget } from "./delegation.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
@@ -1539,7 +1540,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const asked: string[][] = [];
     const model = new HeldModel();
     const a = agent(model, [wake], {
-      wait: true, later: 10,
+      wait: true, later: 10, targets: subAgentTarget,
       unreachable: async (ids) => {
         asked.push([...ids]);
         if (asked.length === 1) return [];
@@ -1602,6 +1603,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     let checks = 0;
     const model = new HeldModel();
     const a = agent(model, [end], {
+      targets: subAgentTarget,
       // The first check, at start, finds it running.
       unreachable: async (ids) => (++checks === 1 ? [] : [stopped].filter((report) => ids.includes(report.from))),
     });
@@ -1637,7 +1639,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const send = tool("message_sub_agent");
     let checks = 0;
     const a = agent(model, [send], {
-      wait: true, later: 10,
+      wait: true, later: 10, targets: subAgentTarget,
       unreachable: async (ids) => {
         if (++checks === 1) return [];
         return [stopped, sibling].filter((report) => ids.includes(report.from));

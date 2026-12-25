@@ -1,6 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Item } from "./model/port.ts";
-import { target } from "./targets.ts";
 
 // A message accepted into the inbox and not yet delivered. working is set
 // on a sub-agent's reply when it still has work outstanding, so its sender
@@ -59,9 +58,7 @@ export interface Store {
   after(seq: number, limit?: number): { seq: number; item: Item }[];
   // Returns the last limit items saved before position seq, or before the
   // end when seq is undefined, oldest first, each with its position.
-  before(seq: number | undefined, limit: number): { seq: number; item: Item; targetName?: string }[];
-  // Remember a named sub-agent for conversation pages, even after deletion.
-  rememberName(id: string, name: string): void;
+  before(seq: number | undefined, limit: number): { seq: number; item: Item }[];
   // Saves one step's items, such as a model response or a tool result, whole
   // or not at all.
   save(items: readonly Item[]): void;
@@ -153,7 +150,6 @@ export function openStore(path: string): Store {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS items (seq INTEGER PRIMARY KEY, item TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS sub_agent_names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS inbox (seq INTEGER PRIMARY KEY, sender TEXT NOT NULL, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0, sender_name TEXT);
     CREATE TABLE IF NOT EXISTS wakes (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, text TEXT NOT NULL, working INTEGER NOT NULL DEFAULT 0);
@@ -177,8 +173,6 @@ export function openStore(path: string): Store {
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
   const selectBefore = db.prepare("SELECT seq, item FROM items WHERE seq < ? ORDER BY seq DESC LIMIT ?");
   const insert = db.prepare("INSERT INTO items (item) VALUES (?)");
-  const insertName = db.prepare("INSERT OR IGNORE INTO sub_agent_names (id, name) VALUES (?, ?)");
-  const selectName = db.prepare("SELECT name FROM sub_agent_names WHERE id = ?");
   const selectInbox = db.prepare("SELECT sender, sender_name, text, working FROM inbox ORDER BY seq");
   const insertInbox = db.prepare("INSERT INTO inbox (sender, sender_name, text, working) VALUES (?, ?, ?, ?)");
   const clearInbox = db.prepare("DELETE FROM inbox");
@@ -260,17 +254,7 @@ export function openStore(path: string): Store {
     load: () => select.all().map((row) => JSON.parse(row.item as string) as Item),
     // LIMIT -1 is no limit in SQLite.
     after: (seq, limit = -1) => selectAfter.all(seq, limit).map(withSeq),
-    before(seq, limit) {
-      return selectBefore.all(seq ?? Number.MAX_SAFE_INTEGER, limit).reverse().map((row) => {
-        const entry = withSeq(row);
-        const id = target(entry.item);
-        const name = id === undefined ? undefined : selectName.get(id)?.name;
-        return typeof name === "string" ? { ...entry, targetName: name } : entry;
-      });
-    },
-    rememberName(id, name) {
-      insertName.run(id, name);
-    },
+    before: (seq, limit) => selectBefore.all(seq ?? Number.MAX_SAFE_INTEGER, limit).map(withSeq).reverse(),
     save(items) {
       transaction(() => items.forEach(saveItem));
     },
