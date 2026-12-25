@@ -117,8 +117,8 @@ ul.key { margin: 0; padding-left: 1.2em; color: var(--muted); font-size: 0.92rem
   </div>
 
   <ul class="key">
-    <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>message_sub_agent</code>. Green arrows are replies going up. A response without tool calls ends the turn. Its text reaches the parent with indentation and final newlines intact. Whitespace alone counts as empty.</li>
-    <li>A reply sent while a sub-agent or job the agent started is still outstanding is marked working: its parent keeps waiting on it until a reply that isn't.</li>
+    <li>Blue arrows are messages going down: the owner to the root, or a parent to a sub-agent with <code>spawn_agent</code>, which carries its task, or <code>message_sub_agent</code>. Green arrows are replies going up. A response without tool calls ends the turn. Its text reaches the parent with indentation and final newlines intact. Whitespace alone counts as empty.</li>
+    <li>A reply sent while a sub-agent or job the agent started is still outstanding, or while a message to it waits unread, is marked working: its parent keeps waiting on it until a reply that isn't.</li>
     <li>A job is a command <code>run_command</code> started, <code>job-&lt;n&gt;</code>. A foreground job answers the call directly unless another message arrives first. Then the job carries on in the background and reports later by message. A parent can inspect a preview of either result with <code>view_sub_agent</code>.</li>
     <li>A delivery receipt means the message reached the inbox. Unless it has independent work, the sender should call <code>wait</code> for the reply, which may be a question to pass on.</li>
     <li>The loop answers <code>wait</code> when a message arrives or nothing is outstanding. The messages follow the result. If work remains outstanding, <code>runtime</code> names it. Only an agent with a command still running gets the reminder to answer a question now and report the result later.</li>

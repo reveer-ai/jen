@@ -252,7 +252,7 @@ test.skipIf(!apiKey || !model)("jen creates, talks to, opens, lists, stops and u
 
     // A second root with a sub-agent, deleted with everything under it.
     expect((await jen(["new", "doomed"])).code).toBe(0);
-    const spawned = await jen(["@doomed", "Call spawn_agent once, then reply with just the word done. Don't message the sub-agent."]);
+    const spawned = await jen(["@doomed", "Call spawn_agent once, with the task: Reply with just the word ready. Then reply to me with just the word done, without waiting for the sub-agent."]);
     expect(spawned.code, spawned.stderr).toBe(0);
     const tree = await owner("/agents");
     const doomed = tree.find((a) => a.parent === null && a.name === "doomed")!;

@@ -65,26 +65,26 @@ describe("the agent knows who it is", () => {
 });
 
 // A runtime that records each request and answers from answer, except that
-// it answers a lookup of one agent from lookup. By default every agent looked
-// up is the root's sub-agent. It runs no sub-agent: the runtime's live check
-// (runtime.live.test.ts) and npm run eval delegate to real ones.
+// it lists listed: the root's one sub-agent, unless a test sets others or
+// clears it, which leaves the list to answer. It runs no sub-agent: the
+// runtime's live check (runtime.live.test.ts) and npm run eval delegate to
+// real ones.
 let runtime: http.Server;
 let requests: { method: string; path: string; auth?: string; body: unknown }[];
 let answer: (method: string, path: string) => { status: number; body?: unknown } | undefined;
-let lookup: (id: string) => { status: number; body?: unknown };
+let listed: unknown;
 let client: RuntimeClient;
-const subAgentOf = (parent: string) => (id: string) => ({ status: 200, body: { id, parent, grant: { spawn: false }, state: "running" } });
+const subAgentOf = (parent: string, id = "d1d1d1d1d1d1", name = "Writer") => ({ id, parent, name, grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" });
 beforeEach(async () => {
   requests = [];
   answer = () => ({ status: 202 });
-  lookup = subAgentOf("a1b2c3d4e5f6");
+  listed = [subAgentOf("a1b2c3d4e5f6")];
   runtime = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       requests.push({ method: req.method!, path: req.url!, auth: req.headers.authorization, body: body === "" ? undefined : JSON.parse(body) });
-      const one = req.method === "GET" ? req.url!.match(/^\/agents\/([^/]+)$/) : null;
-      const response = one ? lookup(decodeURIComponent(one[1]!)) : answer(req.method!, req.url!);
+      const response = req.method === "GET" && req.url === "/agents" && listed !== undefined ? { status: 200, body: listed } : answer(req.method!, req.url!);
       if (!response) return;
       const { status, body: reply } = response;
       res.writeHead(status, reply === undefined ? {} : { "Content-Type": "application/json" }).end(reply === undefined ? undefined : JSON.stringify(reply));
@@ -112,18 +112,20 @@ function ledger() {
     owed,
     owe: (id: string) => !owed.has(id) && Boolean(owed.add(id)),
     clear: (id: string) => void owed.delete(id),
+    items: [] as Item[],
     publish: () => 1,
     startJob: () => "job-1",
     stop: () => undefined,
-    owed_: () => [...owed].map((id) => ({ id })),
   };
 }
+// The ledger as the tools take it.
+const recordOf = (debts: ReturnType<typeof ledger>) => ({ ...debts, owed: () => [...debts.owed].map((id) => ({ id })), load: () => debts.items });
 let debts: ReturnType<typeof ledger>;
 beforeEach(() => (debts = ledger()));
 
 // The delegation tools always answer at once, with text.
 function toolOf(identity: Identity, name: string): Omit<Tool, "run"> & { run: (input: Json, signal: AbortSignal) => Promise<string> } {
-  const found = delegationTools(identity, client, debts).find((t) => t.name === name);
+  const found = delegationTools(identity, client, recordOf(debts)).find((t) => t.name === name);
   if (!found) throw new Error(`no tool ${name}`);
   return found as Omit<Tool, "run"> & { run: (input: Json, signal: AbortSignal) => Promise<string> };
 }
@@ -132,9 +134,9 @@ describe("an agent messages only its own sub-agents", () => {
   test("a task is posted with the agent's own token, and is delivered", async () => {
     const output = await toolOf(root, "message_sub_agent").run({ to: "d1d1d1d1d1d1", text: "write a haiku" }, signal);
     expect(output).toBe(DELIVERED);
-    expect(output).toBe("Delivered. Call wait now to receive the reply, unless you have independent work to do. The reply may be a question for you to pass on.");
+    expect(output).toBe("Delivered. Call wait now to receive the reply, unless you have independent work to do. If the reply is a question for you to pass on, end your turn with it.");
     expect(requests).toEqual([
-      { method: "GET", path: "/agents/d1d1d1d1d1d1", auth: "Bearer agent-token", body: undefined },
+      { method: "GET", path: "/agents", auth: "Bearer agent-token", body: undefined },
       { method: "POST", path: "/agents/d1d1d1d1d1d1/messages", auth: "Bearer agent-token", body: { text: "write a haiku" } },
     ]);
   });
@@ -148,7 +150,7 @@ describe("an agent messages only its own sub-agents", () => {
 
   test("only a workspace sender gets quoting guidance; the message is delivered literally", async () => {
     const send = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "message_sub_agent");
-    expect(send.inputSchema).toMatchObject({ properties: { text: { description: "The message. Put commands in backticks or a code block." } } });
+    expect(send.inputSchema).toMatchObject({ properties: { text: { description: "The message. Put each command in backticks or a code block, so that nothing around it is run with it." } } });
     expect(toolOf(root, "message_sub_agent").inputSchema).toMatchObject({ properties: { text: { description: "The message." } } });
     const text = "Run `pwd`. Save these lines:\n```\n  hello\n```\n";
     await send.run({ to: "d1d1d1d1d1d1", text }, signal);
@@ -168,31 +170,36 @@ describe("an agent messages only its own sub-agents", () => {
 });
 
 describe("a send to anyone but a sub-agent fails", () => {
-  const hint = (to: string) => `you have no sub-agent ${to}. Use an ID from spawn_agent or list_agents. To reply, end your turn with text.`;
-
   const posts = () => requests.filter((r) => r.method === "POST");
+  const hint = (to: string) => `you have no sub-agent with the ID "${to}". Your sub-agents: 3f9a12bc4d5e (Writer), 81c0d2e4a9b7 (Research), a0a0a0a0a0a0 (Research). To reply, end your turn with text.`;
+  beforeEach(() => {
+    const by = (parent: string) => (id: string, name: string) => subAgentOf(parent, id, name);
+    const own = by(root.id);
+    listed = [own("3f9a12bc4d5e", "Writer"), own("81c0d2e4a9b7", "Research"), own("a0a0a0a0a0a0", "Research"), by("3f9a12bc4d5e")("b0b0b0b0b0b0", "Hidden")];
+  });
 
-  test.each([
-    [lead, "a1b2c3d4e5f6"],
-    [root, "owner"],
-    [root, "[user]"],
-  ])("a send to %j, which the runtime doesn't show the agent, posts nothing", async (identity, to) => {
-    lookup = (id) => ({ status: 404, body: { error: `no agent ${id}` } });
-    await expect(toolOf(identity, "message_sub_agent").run({ to, text: "here's the result" }, signal)).rejects.toThrow(hint(to));
+  // Whatever is given in an ID's place, the IDs it could have meant are there:
+  // a name, a name two sub-agents share, an ID as a sender line writes it, a
+  // made-up address, and a grandchild.
+  test.each(["Writer", "Research", "3f9a12bc4d5e (Writer)", "[user]", "owner", "b0b0b0b0b0b0"])("a send to %j posts nothing, owes nothing, and lists the sub-agents", async (to) => {
+    await expect(toolOf(root, "message_sub_agent").run({ to, text: "here's the result" }, signal)).rejects.toThrow(hint(to));
     expect(posts()).toEqual([]);
     expect(debts.owed.size).toBe(0);
   });
 
-  test("a send to a grandchild posts nothing and owes nothing", async () => {
-    lookup = subAgentOf("d1d1d1d1d1d1");
-    await expect(toolOf(root, "message_sub_agent").run({ to: "f1f1f1f1f1f1", text: "hi" }, signal)).rejects.toThrow(hint("f1f1f1f1f1f1"));
-    expect(posts()).toEqual([]);
-    expect(debts.owed.size).toBe(0);
+  test.each(["stop_agent", "delete_agent", "view_sub_agent"])("%s given a name lists the sub-agents, and acts on nothing", async (name) => {
+    await expect(toolOf(root, name).run({ id: "Writer" }, signal)).rejects.toThrow(hint("Writer"));
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents"]);
   });
 
-  test("a sub-agent deleted between the check and the post gets the same error", async () => {
-    answer = () => ({ status: 404, body: { error: "no agent d1d1d1d1d1d1" } });
-    await expect(toolOf(root, "message_sub_agent").run({ to: "d1d1d1d1d1d1", text: "hi" }, signal)).rejects.toThrow(hint("d1d1d1d1d1d1"));
+  test("an agent with no sub-agents is told so", async () => {
+    listed = [];
+    await expect(toolOf(lead, "message_sub_agent").run({ to: root.id, text: "hi" }, signal)).rejects.toThrow(`you have no sub-agent with the ID "${root.id}". You have no sub-agents. To reply, end your turn with text.`);
+  });
+
+  test("a sub-agent deleted between the check and the post leaves nothing owed", async () => {
+    answer = () => ({ status: 404, body: { error: "no agent 3f9a12bc4d5e" } });
+    await expect(toolOf(root, "message_sub_agent").run({ to: "3f9a12bc4d5e", text: "hi" }, signal)).rejects.toThrow("no agent 3f9a12bc4d5e");
     expect(debts.owed.size).toBe(0);
   });
 });
@@ -232,24 +239,66 @@ describe("the agent records which sub-agents owe it a reply", () => {
   });
 });
 
-describe("the model sees no agent ID it can't message", () => {
-  test("spawn_agent returns the new agent's ID, name, grant and state, and not its parent", async () => {
-    answer = () => ({ status: 201, body: { id: "d1d1d1d1d1d1", parent: root.id, name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" } });
-    const output = await toolOf(root, "spawn_agent").run({ name: "Writer", grant: { spawn: false } }, signal);
-    expect(requests).toEqual([{ method: "POST", path: "/agents", auth: "Bearer agent-token", body: { name: "Writer", grant: { spawn: false } } }]);
-    expect(JSON.parse(output)).toEqual({ id: "d1d1d1d1d1d1", name: "Writer", grant: { spawn: false }, state: "running" });
+// The runtime's answers to a spawn: the new agent, then its task's delivery.
+const spawns = (described: object) => (method: string, path: string) =>
+  method === "POST" && path === "/agents" ? { status: 201, body: { id: "d1d1d1d1d1d1", parent: root.id, model: "openai/gpt-6-luna", state: "running", ...described } } : { status: 202 };
+
+describe("a sub-agent starts with its task", () => {
+  const input = { name: "Writer", task: "Write a haiku.", grant: { spawn: false } };
+
+  test("spawn_agent starts the agent, records that it owes a reply, then sends it the task", async () => {
+    let owedWhilePosting = false;
+    const spawned = spawns(input);
+    answer = (method, path) => {
+      if (path.endsWith("/messages")) owedWhilePosting = debts.owed.has("d1d1d1d1d1d1");
+      return spawned(method, path);
+    };
+    await toolOf(root, "spawn_agent").run(input, signal);
+    expect(requests).toEqual([
+      { method: "POST", path: "/agents", auth: "Bearer agent-token", body: { name: "Writer", grant: { spawn: false } } },
+      { method: "POST", path: "/agents/d1d1d1d1d1d1/messages", auth: "Bearer agent-token", body: { text: "Write a haiku." } },
+    ]);
+    expect(owedWhilePosting).toBe(true);
+    expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
   });
 
-  test("list_agents lists only direct sub-agents, without parents", async () => {
-    answer = () => ({
-      status: 200,
-      body: [
-        { id: root.id, parent: null, name: "home", grant: { spawn: true }, model: "openai/gpt-6-luna", state: "running" },
-        { id: "d1d1d1d1d1d1", parent: root.id, name: "Research", grant: { spawn: true }, model: "openai/gpt-6-luna", state: "running" },
-        { id: "f1f1f1f1f1f1", parent: "d1d1d1d1d1d1", name: "Notes", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "stopped" },
-      ],
-    });
-    expect(JSON.parse(await toolOf(root, "list_agents").run({}, signal))).toEqual([{ id: "d1d1d1d1d1d1", name: "Research", grant: { spawn: true }, state: "running" }]);
+  test("a spawn without a task fails naming task, and creates nothing", async () => {
+    for (const task of [undefined, ""]) await expect(toolOf(root, "spawn_agent").run({ ...input, task } as Json, signal)).rejects.toThrow("task must be a non-empty string");
+    expect(requests).toEqual([]);
+  });
+
+  test("a task that doesn't reach the new agent gives its ID, says how to send it, and leaves nothing owed", async () => {
+    const spawned = spawns(input);
+    answer = (method, path) => (path.endsWith("/messages") ? { status: 503, body: { error: "Writer isn't answering" } } : spawned(method, path));
+    await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(
+      "d1d1d1d1d1d1 started, but its task didn't reach it: the runtime answered 503: Writer isn't answering. Send it with message_sub_agent.",
+    );
+    expect(debts.owed.size).toBe(0);
+  });
+
+  test("a refused spawn sends nothing and leaves nothing owed", async () => {
+    answer = () => ({ status: 403, body: { error: "the tree is full" } });
+    await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow("the tree is full");
+    expect(requests).toHaveLength(1);
+    expect(debts.owed.size).toBe(0);
+  });
+
+  // The stop fell between the debt and the call's result, which would have
+  // given the model the ID, so it can't know whom it's waiting for.
+  test("a spawn cut short leaves only the sub-agents a result has named owing a reply", () => {
+    debts.items.push({ type: "tool_result", callId: "s1", output: '{"id":"e2e2e2e2e2e2","name":"Editor"}' });
+    for (const id of ["e2e2e2e2e2e2", "d1d1d1d1d1d1"]) debts.owe(id);
+    toolOf(root, "spawn_agent").interrupted!(input);
+    expect([...debts.owed]).toEqual(["e2e2e2e2e2e2"]);
+  });
+});
+
+describe("the model sees no agent ID it can't message", () => {
+  test("spawn_agent returns the new agent's ID, name, grant and state, and not its parent", async () => {
+    answer = spawns({ name: "Writer", grant: { spawn: false } });
+    const [agent, delivered] = (await toolOf(root, "spawn_agent").run({ name: "Writer", task: "Write it.", grant: { spawn: false } }, signal)).split("\n");
+    expect(JSON.parse(agent!)).toEqual({ id: "d1d1d1d1d1d1", name: "Writer", grant: { spawn: false }, state: "running" });
+    expect(delivered).toBe(DELIVERED);
   });
 
   test.each([root, lead, child])("instructions hold neither the agent's ID nor its parent's", (identity) => {
@@ -261,14 +310,14 @@ describe("the model sees no agent ID it can't message", () => {
 
 describe("delegation tools follow the grant", () => {
   test("an agent with spawn is offered every tool", () => {
-    expect(delegationTools(root, client, debts).map((t) => t.name)).toEqual(["message_sub_agent", "spawn_agent", "list_agents", "stop_agent", "start_agent", "delete_agent", "view_sub_agent"]);
+    expect(delegationTools(root, client, recordOf(debts)).map((t) => t.name)).toEqual(["message_sub_agent", "spawn_agent", "stop_agent", "delete_agent", "view_sub_agent"]);
   });
 
   test("an agent without spawn is offered no tools", () => {
-    expect(delegationTools(child, client, debts)).toEqual([]);
+    expect(delegationTools(child, client, recordOf(debts))).toEqual([]);
   });
 
-  const delegation = ["message_sub_agent", "spawn_agent", "list_agents", "stop_agent", "start_agent", "delete_agent", "view_sub_agent"];
+  const delegation = ["message_sub_agent", "spawn_agent", "stop_agent", "delete_agent", "view_sub_agent"];
   const workspace = ["run_command", "stop_command", "read_file", "write_file", "edit_file"];
   test.each([
     [{ spawn: true, workspace: false, internet: false }, delegation],
@@ -276,7 +325,7 @@ describe("delegation tools follow the grant", () => {
     [{ spawn: true, workspace: true, internet: false }, [...delegation, ...workspace, "publish_ui"]],
     [{ spawn: false, workspace: false, internet: false }, []],
   ])("a root with %j is offered its grant's tools", (grant, names) => {
-    expect(toolsFor({ ...root, grant }, client, { ...debts, owed: debts.owed_ }, () => {}).map((t) => t.name)).toEqual(names);
+    expect(toolsFor({ ...root, grant }, client, recordOf(debts), () => {}).map((t) => t.name)).toEqual(names);
   });
 
   test.each([
@@ -284,49 +333,52 @@ describe("delegation tools follow the grant", () => {
     [{ spawn: false, workspace: true, internet: false }, workspace],
     [{ spawn: true, workspace: true, internet: false }, [...delegation, ...workspace]],
   ])("a sub-agent with %j is offered its grant's tools, never publish_ui", (grant, names) => {
-    expect(toolsFor({ ...child, grant }, client, { ...debts, owed: debts.owed_ }, () => {}).map((t) => t.name)).toEqual(names);
+    expect(toolsFor({ ...child, grant }, client, recordOf(debts), () => {}).map((t) => t.name)).toEqual(names);
   });
 
-  test("spawn_agent can pass internet on, and says it needs workspace", () => {
-    const tool = toolOf(root, "spawn_agent");
-    expect(tool.description).toContain("With `internet` (which needs `workspace`), its commands can reach the internet.");
-    const schema = tool.inputSchema as { properties: { grant: { properties: Record<string, unknown> } } };
-    expect(schema.properties.grant.properties.internet).toEqual({ type: "boolean" });
+  test("spawn_agent offers only the capabilities the agent has, and says internet needs workspace", () => {
+    const offered = (grant: Identity["grant"]) =>
+      (toolOf({ ...root, grant }, "spawn_agent").inputSchema as { properties: { grant: { properties: Record<string, { description: string }> } } }).properties.grant.properties;
+    expect(Object.keys(offered({ spawn: true, workspace: false, internet: false }))).toEqual(["spawn"]);
+    expect(Object.keys(offered({ spawn: true, workspace: true, internet: false }))).toEqual(["spawn", "workspace"]);
+    const all = offered({ spawn: true, workspace: true, internet: true });
+    expect(Object.keys(all)).toEqual(["spawn", "workspace", "internet"]);
+    expect(all.internet!.description).toContain("With `workspace`");
   });
 
-  test("spawn_agent can pass workspace on", () => {
-    const schema = toolOf(root, "spawn_agent").inputSchema as { properties: { grant: { properties: object } } };
-    expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace", "internet"]);
-    expect(schema.properties.grant.properties).toHaveProperty("workspace", { type: "boolean" });
-    const sender = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "spawn_agent");
-    expect(sender.inputSchema).toMatchObject({ properties: { grant: { properties: { workspace: { description: expect.stringContaining("run commands") } } } } });
+  // Without the quotes, luna ran a command with a full stop on its end (crew,
+  // evals/2026-12-25T0448-d2eaab:255).
+  test("an agent with workspace is told to quote commands, in a task as in a message", () => {
+    const working = { ...root, grant: { ...root.grant, workspace: true } };
+    for (const [name, field] of [["spawn_agent", "task"], ["message_sub_agent", "text"]] as const) {
+      const described = (identity: Identity) => (toolOf(identity, name).inputSchema as { properties: Record<string, { description: string }> }).properties[field]!.description;
+      expect(described(working)).toContain("Put each command in backticks or a code block, so that nothing around it is run with it.");
+      expect(described(root)).not.toContain("commands");
+    }
   });
 
-  test("stop, start and delete call their routes and return the runtime's answer, without the parent", async () => {
-    answer = (method, path) =>
-      method === "DELETE" ? { status: 204 } : { status: 200, body: { id: "d1d1d1d1d1d1", parent: root.id, grant: { spawn: false }, state: path.endsWith("/stop") ? "stopped" : "running" } };
+  test("stop and delete call their routes and return the runtime's answer, without the parent", async () => {
+    answer = (method) =>
+      method === "DELETE" ? { status: 204 } : { status: 200, body: { id: "d1d1d1d1d1d1", parent: root.id, grant: { spawn: false }, state: "stopped" } };
     const id = { id: "d1d1d1d1d1d1" };
     expect(JSON.parse(await toolOf(root, "stop_agent").run(id, signal))).toEqual({ id: "d1d1d1d1d1d1", grant: { spawn: false }, state: "stopped" });
-    expect(JSON.parse(await toolOf(root, "start_agent").run(id, signal))).toEqual({ id: "d1d1d1d1d1d1", grant: { spawn: false }, state: "running" });
     expect(await toolOf(root, "delete_agent").run(id, signal)).toBe("done");
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
-      "GET /agents/d1d1d1d1d1d1",
+      "GET /agents",
       "POST /agents/d1d1d1d1d1d1/stop",
-      "GET /agents/d1d1d1d1d1d1",
-      "POST /agents/d1d1d1d1d1d1/start",
-      "GET /agents/d1d1d1d1d1d1",
+      "GET /agents",
       "DELETE /agents/d1d1d1d1d1d1",
     ]);
   });
 
-  test("stop, start and delete refuse an agent that isn't the caller's own sub-agent, such as a grandchild, and call nothing", async () => {
-    lookup = subAgentOf("e2e2e2e2e2e2");
+  test("stop and delete refuse an agent that isn't the caller's own sub-agent, such as a grandchild, and call nothing", async () => {
+    const own = { id: "e2e2e2e2e2e2", name: "Lead" };
+    listed = [subAgentOf(root.id, own.id, own.name), subAgentOf(own.id)];
     debts.owe("d1d1d1d1d1d1");
-    for (const name of ["stop_agent", "start_agent", "delete_agent"]) {
-      await expect(toolOf(root, name).run({ id: "d1d1d1d1d1d1" }, signal)).rejects.toThrow(notSubAgent("d1d1d1d1d1d1"));
+    for (const name of ["stop_agent", "delete_agent"]) {
+      await expect(toolOf(root, name).run({ id: "d1d1d1d1d1d1" }, signal)).rejects.toThrow(notSubAgent("d1d1d1d1d1d1", [own]));
     }
-    // Each looks the ID up, then lists the sub-agents for the error.
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(Array(3).fill(["GET /agents/d1d1d1d1d1d1", "GET /agents"]).flat());
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents", "GET /agents"]);
     expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
   });
 });
@@ -334,35 +386,30 @@ describe("delegation tools follow the grant", () => {
 describe("a parent names its sub-agents, and may choose their models", () => {
   const schemaOf = (identity: Identity) => toolOf(identity, "spawn_agent").inputSchema as { properties: Record<string, { enum?: string[]; description?: string }>; required: string[] };
 
-  test("spawn_agent requires a name, described for people, and its description says to name it for what it's for", () => {
+  test("spawn_agent requires a name, described for people", () => {
     const schema = schemaOf(root);
-    expect(schema.required).toEqual(["name", "grant"]);
+    expect(schema.required).toEqual(["name", "task", "grant"]);
     expect(schema.properties.name!.description).toBe('A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.');
-    expect(toolOf(root, "spawn_agent").description).toContain("Name it for what it's for.");
-    expect(toolOf(root, "list_agents").description).toBe("List your sub-agents, with each one's name, grant and state.");
   });
 
   test("a spawn without a name fails naming name, and creates nothing", async () => {
-    for (const input of [{ grant: { spawn: false } }, { name: "", grant: { spawn: false } }] as Json[]) {
+    for (const input of [{ task: "Write it.", grant: { spawn: false } }, { name: "", task: "Write it.", grant: { spawn: false } }] as Json[]) {
       await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(/name/);
     }
     expect(requests).toEqual([]);
   });
 
   test("with one model offered, nothing mentions a model: not the schema, the results or the instructions", async () => {
-    expect(Object.keys(schemaOf(root).properties)).toEqual(["name", "grant"]);
+    expect(Object.keys(schemaOf(root).properties)).toEqual(["name", "task", "grant"]);
     const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" };
-    answer = (method, path) => (path === "/agents" && method === "GET" ? { status: 200, body: [described] } : { status: 200, body: described });
+    answer = () => ({ status: 200, body: described });
     const outputs = [
-      await toolOf(root, "spawn_agent").run({ name: "Writer", grant: { spawn: false }, model: SOL.id }, signal),
-      await toolOf(root, "list_agents").run({}, signal),
+      await toolOf(root, "spawn_agent").run({ name: "Writer", task: "Write it.", grant: { spawn: false }, model: SOL.id }, signal),
       await toolOf(root, "stop_agent").run({ id: "d1d1d1d1d1d1" }, signal),
-      await toolOf(root, "start_agent").run({ id: "d1d1d1d1d1d1" }, signal),
     ];
     for (const output of outputs) expect(output).not.toMatch(/model|luna/);
     expect(requests[0]!.body).toEqual({ name: "Writer", grant: { spawn: false } });
-    const all = JSON.stringify([instructions(root), toolsFor(root, client, { ...debts, owed: debts.owed_ }, () => {}).map(({ description, inputSchema }) => ({ description, inputSchema }))]);
-    // The instructions speak of model calls, but never of a model to run on.
+    const all = JSON.stringify([instructions(root), toolsFor(root, client, recordOf(debts), () => {}).map(({ description, inputSchema }) => ({ description, inputSchema }))]);
     expect(all).not.toMatch(/gpt-|"model"|You run on|'s model/);
   });
 
@@ -377,96 +424,36 @@ describe("a parent names its sub-agents, and may choose their models", () => {
         "- `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.",
       ].join("\n"),
     );
-    expect(schemaOf(chooser).required).toEqual(["name", "grant", "model"]);
+    expect(schemaOf(chooser).required).toEqual(["name", "task", "grant", "model"]);
     expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
     // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
     expect(instructions(chooser)).toContain("Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model.");
     expect(instructions({ ...chooser, grant: { spawn: false, workspace: false, internet: false } })).not.toContain("Choose a model");
-    expect(toolOf(chooser, "list_agents").description).toBe("List your sub-agents, with each one's name, model, grant and state.");
   });
 
   test("with a choice, a spawn without a model fails naming model and the offered IDs, and creates nothing", async () => {
-    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", grant: { spawn: false } }, signal)).rejects.toThrow(
+    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", task: "Design it.", grant: { spawn: false } }, signal)).rejects.toThrow(
       "model is required: one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol, chosen for the sub-agent's task",
     );
     expect(requests).toEqual([]);
   });
 
-  test("a chosen model reaches the runtime, and results give each agent's model", async () => {
+  test("a chosen model reaches the runtime, and the result gives it", async () => {
     const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" };
-    answer = (method, path) => (path === "/agents" && method === "GET" ? { status: 200, body: [described] } : { status: 201, body: described });
-    const spawned = JSON.parse(await toolOf(chooser, "spawn_agent").run({ name: "Designer", grant: { spawn: false }, model: SOL.id }, signal));
+    answer = () => ({ status: 201, body: described });
+    const [spawned] = (await toolOf(chooser, "spawn_agent").run({ name: "Designer", task: "Design it.", grant: { spawn: false }, model: SOL.id }, signal)).split("\n");
     expect(requests[0]!.body).toEqual({ name: "Designer", grant: { spawn: false }, model: SOL.id });
-    expect(spawned).toEqual({ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" });
-    expect(JSON.parse(await toolOf(chooser, "list_agents").run({}, signal))).toEqual([{ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" }]);
+    expect(JSON.parse(spawned!)).toEqual({ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" });
   });
 });
 
 describe("names for people, IDs for tools", () => {
-  const subAgents = [
-    { id: "3f9a12bc4d5e", parent: "a1b2c3d4e5f6", name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
-    { id: "81c0d2e4a9b7", parent: "a1b2c3d4e5f6", name: "Research", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
-    { id: "a0a0a0a0a0a0", parent: "a1b2c3d4e5f6", name: "Research", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
-    { id: "b0b0b0b0b0b0", parent: "3f9a12bc4d5e", name: "Hidden", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" },
-  ];
-  beforeEach(() => {
-    lookup = (id) => {
-      const found = subAgents.find((a) => a.id === id);
-      return found ? { status: 200, body: found } : { status: 404, body: { error: `no agent ${id}` } };
-    };
-    answer = (method, path) => (method === "GET" && path === "/agents" ? { status: 200, body: subAgents } : { status: 202 });
-  });
-  const acts = () => requests.filter((r) => r.method !== "GET");
-
   test("an agent with spawn is told to call sub-agents by name, and how their messages start", () => {
-    for (const identity of [root, lead, chooser]) {
-      const text = instructions(identity);
-      expect(text).toContain("When you write about a sub-agent, to ");
-      expect(text).toContain("call it by its name. Its ID is only for your tools.");
-      expect(text).toContain('a sub-agent\'s with "From: <ID> (<name>)", except');
-    }
-    expect(instructions(root)).toContain("to the user or anyone");
-    expect(instructions(lead)).toContain("to your parent or anyone");
-    expect(instructions(child)).not.toMatch(/its name|<name>/);
-    expect(instructions(child)).toContain('start with "From: <sender>", except');
-  });
-
-  test("a send to a sub-agent's name points to its ID, posting nothing and owing nothing", async () => {
-    await expect(toolOf(root, "message_sub_agent").run({ to: "Writer", text: "hi" }, signal)).rejects.toThrow('"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.');
-    expect(acts()).toEqual([]);
-    expect(debts.owed.size).toBe(0);
-  });
-
-  test("a send to a name two sub-agents share gives both IDs", async () => {
-    await expect(toolOf(root, "message_sub_agent").run({ to: "Research", text: "hi" }, signal)).rejects.toThrow(
-      '"Research" is the name of your sub-agents 81c0d2e4a9b7 and a0a0a0a0a0a0. Address one by its ID.',
-    );
-    expect(acts()).toEqual([]);
-  });
-
-  test("an ID followed by its name, as the sender line writes it, gets the ID alone", async () => {
-    await expect(toolOf(root, "stop_agent").run({ id: "3f9a12bc4d5e (Writer)" }, signal)).rejects.toThrow("Address it by its ID alone: 3f9a12bc4d5e.");
-    await expect(toolOf(root, "message_sub_agent").run({ to: "3f9a12bc4d5e (Writer)", text: "hi" }, signal)).rejects.toThrow("Address it by its ID alone: 3f9a12bc4d5e.");
-    expect(acts()).toEqual([]);
-  });
-
-  test.each(["stop_agent", "start_agent", "delete_agent", "view_sub_agent"])("%s given a name points to the ID, and acts on nothing", async (name) => {
-    await expect(toolOf(root, name).run({ id: "Writer" }, signal)).rejects.toThrow('"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.');
-    expect(acts()).toEqual([]);
-    if (name === "view_sub_agent") expect(requests.map((r) => r.path)).toEqual(["/agents"]);
-  });
-
-  test("a made-up address, or a grandchild's name, keeps the usual error", async () => {
-    for (const to of ["[user]", "Hidden", "zzzzzzzzzzzz (Writer)"]) {
-      await expect(toolOf(root, "message_sub_agent").run({ to, text: "hi" }, signal)).rejects.toThrow(notSubAgent(to));
-    }
-    expect(acts()).toEqual([]);
-  });
-
-  test("a correct send looks up nothing more", async () => {
-    await toolOf(root, "message_sub_agent").run({ to: "3f9a12bc4d5e", text: "hi" }, signal);
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents/3f9a12bc4d5e", "POST /agents/3f9a12bc4d5e/messages"]);
+    for (const identity of [root, lead, chooser]) expect(instructions(identity)).toContain("Refer to sub-agents by name: IDs are only for your tools.");
+    expect(instructions(root)).toContain('A message from anyone but the user starts with "From: <sender>".');
+    expect(instructions(lead)).toContain('A message from anyone but your parent starts with "From: <sender>".');
+    expect(instructions(child)).not.toMatch(/by name/);
   });
 });
 
@@ -534,7 +521,7 @@ describe("a runtime refusal is a tool error", () => {
   });
 
   test("a stop of an agent out of reach gets a result that starts with Error: and says it's no sub-agent", async () => {
-    lookup = () => ({ status: 404, body: { error: "no agent d1d1d1d1d1d1" } });
+    listed = [];
     const turn: Item[] = [{ type: "tool_call", id: "c1", name: "stop_agent", input: { id: "d1d1d1d1d1d1" } }];
     const model = new ScriptedModel([turn, [{ type: "message", role: "assistant", text: "ok" }]]);
     const agent = new Agent({ store, model, tools: delegationTools(root, client, store), instructions: "", parent: root.parent });
@@ -542,7 +529,7 @@ describe("a runtime refusal is a tool error", () => {
     agent.accept({ from: root.parent, text: "stop d1" });
     await agent.idle();
     const output = (store.load().find((i) => i.type === "tool_result") as { output: string }).output;
-    expect(output).toBe(`Error: ${notSubAgent("d1d1d1d1d1d1")}`);
+    expect(output).toBe(`Error: ${notSubAgent("d1d1d1d1d1d1", [])}`);
     expect(output).not.toBe(INTERRUPTED);
   });
 
@@ -551,7 +538,7 @@ describe("a runtime refusal is a tool error", () => {
     await new Promise<void>((resolve) => hung.listen(0, "127.0.0.1", resolve));
     const slow = new RuntimeClient(`http://127.0.0.1:${(hung.address() as AddressInfo).port}`, "t");
     const abort = new AbortController();
-    const sent = delegationTools(root, slow, debts)[0]!.run({ to: "d1d1d1d1d1d1", text: "hi" } as Json, abort.signal);
+    const sent = delegationTools(root, slow, recordOf(debts))[0]!.run({ to: "d1d1d1d1d1d1", text: "hi" } as Json, abort.signal);
     abort.abort();
     await expect(sent).rejects.toMatchObject({ name: "AbortError" });
     expect(debts.owed.size).toBe(0);
@@ -569,8 +556,8 @@ describe("an agent views a sub-agent's conversation", () => {
   // The runtime lists all descendants. The agent serves the last limit
   // items before the position, oldest first.
   const serve = (items: { seq: number; item: Item }[], agents: Json[] = [viewed]) => {
+    listed = agents;
     answer = (_method, path) => {
-      if (path === "/agents") return { status: 200, body: agents };
       const query = new URLSearchParams(path.split("?")[1]);
       const before = Number(query.get("before") ?? Infinity);
       const limit = Number(query.get("limit"));
@@ -641,21 +628,19 @@ describe("an agent views a sub-agent's conversation", () => {
     ].join("\n"));
   });
 
-  test("one list names all five addressed calls across pages, even without a successful spawn result", async () => {
+  test("one list names all four addressed calls across pages, even without a successful spawn result", async () => {
     serve([
       entry(1, { type: "tool_result", callId: "s", output: INTERRUPTED }),
       entry(2, { type: "tool_call", id: "m", name: "message_sub_agent", input: { to: writer.id, text: "Write it." } }),
-      ...Array.from({ length: 46 }, (_, i) => entry(i + 3, { type: "tool_result", callId: `old-${i}`, output: "other" })),
-      entry(49, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id: editor.id, before: 25 } }),
-      entry(50, { type: "tool_call", id: "stop", name: "stop_agent", input: { id: editor.id } }),
-      entry(51, { type: "tool_call", id: "start", name: "start_agent", input: { id: writer.id } }),
+      ...Array.from({ length: 47 }, (_, i) => entry(i + 3, { type: "tool_result", callId: `old-${i}`, output: "other" })),
+      entry(50, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id: editor.id, before: 25 } }),
+      entry(51, { type: "tool_call", id: "stop", name: "stop_agent", input: { id: editor.id } }),
       entry(52, { type: "tool_call", id: "delete", name: "delete_agent", input: { id: writer.id } }),
     ], [viewed, writer, editor]);
     expect(await viewOf({ id: a2 })).toBe([
       "[2] → message_sub_agent Writer Write it.",
-      "[49] → view_sub_agent Editor 25",
-      "[50] → stop_agent Editor",
-      "[51] → start_agent Writer",
+      "[50] → view_sub_agent Editor 25",
+      "[51] → stop_agent Editor",
       "[52] → delete_agent Writer",
     ].join("\n"));
     expect(requests.map((r) => r.path)).toEqual(["/agents", `/agents/${a2}/conversation?limit=50`, `/agents/${a2}/conversation?limit=50&before=3`]);
@@ -695,13 +680,12 @@ describe("an agent views a sub-agent's conversation", () => {
 
   test("a parent and a listed grandchild are refused before any conversation is read", async () => {
     serve([], [viewed, writer]);
-    await expect(viewOf({ id: "owner" })).rejects.toThrow(/you have no sub-agent owner/);
-    await expect(viewOf({ id: writer.id })).rejects.toThrow(notSubAgent(writer.id));
+    for (const id of ["owner", writer.id]) await expect(viewOf({ id })).rejects.toThrow(notSubAgent(id, [viewed]));
     expect(requests.map((r) => r.path)).toEqual(["/agents", "/agents"]);
   });
 
   test("an invalid list can't authorize a read", async () => {
-    answer = () => ({ status: 200, body: viewed });
+    listed = viewed;
     await expect(viewOf({ id: a2 })).rejects.toThrow("invalid agent list");
     expect(requests.map((r) => r.path)).toEqual(["/agents"]);
   });
@@ -721,44 +705,33 @@ describe("the agent is told how to work in a tree", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test("a root's instructions say its parent is the user, and say what matters", () => {
-    const text = instructions(root);
-    expect(text).toMatch(/Your parent is the user\./);
-    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
-    expect(text).toMatch(/send or report something, reply with it/);
-    expect(text).toMatch(/no sender line/);
-    expect(text).toMatch(/message_sub_agent/);
-    expect(text).toMatch(/call spawn_agent, then give its returned ID and the task to message_sub_agent/);
-    expect(text).toMatch(/call wait/);
-    expect(text).toMatch(/leave the work alone/);
-    expect(text).toMatch(/If a sub-agent tells you it has stopped and you still need its work, start it again with start_agent, or delete it with delete_agent/);
-    expect(text).toMatch(/Never acknowledge/);
-    expect(text).not.toMatch(/urgent/i);
-    expect(text).toMatch(/Your reply goes to the user, and it's the only way to answer/);
-    expect(text).toMatch(/end your turn when you have something for the user/);
-    expect(text).toMatch(/Ending your turn doesn't stop what you started/);
-    expect(text).toMatch(/the answer to a question the user asked, as soon as you have it, even while other work runs/);
-    expect(text).toMatch(/can't go on until a command or sub-agent you started reports, call wait\./);
-    expect(text).toMatch(/If more is coming after your reply, from work that's still running, say so/);
-    expect(text).toMatch(/Messages from "runtime" say what you started that's still outstanding\./);
-    expect(text).toMatch(/view_sub_agent instead of asking it\. Look only then, never as a way of waiting/);
+  test("every agent is told whom it works for, that the end of its turn is its reply, and when to end it", () => {
+    for (const [identity, whom] of [[root, "the user"], [lead, "your parent"], [child, "your parent"]] as const) {
+      const text = instructions(identity);
+      expect(text).toMatch(identity.parent === "owner" ? /You work for the user\./ : /Another agent, your parent, started you, and you work for it\./);
+      expect(text).toContain(`the text you end your turn with is your reply to ${whom}, the only thing of yours they see.`);
+      expect(text).toContain("the result, the answer to something they asked while you work, or a question only they can answer.");
+    }
   });
 
-  test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
-    for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn when you have something for/);
-    expect(instructions(child)).not.toMatch(/job-<n>/);
-    const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });
-    expect(working).toMatch(/A command's result comes from its job, "job-<n>"\./);
-    expect(working).toContain("Each agent's workspace is private. Pass file contents in messages.");
-    expect(instructions(child)).not.toContain("workspace is private");
-    expect(working).toContain("While a job runs in the background, carry on with other work");
+  test("only an agent that can start work hears that it goes on after the turn, and of wait", () => {
+    const working = { ...child, grant: { spawn: false, workspace: true, internet: false } };
+    for (const identity of [root, lead, working]) expect(instructions(identity)).toContain("What you started keeps running after your turn ends, and wakes you when it reports. If you have nothing for them until it does, call wait instead.");
+    expect(instructions(child)).not.toMatch(/wait/);
   });
 
-  test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {
-    const text = instructions(child);
-    expect(text).toMatch(/Your parent is the agent that started you\./);
-    expect(text).toMatch(/Your reply goes to your parent/);
-    expect(text).not.toMatch(/message_sub_agent|view_sub_agent|wait/);
+  // Without the line about asking first, luna had the sub-agent write
+  // placeholders (question, evals/2026-12-25T0322-26b8bf:40). Without the one
+  // about acknowledging, a parent's thanks woke a sub-agent whose answer woke
+  // the parent (relay, evals/2026-12-25T0408-35473b).
+  test("only an agent with spawn hears of sub-agents: what they know, and when to ask before handing work out", () => {
+    expect(instructions(root)).toContain("knows only what you tell it. Every message wakes it and gets a reply, so send one only for its work, never to acknowledge or to say you're waiting.");
+    expect(instructions(root)).toContain("If the work needs something only the user can tell you, ask for it before you hand the work out, by ending your turn with the question.");
+    expect(instructions(lead)).toContain("something only your parent can tell you");
+    // Said in view_sub_agent's description alone, luna guessed or asked the
+    // sub-agent in 6 of 30 runs (progress, evals/2026-12-25T0540-eebf41).
+    expect(instructions(root)).toContain("To see how it's going, look at its conversation with view_sub_agent instead of asking it.");
+    expect(instructions(child)).not.toMatch(/sub-agent/i);
   });
 
   // publish_ui's description says what the agent needs (see ui.ts), so a
@@ -771,15 +744,16 @@ describe("the agent is told how to work in a tree", () => {
 });
 
 describe("a start asks the runtime about sub-agents that owe a reply", () => {
-  test("subAgentTarget names the sub-agent a send, start, stop or delete acts on, and nothing else", () => {
+  beforeEach(() => (listed = undefined));
+
+  test("subAgentTarget names the sub-agent a send, stop or delete acts on, and nothing else", () => {
     const call = (name: string, input: Json) => ({ type: "tool_call" as const, id: "c", name, input });
     expect(subAgentTarget(call("message_sub_agent", { to: "a1", text: "x" }))).toBe("a1");
-    expect(subAgentTarget(call("start_agent", { id: "a2" }))).toBe("a2");
     expect(subAgentTarget(call("stop_agent", { id: "a3" }))).toBe("a3");
     expect(subAgentTarget(call("delete_agent", { id: "a4" }))).toBe("a4");
     expect(subAgentTarget(call("view_sub_agent", { id: "a5" }))).toBeUndefined();
     expect(subAgentTarget(call("message_sub_agent", { to: 4 }))).toBeUndefined();
-    expect(subAgentTarget(call("start_agent", null))).toBeUndefined();
+    expect(subAgentTarget(call("stop_agent", null))).toBeUndefined();
     expect(subAgentTarget({ type: "message", role: "assistant", text: "a1" })).toBeUndefined();
   });
 
@@ -787,9 +761,9 @@ describe("a start asks the runtime about sub-agents that owe a reply", () => {
     answer = () => ({
       status: 200,
       body: [
-        subAgentOf(root.id)("a0a0a0a0a0a0").body,
-        { ...subAgentOf(root.id)("b1b1b1b1b1b1").body, state: "stopped" },
-        subAgentOf(root.id)("d1d1d1d1d1d1").body,
+        subAgentOf(root.id, "a0a0a0a0a0a0"),
+        { ...subAgentOf(root.id, "b1b1b1b1b1b1"), name: null, state: "stopped" },
+        subAgentOf(root.id, "d1d1d1d1d1d1"),
       ],
     });
     expect(await unreachable(client)(["a0a0a0a0a0a0", "b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
@@ -800,7 +774,7 @@ describe("a start asks the runtime about sub-agents that owe a reply", () => {
   });
 
   test("a stopped sub-agent's notice carries its name, and a deleted one's only its ID", async () => {
-    answer = () => ({ status: 200, body: [{ ...subAgentOf(root.id)("b1b1b1b1b1b1").body, name: "Writer", state: "stopped" }] });
+    answer = () => ({ status: 200, body: [{ ...subAgentOf(root.id, "b1b1b1b1b1b1"), name: "Writer", state: "stopped" }] });
     expect(await unreachable(client)(["b1b1b1b1b1b1", "c1c1c1c1c1c1"])).toEqual([
       { from: "b1b1b1b1b1b1", fromName: "Writer", text: STILL_STOPPED },
       { from: "c1c1c1c1c1c1", text: GONE },
@@ -817,7 +791,7 @@ describe("a start asks the runtime about sub-agents that owe a reply", () => {
     const check = unreachable(client);
     answer = () => ({ status, body: { error: "no agent list available" } });
     await expect(check([id])).rejects.toMatchObject({ status });
-    answer = () => ({ status: 200, body: [subAgentOf(root.id)(id).body] });
+    answer = () => ({ status: 200, body: [subAgentOf(root.id, id)] });
     expect(await check([id])).toEqual([]);
   });
 
@@ -825,7 +799,7 @@ describe("a start asks the runtime about sub-agents that owe a reply", () => {
     { error: "no agent list available" },
     [null],
     [{ id: "a0a0a0a0a0a0", state: "unknown" }],
-    [subAgentOf(root.id)("a0a0a0a0a0a0").body, subAgentOf(root.id)("a0a0a0a0a0a0").body],
+    [subAgentOf(root.id, "a0a0a0a0a0a0"), subAgentOf(root.id, "a0a0a0a0a0a0")],
   ].map((body) => ({ body })))("rejects an invalid snapshot: $body", async ({ body }) => {
     answer = () => ({ status: 200, body });
     await expect(unreachable(client)(["b1b1b1b1b1b1"])).rejects.toThrow(/invalid agent list/);

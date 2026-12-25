@@ -1122,7 +1122,7 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     a.accept(plain("`sleep 30` exited with code 0.", job));
     await a.idle();
     expect(store.load().slice(4, 6)).toEqual([
-      result("w1", "Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool."),
+      result("w1", "Every sub-agent and job you started has reported back. Their messages follow."),
       user("`sleep 30` exited with code 0.", job),
     ]);
   });
@@ -1515,11 +1515,11 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.inbox()).toEqual([]);
   });
 
-  test.each(["message_sub_agent", "start_agent"].flatMap((name) => [
-    { name, when: "before", stillWaking: true },
-    { name, when: "before", stillWaking: false },
-    { name, when: "during", stillWaking: false },
-  ]))("$name saved $when a periodic lookup keeps the debt (still waking: $stillWaking)", async ({ name, when, stillWaking }) => {
+  test.each([
+    { when: "before", stillWaking: true },
+    { when: "before", stillWaking: false },
+    { when: "during", stillWaking: false },
+  ])("a message to a sub-agent saved $when a periodic lookup keeps the debt (still waking: $stillWaking)", async ({ when, stillWaking }) => {
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
     store.save([user("go"), assistant("delegated")]);
@@ -1531,8 +1531,8 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     const lookup = deferred<typeof stopped[]>();
     const waking = deferred();
     const woken = deferred();
-    const wake = tool(name, async () => {
-      if (name === "message_sub_agent") store.owe(stopped.from);
+    const wake = tool("message_sub_agent", async () => {
+      store.owe(stopped.from);
       waking.resolve();
       await woken.promise;
       return "done";
@@ -1553,14 +1553,13 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     a.accept(plain("give it another task"));
     const first = await model.called(1);
     const startWake = async () => {
-      const input: Json = name === "message_sub_agent" ? { to: stopped.from, text: "new work" } : { id: stopped.from };
-      first.answer([call("s1", name, input), waitCall("w1")]);
+      first.answer([call("s1", wake.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
       await waking.promise;
     };
     if (when === "before") await startWake();
     await vi.advanceTimersByTimeAsync(10);
     if (when === "during") {
-      if (name === "message_sub_agent") a.accept(plain("", stopped.from));
+      a.accept(plain("", stopped.from));
       await startWake();
     }
     if (stillWaking) {

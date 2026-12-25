@@ -181,6 +181,8 @@ test("a tool call's input is put in a few words by tool", () => {
   expect(summarize("spawn_agent", { grant: { spawn: true, workspace: true, internet: true } })).toBe("workspace, internet, spawn");
   expect(summarize("spawn_agent", { grant: { workspace: true, internet: true } })).toBe("workspace, internet");
   expect(summarize("spawn_agent", { grant: { spawn: false } })).toBe("");
+  expect(summarize("spawn_agent", { name: "Writer", task: "Write a haiku.", grant: { spawn: false } })).toBe("Write a haiku.");
+  expect(summarize("spawn_agent", { name: "Tester", task: "Run npm test.", grant: { spawn: false, workspace: true } })).toBe("workspace: Run npm test.");
   expect(summarize("message_sub_agent", { to: "6581f5a12f0d", text: "time formatDate" })).toBe("6581f5a12f0d time formatDate");
   expect(summarize("run_command", { command: "npm test", timeout: 30 })).toBe("npm test");
   expect(summarize("read_file", { path: "README.md" })).toBe("README.md");
