@@ -2,8 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { Item } from "./model/port.ts";
 
 // A message accepted into the inbox and not yet delivered. working is set
-// on a sub-agent's reply when it still has work outstanding, so its sender
-// stays outstanding.
+// on a sub-agent's reply when it still has work to do, so its sender stays
+// outstanding: something it started, or a message it hadn't read.
 export interface Inbound {
   from: string;
   // The sending agent's name, when it has one.
@@ -64,10 +64,11 @@ export interface Store {
   save(items: readonly Item[]): void;
   // Saves a response with no tool calls, which ends the turn, in one
   // transaction with what ending a turn changes: reply goes into the outbox,
-  // marked working while anything is outstanding, unless it's empty, no reply
-  // was owed and the parent doesn't think the agent is still working; the
-  // owed reply is cleared, and empty messages are dropped. A root has no
-  // outbox and gives no reply.
+  // unless it's empty, no reply was owed and the parent doesn't think the
+  // agent is still working. It's marked working while anything is outstanding
+  // or a message waits unread, so a parent whose message crossed the reply
+  // still waits for its answer. The owed reply is cleared, and empty messages
+  // are dropped. A root has no outbox and gives no reply.
   endTurn(items: readonly Item[], reply?: string): void;
   // Saves a message to the inbox, and with it wake, the ID of the hold it
   // ends. A message marked working never clears its sender's row. Otherwise
@@ -79,17 +80,16 @@ export interface Store {
   // The inbox, in arrival order.
   inbox(): Inbound[];
   // When the inbox holds a non-empty message, moves every inbox message into
-  // the conversation, in arrival order, then, when
-  // anything is still outstanding, the message from "runtime" that status
-  // renders from what's outstanding and the messages delivered, all in one
-  // transaction. Returns how many
-  // items it saved. Otherwise empty messages stay until a wait shows them or
-  // they're dropped. A message from parent records a reply owed, in the same
+  // the conversation, in arrival order, then the message from "runtime" that
+  // status renders from what's still outstanding and the messages delivered,
+  // unless it's empty, all in one transaction. Returns how many items it
+  // saved. Otherwise empty messages stay until a wait shows them or they're
+  // dropped. A message from parent records a reply owed, in the same
   // transaction.
   deliver(parent: string | undefined, status: (owed: Owed[], messages: Inbound[]) => string): number;
   // Answers the wait call callId, then delivers every inbox message, empty
-  // ones too, in arrival order, then, when anything is still outstanding, the
-  // message from "runtime" that status renders, all in one transaction. The
+  // ones too, in arrival order, then the message from "runtime" that status
+  // renders, unless it's empty, all in one transaction. The
   // call's result is rendered from the messages and what's outstanding after
   // them. A message from parent records a reply owed, in the same transaction.
   answerWait(
@@ -114,7 +114,8 @@ export interface Store {
   // Deletes an outbox entry once the parent has it, or can never have it.
   sent(seq: number): void;
   // Records that id is outstanding, with label, and returns false if it
-  // already was.
+  // already was. A reply from id that waits in the inbox came before what it's
+  // now asked for, so it's marked working and doesn't end this debt.
   owe(id: string, label?: string): boolean;
   // Records a new job running command, numbered from 1 for this agent and
   // never reused, as outstanding, and returns its ID, job-<n>.
@@ -192,6 +193,7 @@ export function openStore(path: string): Store {
   const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
   const selectFrom = db.prepare("SELECT text FROM inbox WHERE sender = ? ORDER BY seq");
   const deleteFrom = db.prepare("DELETE FROM inbox WHERE sender = ?");
+  const keepWorking = db.prepare("UPDATE inbox SET working = 1 WHERE sender = ? AND text <> '' AND working = 0");
   const nextJob = db.prepare("INSERT INTO jobs (one, last) VALUES (1, 1) ON CONFLICT (one) DO UPDATE SET last = last + 1 RETURNING last");
   const setReplyOwed = db.prepare("INSERT OR IGNORE INTO reply_owed (one) VALUES (1)");
   const clearReplyOwed = db.prepare("DELETE FROM reply_owed");
@@ -241,6 +243,13 @@ export function openStore(path: string): Store {
     return call;
   };
   const saveItem = (item: Item) => insert.run(JSON.stringify(item));
+  // Saves a message from "runtime" unless it's empty, and returns how many
+  // items it saved.
+  const saveStatus = (text: string): number => {
+    if (text === "") return 0;
+    saveItem({ type: "message", role: "user", from: "runtime", text });
+    return 1;
+  };
   // A delivered message as the conversation keeps it, with its sender's name
   // when it has one.
   const received = ({ from, fromName, text }: Inbound): Item => (fromName === undefined ? { type: "message", role: "user", from, text } : { type: "message", role: "user", from, fromName, text });
@@ -261,7 +270,7 @@ export function openStore(path: string): Store {
     endTurn(items, reply) {
       transaction(() => {
         items.forEach(saveItem);
-        const working = owed().length > 0;
+        const working = owed().length > 0 || inbox().some((m) => m.text !== "");
         // An empty reply still goes when one is owed, or to tell a parent
         // that was told this agent is working that it no longer is.
         const due = selectReplyOwed.get() !== undefined || (!working && selectReported.get() !== undefined);
@@ -288,10 +297,7 @@ export function openStore(path: string): Store {
         }
         owing(messages, parent);
         clearInbox.run();
-        const outstanding = owed();
-        if (outstanding.length === 0) return messages.length;
-        saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
-        return messages.length + 1;
+        return messages.length + saveStatus(status(owed(), messages));
       });
     },
     answerWait(callId, parent, render, status) {
@@ -303,7 +309,7 @@ export function openStore(path: string): Store {
         for (const message of messages) saveItem(received(message));
         owing(messages, parent);
         clearInbox.run();
-        if (messages.length > 0 && outstanding.length > 0) saveItem({ type: "message", role: "user", from: "runtime", text: status(outstanding, messages) });
+        if (messages.length > 0) saveStatus(status(outstanding, messages));
       });
     },
     dropEmpty: () =>
@@ -322,7 +328,12 @@ export function openStore(path: string): Store {
         return o;
       }),
     sent: (seq) => void deleteOutbox.run(seq),
-    owe: (id, label) => insertOwed.run(id, label ?? null).changes > 0,
+    owe(id, label) {
+      return transaction(() => {
+        const answered = keepWorking.run(id).changes > 0;
+        return insertOwed.run(id, label ?? null).changes > 0 || answered;
+      });
+    },
     startJob(command) {
       return transaction(() => {
         const id = `job-${(nextJob.get() as { last: number }).last}`;

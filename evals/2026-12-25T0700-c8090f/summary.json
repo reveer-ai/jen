@@ -1,0 +1,506 @@
+{
+ "id": "c8090f",
+ "command": "npm run eval -- --tasks progress,relay,exchange,nested,followup,question,delegation,crew --runs 30 --build refs/jen53/strip --against refs/jen53/look --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T07:00:58.262Z",
+ "ended": "2026-12-25T07:24:57.571Z",
+ "partial": true,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/strip",
+    "tree": "2ec2c6b022d16078d047ce9ad72cff6786212d7d",
+    "commit": "5f1e41e849388a1580d8a043e1593b61b81de37d",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/look",
+    "tree": "a29cf484d53d396c841a409cbd8d8e5972fce989",
+    "commit": "ee1e08db3f66e126e25943398903c5a161619d71",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "progress",
+   "hash": "840c18d3ba521b9f"
+  },
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "followup",
+   "hash": "1b7737df6126bd02"
+  },
+  {
+   "name": "question",
+   "hash": "5999a166b70c2e08"
+  },
+  {
+   "name": "delegation",
+   "hash": "87e0b132a3cc1b83"
+  },
+  {
+   "name": "crew",
+   "hash": "52b1e86ef1e732ed"
+  }
+ ],
+ "results": [
+  {
+   "task": "progress",
+   "side": "a",
+   "runs": 16,
+   "passes": 14,
+   "errored": 0,
+   "interval": [
+    0.639771727342413,
+    0.9650225122567595
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 99060.5,
+    "calls": 8,
+    "tokens": 16405
+   }
+  },
+  {
+   "task": "progress",
+   "side": "b",
+   "runs": 16,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.7167126242970107,
+    0.9888806552353576
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 98014,
+    "calls": 8,
+    "tokens": 16837.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 17,
+   "passes": 13,
+   "errored": 0,
+   "interval": [
+    0.5273820188043501,
+    0.9044495567791988
+   ],
+   "faults": {
+    "replies": 4,
+    "tool_error": 2,
+    "check": 1
+   },
+   "median": {
+    "durationMs": 20537,
+    "calls": 14,
+    "tokens": 13507
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 17,
+   "passes": 14,
+   "errored": 0,
+   "interval": [
+    0.5897054143116588,
+    0.9380887336237901
+   ],
+   "faults": {
+    "replies": 1,
+    "tool_error": 2
+   },
+   "median": {
+    "durationMs": 20798,
+    "calls": 14,
+    "tokens": 14568
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 17,
+   "passes": 13,
+   "errored": 0,
+   "interval": [
+    0.5273820188043501,
+    0.9044495567791988
+   ],
+   "faults": {
+    "check": 4
+   },
+   "median": {
+    "durationMs": 17318,
+    "calls": 17,
+    "tokens": 33900
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 17,
+   "passes": 14,
+   "errored": 0,
+   "interval": [
+    0.5897054143116588,
+    0.9380887336237901
+   ],
+   "faults": {
+    "check": 3
+   },
+   "median": {
+    "durationMs": 15962,
+    "calls": 17,
+    "tokens": 36301
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 17,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.6566364940511412,
+    0.9671202262362074
+   ],
+   "faults": {
+    "tool_error": 2
+   },
+   "median": {
+    "durationMs": 15758,
+    "calls": 10,
+    "tokens": 8175
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 17,
+   "passes": 17,
+   "errored": 0,
+   "interval": [
+    0.8156818649911483,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 13656,
+    "calls": 10,
+    "tokens": 8918
+   }
+  },
+  {
+   "task": "followup",
+   "side": "a",
+   "runs": 16,
+   "passes": 12,
+   "errored": 0,
+   "interval": [
+    0.5050168346449122,
+    0.8981793250878696
+   ],
+   "faults": {
+    "replies": 4
+   },
+   "median": {
+    "durationMs": 45606.5,
+    "calls": 8,
+    "tokens": 6196
+   }
+  },
+  {
+   "task": "followup",
+   "side": "b",
+   "runs": 17,
+   "passes": 17,
+   "errored": 0,
+   "interval": [
+    0.8156818649911483,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 42593,
+    "calls": 8,
+    "tokens": 6745
+   }
+  },
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 17,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.6566364940511412,
+    0.9671202262362074
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 9646,
+    "calls": 5,
+    "tokens": 3488
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 17,
+   "passes": 16,
+   "errored": 0,
+   "interval": [
+    0.7301796936242461,
+    0.9895395990150025
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 8854,
+    "calls": 5,
+    "tokens": 3752
+   }
+  },
+  {
+   "task": "delegation",
+   "side": "a",
+   "runs": 17,
+   "passes": 17,
+   "errored": 0,
+   "interval": [
+    0.8156818649911483,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 5585,
+    "calls": 4,
+    "tokens": 2705
+   }
+  },
+  {
+   "task": "delegation",
+   "side": "b",
+   "runs": 17,
+   "passes": 17,
+   "errored": 0,
+   "interval": [
+    0.8156818649911483,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 4299,
+    "calls": 4,
+    "tokens": 2922
+   }
+  },
+  {
+   "task": "crew",
+   "side": "a",
+   "runs": 16,
+   "passes": 16,
+   "errored": 0,
+   "interval": [
+    0.8063923194655637,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 28935,
+    "calls": 11,
+    "tokens": 21765
+   }
+  },
+  {
+   "task": "crew",
+   "side": "b",
+   "runs": 16,
+   "passes": 16,
+   "errored": 0,
+   "interval": [
+    0.8063923194655637,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 29496,
+    "calls": 11,
+    "tokens": 22693
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "progress",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 341
+   },
+   "duration": {
+    "p": 0.18350676188254952,
+    "direction": "unclear",
+    "ratio": 1.0106770461362662
+   },
+   "tokens": {
+    "p": 0.8091253484413291,
+    "direction": "unclear",
+    "ratio": 0.9743132887899035
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 741
+   },
+   "duration": {
+    "p": 0.51772437168084,
+    "direction": "unclear",
+    "ratio": 0.9874507164150399
+   },
+   "tokens": {
+    "p": 0.0314225799415293,
+    "direction": "lower",
+    "ratio": 0.9271691378363537
+   }
+  },
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 741
+   },
+   "duration": {
+    "p": 0.9187959397879905,
+    "direction": "unclear",
+    "ratio": 1.0849517604310237
+   },
+   "tokens": {
+    "p": 0.07885671216628828,
+    "direction": "unclear",
+    "ratio": 0.9338585713892179
+   }
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 0.48484848484847876,
+    "verdict": "unclear",
+    "runsPerSide": 62
+   },
+   "duration": {
+    "p": 0.13855727539372178,
+    "direction": "unclear",
+    "ratio": 1.153925014645577
+   },
+   "tokens": {
+    "p": 0.013070768212127923,
+    "direction": "lower",
+    "ratio": 0.9166853554608657
+   }
+  },
+  {
+   "task": "followup",
+   "passes": {
+    "p": 0.044477028347996446,
+    "verdict": "worse"
+   },
+   "duration": {
+    "p": 0.1180834391159619,
+    "direction": "unclear",
+    "ratio": 1.0707510623811425
+   },
+   "tokens": {
+    "p": 0.17918046687414127,
+    "direction": "unclear",
+    "ratio": 0.9186063750926612
+   }
+  },
+  {
+   "task": "question",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 364
+   },
+   "duration": {
+    "p": 0.3752808757940318,
+    "direction": "unclear",
+    "ratio": 1.0894510955500338
+   },
+   "tokens": {
+    "p": 0.01313367740995003,
+    "direction": "lower",
+    "ratio": 0.929637526652452
+   }
+  },
+  {
+   "task": "delegation",
+   "passes": {
+    "p": 0.9999999999999858,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.037589523565805374,
+    "direction": "higher",
+    "ratio": 1.2991393347290068
+   },
+   "tokens": {
+    "p": 7.040340007555665e-7,
+    "direction": "lower",
+    "ratio": 0.9257357973990418
+   }
+  },
+  {
+   "task": "crew",
+   "passes": {
+    "p": 0.9999999999999929,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.05134155516203082,
+    "direction": "unclear",
+    "ratio": 0.9809804719283971
+   },
+   "tokens": {
+    "p": 0.00017655901729949985,
+    "direction": "lower",
+    "ratio": 0.9591063323491825
+   }
+  }
+ ],
+ "chanceFlags": 0.4,
+ "errors": []
+}

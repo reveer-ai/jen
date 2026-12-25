@@ -1,0 +1,101 @@
+{
+ "id": "1cbeff",
+ "command": "npm run eval -- --tasks exchange --runs 100 --build refs/jen53/pass2 --against HEAD --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T15:02:49.601Z",
+ "ended": "2026-12-25T15:17:53.778Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/pass2",
+    "tree": "eb6ce684ed2235ab3029360727feb8e4217f7c83",
+    "commit": "c33f245b4849795f3bbcd512749dd1eac6f15fd5",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "HEAD",
+    "tree": "af74d19bb86ff8287017ab31a1358323b7dbdd02",
+    "commit": "ccb6550e1228508f4369d9e57a90702ee81f7035",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 100,
+   "passes": 94,
+   "errored": 0,
+   "interval": [
+    0.8752318455410406,
+    0.9722138760368118
+   ],
+   "faults": {
+    "replies": 1,
+    "tool_error": 2,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 17398,
+    "calls": 16,
+    "tokens": 31584.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 100,
+   "passes": 89,
+   "errored": 0,
+   "interval": [
+    0.8136870349691969,
+    0.9374580364293543
+   ],
+   "faults": {
+    "replies": 2,
+    "check": 10
+   },
+   "median": {
+    "durationMs": 18331.5,
+    "calls": 16,
+    "tokens": 30558
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.3106091944004753,
+    "verdict": "unclear",
+    "runsPerSide": 488
+   },
+   "duration": {
+    "p": 0.01078229730796564,
+    "direction": "lower",
+    "ratio": 0.9490767258544036
+   },
+   "tokens": {
+    "p": 0.1459969197073805,
+    "direction": "unclear",
+    "ratio": 1.033591858105897
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

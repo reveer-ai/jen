@@ -38,15 +38,14 @@ export const MOVED = (job: string) => `This command is still running, as ${job},
 export const WAIT: ToolSpec = {
   name: "wait",
   description:
-    "Wait for the next messages to arrive. Call it when you can't go on until someone answers, usually a sub-agent you've sent work to or a job you started. Any message ends the wait: a reply, a job's result, a message from your parent, or one from the runtime. The messages follow its result. Call it again if you're still waiting on others.",
+    "Wait for the next message: a sub-agent's reply, a job's result, or anything else sent to you.",
   inputSchema: { type: "object", properties: {} },
 };
 
 export const INTERRUPTED = "Error: interrupted before its result was saved, so whether it took effect is unknown.";
 export const NOT_RUN_STOPPED = "Error: not run, because the agent was stopped first. Call it again if it's still wanted.";
 export const WAITED = "Error: you already waited in this batch.";
-export const STILL_WORKING = (ids: readonly string[]) => `Still working: ${ids.join(", ")}.`;
-export const ALL_REPLIED = "Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.";
+export const ALL_REPLIED = "Every sub-agent and job you started has reported back. Their messages follow.";
 // A wait's result when messages ended it and something is still outstanding.
 export const ARRIVED = "Messages arrived. They follow.";
 export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is outstanding.";
@@ -54,17 +53,13 @@ export const NOTHING_TO_WAIT_FOR = "Nothing to wait for: no sub-agent or job is 
 export const jobEnded = (command: string, reason: string) => `\`${command}\` ended without a result: ${reason}.`;
 export const LOST = "the agent was stopped or restarted while it ran";
 
-// The message from "runtime" that ends every delivery while anything is
-// outstanding: the running jobs with their commands, then the sub-agents
-// still working, leaving out a part that names nothing.
+// The message from "runtime" that ends every delivery while a job runs: the
+// running jobs with their commands. It's empty, and so not sent, otherwise.
 export function outstanding(owed: readonly Owed[], messages: readonly Inbound[]): string {
   const jobs = owed.filter(isJob);
-  const agents = owed.filter((o) => !isJob(o));
-  const parts: string[] = [];
-  if (jobs.length > 0) parts.push(`Still running: ${jobs.map((j) => `${j.id} (${j.label})`).join(", ")}.`);
-  if (agents.length > 0) parts.push(STILL_WORKING(agents.map((a) => a.id)));
-  if (jobs.length && messages.some((m) => m.text !== "" && m.from !== "runtime" && !/^job-\d+$/.test(m.from))) parts.push(answerNow(owed));
-  return parts.join(" ");
+  if (jobs.length === 0) return "";
+  const running = `Still running: ${jobs.map((j) => `${j.id} (${j.label})`).join(", ")}.`;
+  return messages.some((m) => m.text !== "" && m.from !== "runtime" && !/^job-\d+$/.test(m.from)) ? `${running} ${answerNow(owed)}` : running;
 }
 // A question needn't wait for a running command.
 export function answerNow(owed: readonly Owed[]): string {

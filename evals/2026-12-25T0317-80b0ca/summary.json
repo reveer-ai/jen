@@ -1,0 +1,160 @@
+{
+ "id": "80b0ca",
+ "command": "npm run eval -- --tasks cancel,redirect,progress,resume,crew,brief --runs 4 --parallel 12 --model openai/gpt-6-luna --build origin/main",
+ "started": "2026-12-25T03:17:22.181Z",
+ "ended": "2026-12-25T03:21:15.721Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "origin/main",
+    "tree": "47ff009f9692d58e42f0ccddb1ad2bb2dc63420a",
+    "commit": "64dc9c54617a6365a64773f9bad318849e982126",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "cancel",
+   "hash": "a929740567e26f37"
+  },
+  {
+   "name": "redirect",
+   "hash": "1e9b522d7f2915bd"
+  },
+  {
+   "name": "progress",
+   "hash": "8e82aab706a9e549"
+  },
+  {
+   "name": "resume",
+   "hash": "ab92754a9b8be078"
+  },
+  {
+   "name": "crew",
+   "hash": "52b1e86ef1e732ed"
+  },
+  {
+   "name": "brief",
+   "hash": "8e2daf456f23bf0e"
+  }
+ ],
+ "results": [
+  {
+   "task": "cancel",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 15356,
+    "calls": 7,
+    "tokens": 16526.5
+   }
+  },
+  {
+   "task": "redirect",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 104028,
+    "calls": 10,
+    "tokens": 23687.5
+   }
+  },
+  {
+   "task": "progress",
+   "side": "a",
+   "runs": 4,
+   "passes": 3,
+   "errored": 0,
+   "interval": [
+    0.30064184258240184,
+    0.9544127391902995
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 102829.5,
+    "calls": 9,
+    "tokens": 22373.5
+   }
+  },
+  {
+   "task": "resume",
+   "side": "a",
+   "runs": 4,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    0.4898908364545973
+   ],
+   "faults": {
+    "filler_reply": 4,
+    "check": 3
+   },
+   "median": {
+    "durationMs": 52467,
+    "calls": 13,
+    "tokens": 33342.5
+   }
+  },
+  {
+   "task": "crew",
+   "side": "a",
+   "runs": 4,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.5101091635454027,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 36919.5,
+    "calls": 12,
+    "tokens": 29568.5
+   }
+  },
+  {
+   "task": "brief",
+   "side": "a",
+   "runs": 4,
+   "passes": 2,
+   "errored": 0,
+   "interval": [
+    0.15003898915214947,
+    0.8499610108478506
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 41753.5,
+    "calls": 6,
+    "tokens": 7504.5
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

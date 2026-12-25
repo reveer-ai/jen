@@ -317,18 +317,11 @@ describe("the job tools' descriptions say how the workspace works", () => {
     expect(description).toMatch(/no network/);
     expect(description).toMatch(/no way to install anything/);
     expect(description).toMatch(/once it ends/);
-    expect(description).toMatch(/If a message arrives for you before the command ends/);
-    expect(description).toMatch(/Set background to true/);
+    expect(description).toMatch(/If a message arrives before the command ends, or you set background, it carries on as a job/);
     expect(description).toMatch(/at the same time/);
-    expect(description).toMatch(/&&/);
-    expect(description).toMatch(/10 minutes/);
-    expect(description).toMatch(/60 minutes/);
-    expect(description).toMatch(/detached with & and its output redirected/);
-    expect(description).toMatch(/about 8 KB/);
-    expect(description).toMatch(/saved to a file/);
-    expect(description).toMatch(/64 KB as sent/);
+    expect(description).toMatch(/detach a server with & and redirect its output/);
+    expect(description).toMatch(/past 8 KB is cut to its first 2 KB and last 6 KB, and names a file that holds all of it/);
     expect(description).toMatch(/write_file or edit_file/);
-    expect(description).toMatch(/stop_command/);
     expect(description).toMatch(/python3 with pip, curl, ssh/);
   });
 

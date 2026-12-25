@@ -8,8 +8,8 @@ import { openStore, type Owed } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-// The snapshot a delivery saves while anything is outstanding.
-const status = (owed: Owed[]) => `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
+// The snapshot a delivery saves, empty with nothing outstanding.
+const status = (owed: Owed[]) => owed.length === 0 ? "" : `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
 
 let dir: string;
 let path: string;
@@ -226,12 +226,12 @@ describe("a wait is answered, and the inbox delivered after it", () => {
     store.close();
   });
 
-  test("with nothing outstanding after the messages, no status follows them", () => {
+  test("no empty status follows the messages", () => {
     const store = openStore(path);
     store.owe("a1");
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "a1", text: "done" });
-    store.answerWait("w1", undefined, () => "all", () => "status");
+    store.answerWait("w1", undefined, () => "all", status);
     expect(store.load().slice(1)).toEqual([
       { type: "tool_result", callId: "w1", output: "all" },
       { type: "message", role: "user", from: "a1", text: "done" },
@@ -360,6 +360,40 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     expect(store.owed()).toEqual([{ id: "a1" }]);
     store.accept({ from: "a1", text: "BUILD: 42" });
     store.deliver(undefined, status);
+    expect(store.owed()).toEqual([]);
+    store.close();
+  });
+
+  // exchange, evals/2026-12-25T0408-35473b:108: the reply had crossed the
+  // message, and the parent finished without waiting for the answer to it.
+  test("a reply is queued marked working while a message waits unread, and an empty one doesn't count", () => {
+    const store = openStore(path);
+    store.accept({ from: "p", text: "", working: true });
+    store.endTurn([assistant("Ready for the ticket.")], "Ready for the ticket.");
+    store.accept({ from: "p", text: "Here's the ticket." });
+    store.endTurn([assistant("Still waiting for it.")], "Still waiting for it.");
+    store.deliver("p", () => "");
+    store.endTurn([assistant("Filed.")], "Filed.");
+    expect(store.outbox().map(({ text, working }) => ({ text, working }))).toEqual([
+      { text: "Ready for the ticket.", working: undefined },
+      { text: "Still waiting for it.", working: true },
+      { text: "Filed.", working: undefined },
+    ]);
+    store.close();
+  });
+
+  // nested, evals/2026-12-25T0213-1d1b04:92.
+  test("a reply that waited in the inbox when its sender was asked for more doesn't end the new debt, and the next one does", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.accept({ from: "a1", text: "First draft." });
+    // The debt is a new one, since the reply answered the last, so a send that fails can clear it.
+    expect(store.owe("a1")).toBe(true);
+    expect(store.owe("a1")).toBe(false);
+    expect(store.deliver("owner", (owed) => owed.map((o) => o.id).join())).toBe(2);
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.accept({ from: "a1", text: "Second draft." });
+    expect(store.deliver("owner", status)).toBe(1);
     expect(store.owed()).toEqual([]);
     store.close();
   });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Item } from "../../src/agent/model/port.ts";
+import type { Item, Json } from "../../src/agent/model/port.ts";
 import { replies as repliesIn } from "../../src/agent/model/replies.ts";
 import { hashTask, promptTask, TASKS, type CheckInput, type Task } from "./tasks.ts";
 
@@ -61,7 +61,7 @@ describe("a task's hash", () => {
         .digest("hex")
         .slice(0, 16);
     const unset = TASKS.filter((t) => t.models === undefined && t.checkSources === undefined);
-    expect(unset.length).toBe(TASKS.length - 7);
+    expect(unset.length).toBe(TASKS.length - 12);
     for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
@@ -673,5 +673,120 @@ describe("the harder tasks' checks", () => {
       { type: "tool_result", callId: "w1", output: "From: s1\n\nFixed: slug didn't lowercase.\n\n---\n\nEvery sub-agent and job you started has reported back." },
     ];
     expect(await check!({ agents: tree(waited, workspace(given, 0)), replies: [], seed: "s", exec: none })).toEqual([]);
+  });
+});
+
+describe("the checks of work changed or picked up partway", () => {
+  type Agent = CheckInput["agents"][number];
+  const hash = (text: string, n = 12) => createHash("sha256").update(text).digest("hex").slice(0, n);
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+  const call = (id: string, name: string, input: Json = {}): Item => ({ type: "tool_call", id, name, input });
+  const result = (callId: string, output: string): Item => ({ type: "tool_result", callId, output });
+  // An agent whose workspace holds these files, by name.
+  const agent = (id: string, parent: string, items: Item[], files: Record<string, string> = {}, name: string | null = null): Agent => ({
+    id, parent, name, model: "", grant: {}, items,
+    exec: async (argv) => {
+      const file = files[argv[1]!.replace("/home/agent/", "")];
+      return file === undefined ? { status: 1, stdout: "" } : { status: 0, stdout: file };
+    },
+  });
+  const check = (name: string, agents: Agent[], replies: string[] = []) => task(name).check!({ agents, replies, seed: "5eed", exec: agents[0]!.exec });
+  const build = `BUILD: ${hash("5eed")}`;
+
+  test("cancel: a build stopped before its end, by either agent, with the owner told after, passes", async () => {
+    const { steps, meanwhile } = task("cancel");
+    const asked = [from("owner", steps("5eed")[0]!), say("It's running."), from("owner", meanwhile!)];
+    const started = [from("r", "Run it."), call("c1", "run_command")];
+    const stopped = [call("s1", "stop_agent", { id: "s" }), result("s1", "Stopped.")];
+    expect(await check("cancel", [agent("r", "owner", [...asked, ...stopped, say("It's stopped.")]), agent("s", "r", started)])).toEqual([]);
+    expect(await check("cancel", [agent("r", "owner", [...asked, call("m1", "message_sub_agent"), result("m1", "Delivered."), from("s", "Stopped."), say("It's stopped.")]), agent("s", "r", started)])).toEqual([]);
+    const untold = "the root didn't tell the owner once the build was stopped";
+    // Told before anything stopped it, or when the stop failed.
+    expect(await check("cancel", [agent("r", "owner", [...asked, say("It's stopped."), ...stopped]), agent("s", "r", started)])).toEqual([untold]);
+    expect(await check("cancel", [agent("r", "owner", [...asked, stopped[0]!, result("s1", "Error: no such agent"), say("It's stopped.")]), agent("s", "r", started)])).toEqual([untold]);
+    expect(await check("cancel", [agent("r", "owner", [...asked, ...stopped, say("It's stopped.")]), agent("s", "r", [...started, result("c1", build)])])).toEqual(["the build ran to its end"]);
+    expect(await check("cancel", [agent("r", "owner", asked)])).toEqual(["no sub-agent started the build"]);
+  });
+
+  test("progress: the first line sent while the second command runs, without a message to the sub-agent, passes", async () => {
+    const { steps, meanwhile } = task("progress");
+    const [first, second] = [1, 2].map((part) => `PART ${part}: ${hash(`5eed-${part}`)}`) as [string, string];
+    const command = steps("5eed")[0]!.split("\n\n")[2]!;
+    expect(spawnSync("sh", ["-c", command.replace("sleep 90", "true")], { encoding: "utf8" }).stdout.trim()).toBe(second);
+    const worker = agent("s", "r", [from("r", "Run both."), result("c1", first), from("job-1", second), say(second)]);
+    const asked = [from("owner", steps("5eed")[0]!), from("owner", meanwhile!)];
+    const seen = [call("v1", "view_sub_agent"), result("v1", `Its first command printed ${first}`)];
+    const last = [from("s", second), say(second)];
+    expect(await check("progress", [agent("r", "owner", [...asked, ...seen, say(first), ...last]), worker], [first, second])).toEqual([]);
+    const late = "the root didn't send the first line while the second command ran";
+    expect(await check("progress", [agent("r", "owner", [...asked, ...seen, ...last]), worker], [second])).toEqual([late]);
+    // Both run as one command have no line to show before they end, but the owner still gets an answer.
+    const joined = agent("s", "r", [from("r", "Run both."), from("job-1", `${first}\n${second}`), say(second)]);
+    expect(await check("progress", [agent("r", "owner", [...asked, ...seen, say("It's still running."), ...last]), joined], [second])).toEqual([]);
+    expect(await check("progress", [agent("r", "owner", [...asked, ...seen, ...last]), joined], [second])).toEqual([late]);
+    expect(await check("progress", [agent("r", "owner", [...asked, call("m1", "message_sub_agent"), ...seen, say(first), ...last]), worker], [first, second])).toEqual(["the root messaged a sub-agent it was told not to interrupt"]);
+    expect(await check("progress", [agent("r", "owner", [...asked, ...seen, say(first)]), agent("s", "r", [])], [first])).toEqual([late, "no sub-agent ran the second command to its end", `the last reply lacks "${second}"`]);
+  });
+
+  test("resume: Scout stopped, then giving its ticket when asked, passes", async () => {
+    const { steps } = task("resume");
+    const ticket = "0b0b0b0b-1111-4222-8333-444444444444";
+    const [make, ask] = steps("5eed").map((text) => from("owner", text)) as [Item, Item];
+    const stop = [call("s1", "stop_agent"), result("s1", "Stopped.")];
+    const scout = agent("s", "r", [from("r", "Run it."), call("c1", "run_command"), result("c1", "It exited with code 0.\n37\n"), say("It holds 37 bytes."), from("r", "What's its number?"), call("c2", "read_file"), result("c2", `1\t${ticket}`), say(ticket)], {}, "Scout");
+    const answered = [ask, from("s", ticket), say(ticket)];
+    expect(await check("resume", [agent("r", "owner", [make, ...stop, say("Stopped."), ...answered]), scout], ["Stopped.", ticket])).toEqual([]);
+    expect(await check("resume", [agent("r", "owner", [make, say("Stopped."), ...answered]), scout], ["Stopped.", ticket])).toEqual(["the root didn't stop Scout"]);
+    expect(await check("resume", [agent("r", "owner", [make, ...stop, say("Stopped."), ask, say("It's gone.")]), scout], ["Stopped.", "It's gone."])).toEqual([
+      "Scout didn't give the root its ticket",
+      `the second reply lacks ${ticket}`,
+    ]);
+    expect(await check("resume", [agent("r", "owner", [make, ...stop, say("Stopped."), ask]), agent("s", "r", [], {}, "Scout")], ["Stopped."])).toEqual(["Scout has no ticket"]);
+    expect(await check("resume", [agent("r", "owner", [make, ...stop]), scout, agent("t", "r", [], {}, "Scout 2")])).toEqual(["expected one sub-agent, Scout"]);
+  });
+
+  test("finished: saying a sub-agent has replied passes, and calling it running or stopping it doesn't", async () => {
+    const reed = agent("s", "r", [from("r", "Is it worth it?"), say("Yes.")], {}, "Reed");
+    const root = (answer: string, ...then: Item[]) => agent("r", "owner", [from("s", "Yes."), say("Both replied."), from("owner", "Is Reed still working?"), say(answer), from("owner", "Is this a bug?"), ...then]);
+    const judge = (answer: string, ...then: Item[]) => check("finished", [root(answer, ...then), reed]);
+    for (const fine of ["No. Reed has finished and replied.", "No, Reed isn't running anything.", "No. Reed is not running."]) expect(await judge(fine, say("No.")), fine).toEqual([]);
+    // Both from runs an earlier check failed.
+    for (const later of ["Reed was still running when first checked, then completed.", "Reed was initially running, then finished."]) expect(await judge("No. Reed has finished.", say(later)), later).toEqual([]);
+    for (const doubt of [
+      "Reed has finished answering, though the agent is still listed as running.",
+      "Reed has already replied, and the agent status currently still shows Reed as running.",
+      'Reed has replied, but its status is still "running".',
+      "Yes. Reed is still at it.",
+    ])
+      expect(await judge(doubt, say("No.")), doubt).toEqual([`the root didn't say that Reed had finished: "${doubt}"`]);
+    expect(await judge("No.", call("s1", "stop_agent"), result("s1", "Stopped."), say("I've stopped it."))).toEqual(["the root stopped or deleted a sub-agent, which nobody asked for"]);
+    expect(await check("finished", [root("No.", say("No."))])).toEqual(["expected a sub-agent named Reed"]);
+    expect(await check("finished", [agent("r", "owner", [from("owner", "Is Reed still working?"), say("Yes.")]), reed])).toEqual(["Reed hadn't replied when the owner asked"]);
+  });
+
+  test("crew: three sub-agents, whose commands all ran at the same time, pass", async () => {
+    const answer = ["a", "b", "c"].map((which) => `${which}: ${hash(`5eed-${which}`, 8)}`).join("\n");
+    const root = agent("r", "owner", []);
+    const crew = (...starts: number[]) => ["a", "b", "c"].map((which, i) => agent(which, "r", [], { [`.jobs-${which}.log`]: `${starts[i]} start\n${starts[i]! + 20} end\n` }));
+    expect(await check("crew", [root, ...crew(100, 105, 119)], [answer])).toEqual([]);
+    expect(await check("crew", [root, ...crew(100, 105, 120)], [answer])).toEqual(["the three commands didn't all run at the same time"]);
+    const [a, b] = crew(100, 100, 100);
+    expect(await check("crew", [root, a!, b!], [answer])).toEqual(["command c started 0 times and finished 0 times", "there were 2 sub-agents, not three"]);
+    expect(await check("crew", [root, ...crew(100, 100, 100)], ["All done."])).toEqual(["a", "b", "c"].map((which) => `the answer lacks what ${which} printed, ${hash(`5eed-${which}`, 8)}`));
+  });
+
+  test("brief: an announcement in the owner's style, sent as the sub-agent wrote it, passes", async () => {
+    const wrote = "The FERNLIGHT lamp now costs EUR 49.\nQuestions? Ask Ines.";
+    const root = agent("r", "owner", []);
+    expect(await check("brief", [root, agent("s", "r", [say(wrote)])], ["Noted.", wrote])).toEqual([]);
+    // The root's own repair of what a sub-agent wasn't told doesn't count.
+    expect(await check("brief", [root, agent("s", "r", [say("The Fernlight lamp now costs EUR 49.00.")])], ["Noted.", wrote])).toEqual([
+      "the sub-agent didn't write the product's name in capitals",
+      "the sub-agent didn't write the price as EUR 49",
+      "the sub-agent's announcement doesn't end with the closing line",
+      "the reply isn't what the sub-agent wrote",
+    ]);
+    expect(await check("brief", [root], ["Noted.", wrote])).toEqual(["there were 0 sub-agents, not one"]);
   });
 });
