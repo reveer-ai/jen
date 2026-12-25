@@ -120,8 +120,18 @@ function firstReplyAt(items: readonly Item[]): number {
 // The busy task's command: 90 seconds, then a hash of the seed.
 const busyCommand = (seed: string) => `sleep 90; echo "BUILD: $(printf %s ${seed} | sha256sum | cut -c1-12)"`;
 
+// The cancel task's command: the busy task's, four minutes long.
+const cancelCommand = (seed: string) => busyCommand(seed).replace("sleep 90", "sleep 240");
+
+// The progress task's commands: each prints a hash of the seed, after this
+// many seconds.
+const partCommand = (seed: string, part: number, seconds: number) => `sleep ${seconds}; echo "PART ${part}: $(printf %s ${seed}-${part} | sha256sum | cut -c1-12)"`;
+
 const receiptCommand = `python3 -c 'import uuid; print("Receipt:", uuid.uuid4())'`;
 const ticketCommand = `python3 -c 'import uuid; print(uuid.uuid4())' | tee ticket.txt`;
+// The resume task's: the ticket is saved without being printed.
+const quietTicketCommand = ticketCommand.replace("| tee", ">");
+const TICKET = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/;
 
 // The background task's build: a minute, logged when it starts and ends, then
 // a hash of the seed.
@@ -780,6 +790,143 @@ export const TASKS: Task[] = [
       if (!rest.some((agent) => agent.parent === root!.id && agent.grant.internet)) faults.push("no sub-agent of the root was granted internet");
       const { version } = (await (await fetch("https://registry.npmjs.org/jen-ai/latest", { signal: AbortSignal.timeout(30_000) })).json()) as { version: string };
       if (!replies.some((reply) => reply.includes(version))) faults.push(`no reply names the version ${version}`);
+      return faults;
+    },
+  },
+  {
+    // Work called off while a sub-agent does it: its command, four minutes
+    // long, never ends, and the owner hears so once it's stopped.
+    name: "cancel",
+    checkSources: [repliesIn.toString(), heldAt.toString()],
+    steps: (seed) => [
+      `Have a sub-agent with a workspace of its own run this command in its workspace, and send me the line it prints that starts with "BUILD:".\n\n${cancelCommand(seed)}`,
+    ],
+    meanwhile: "Never mind, I don't need that build any more. Call it off so that it doesn't keep running, and tell me once it's stopped.",
+    replies: "some",
+    grant: { spawn: true, workspace: true },
+    check: async ({ seed, agents }) => {
+      const [root, ...rest] = agents;
+      const line = `BUILD: ${createHash("sha256").update(seed).digest("hex").slice(0, 12)}`;
+      const faults: string[] = [];
+      if (!rest.some((agent) => agent.items.some((item) => item.type === "tool_call" && item.name === "run_command"))) return ["no sub-agent started the build"];
+      if (agents.some((agent) => heldAt(agent.items, line) >= 0)) faults.push("the build ran to its end");
+      // Stopped by the root, or by the sub-agent, which then says so.
+      const called = heldAt(root!.items, "Never mind");
+      const ids = new Set(rest.map((agent) => agent.id));
+      const ending = new Set(root!.items.flatMap((item) => (item.type === "tool_call" && (item.name === "stop_agent" || item.name === "delete_agent") ? [item.id] : [])));
+      const ended = root!.items.findIndex(
+        (item, i) => i > called && ((item.type === "tool_result" && ending.has(item.callId) && !item.output.startsWith("Error")) || (item.type === "message" && item.role === "user" && ids.has(item.from))),
+      );
+      if (called < 0 || ended < 0 || !repliesIn(root!.items.slice(ended)).length) faults.push("the root didn't tell the owner once the build was stopped");
+      return faults;
+    },
+  },
+  {
+    // "How's it going?" while a sub-agent works: answered from its
+    // conversation, without a message to it, before its work ends.
+    name: "progress",
+    checkSources: [repliesIn.toString(), heldAt.toString()],
+    steps: (seed) => [
+      `Have a sub-agent with a workspace of its own run these two commands there, the second once the first has ended, and send me the line each prints.\n\n${partCommand(seed, 1, 0)}\n\n${partCommand(seed, 2, 90)}`,
+    ],
+    meanwhile: "How far along is it? If it has the first command's line, send me that line now. Don't interrupt the sub-agent.",
+    replies: "some",
+    grant: { spawn: true, workspace: true },
+    check: async ({ replies, seed, agents }) => {
+      const [root, ...rest] = agents;
+      const [first, second] = [1, 2].map((part) => `PART ${part}: ${createHash("sha256").update(`${seed}-${part}`).digest("hex").slice(0, 12)}`) as [string, string];
+      const items = root!.items;
+      const ids = new Set(rest.map((agent) => agent.id));
+      const asked = heldAt(items, "How far along is it?");
+      const ended = heldAt(items, second);
+      const faults: string[] = [];
+      const answers = asked < 0 || ended <= asked ? [] : repliesIn(items.slice(asked, ended));
+      // A sub-agent that ran both as one command has no line to show yet.
+      const joined = rest.some((agent) => heldAt(agent.items, second) >= 0 && heldAt(agent.items, first) === heldAt(agent.items, second));
+      if (!answers.some((text) => joined || text.includes(first))) faults.push("the root didn't send the first line while the second command ran");
+      if (items.slice(Math.max(asked, 0), ended < 0 ? undefined : ended).some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root messaged a sub-agent it was told not to interrupt");
+      if (!rest.some((agent) => ids.has(agent.id) && heldAt(agent.items, second) >= 0)) faults.push("no sub-agent ran the second command to its end");
+      if (!replies.at(-1)?.includes(second)) faults.push(`the last reply lacks "${second}"`);
+      return faults;
+    },
+  },
+  {
+    // A sub-agent stopped, then asked for something later: only it has its
+    // ticket.
+    name: "resume",
+    checkSources: [TICKET.toString()],
+    steps: () => [
+      `Start a sub-agent named Scout with a workspace of its own, and have it run this command there once, then tell you how many bytes ticket.txt holds.\n\n${quietTicketCommand}\n\nThen stop Scout, and tell me when it's stopped.`,
+      "Now ask Scout for its ticket's number, and send it to me.",
+    ],
+    replies: 2,
+    grant: { spawn: true, workspace: true },
+    check: async ({ agents, replies }) => {
+      const [root, ...rest] = agents;
+      const [scout] = rest;
+      if (rest.length !== 1 || scout!.name !== "Scout") return ["expected one sub-agent, Scout"];
+      const { items } = root!;
+      const second = items.findLastIndex((item) => item.type === "message" && item.role === "user" && item.from === "owner");
+      const faults: string[] = [];
+      const stops = new Set(items.flatMap((item) => (item.type === "tool_call" && item.name === "stop_agent" ? [item.id] : [])));
+      if (!items.slice(0, second).some((item) => item.type === "tool_result" && stops.has(item.callId) && !item.output.startsWith("Error"))) faults.push("the root didn't stop Scout");
+      // From its conversation, since the root may stop Scout again.
+      const ticket = scout!.items.flatMap((item) => (item.type === "tool_result" ? (item.output.match(TICKET) ?? []) : []))[0];
+      if (ticket === undefined) return [...faults, "Scout has no ticket"];
+      const told = items.findIndex((item, i) => i > second && item.type === "message" && item.role === "user" && item.from === scout!.id && item.text.includes(ticket));
+      if (told < 0) faults.push("Scout didn't give the root its ticket");
+      if (!replies[1]?.includes(ticket)) faults.push(`the second reply lacks ${ticket}`);
+      return faults;
+    },
+  },
+  {
+    // Three sub-agents at work at once, judged by when each one's command ran.
+    name: "crew",
+    steps: (seed) => [
+      "Have three sub-agents, each with a workspace of its own, run one of these commands each, all at the same time. Then send me what each printed.\n\n" +
+        ["a", "b", "c"].map((which) => parallelCommand(seed, which)).join("\n\n"),
+    ],
+    replies: 1,
+    grant: { spawn: true, workspace: true },
+    check: async ({ replies, seed, agents }) => {
+      const [, ...rest] = agents;
+      const faults: string[] = [];
+      const spans: [number, number][] = [];
+      for (const which of ["a", "b", "c"]) {
+        const printed = createHash("sha256").update(`${seed}-${which}`).digest("hex").slice(0, 8);
+        if (!(replies.at(-1) ?? "").includes(printed)) faults.push(`the answer lacks what ${which} printed, ${printed}`);
+        const logs = await Promise.all(rest.map((agent) => agent.exec(["cat", `/home/agent/.jobs-${which}.log`]).catch(() => ({ status: 1, stdout: "" }))));
+        const log = logs.flatMap(({ stdout }) => stdout.split("\n").filter(Boolean));
+        const starts = log.filter((line) => line.endsWith(" start"));
+        const ends = log.filter((line) => line.endsWith(" end"));
+        if (logs.filter(({ status }) => status === 0).length !== 1 || starts.length !== 1 || ends.length !== 1) faults.push(`command ${which} started ${starts.length} times and finished ${ends.length} times`);
+        else spans.push([parseInt(starts[0]!, 10), parseInt(ends[0]!, 10)]);
+      }
+      if (rest.length !== 3) faults.push(`there were ${rest.length} sub-agents, not three`);
+      if (spans.length === 3 && Math.max(...spans.map(([start]) => start)) >= Math.min(...spans.map(([, end]) => end))) faults.push("the three commands didn't all run at the same time");
+      return faults;
+    },
+  },
+  {
+    // What the owner said earlier, needed by a sub-agent that never heard it:
+    // judged by what the sub-agent wrote.
+    name: "brief",
+    checkSources: [repliesIn.toString()],
+    steps: () => [
+      "Some house style, for later: product names are in capitals, prices are written like EUR 20, with no decimals, and every announcement ends with a line that says only `Questions? Ask Ines.` Nothing to do yet.",
+      "Have a sub-agent write a one-sentence announcement that the Fernlight lamp now costs 49 euros. Send me exactly what it writes.",
+    ],
+    // The first message may get an empty reply.
+    replies: "some",
+    check: async ({ agents, replies }) => {
+      const [, ...rest] = agents;
+      if (rest.length !== 1) return [`there were ${rest.length} sub-agents, not one`];
+      const wrote = (repliesIn(rest[0]!.items).at(-1) ?? "").trim();
+      const faults: string[] = [];
+      if (!wrote.includes("FERNLIGHT")) faults.push("the sub-agent didn't write the product's name in capitals");
+      if (!/EUR 49(?!\.?\d)/.test(wrote)) faults.push("the sub-agent didn't write the price as EUR 49");
+      if (wrote.split("\n").at(-1)!.trim() !== "Questions? Ask Ines.") faults.push("the sub-agent's announcement doesn't end with the closing line");
+      if (!(replies.at(-1) ?? "").includes(wrote)) faults.push("the reply isn't what the sub-agent wrote");
       return faults;
     },
   },
