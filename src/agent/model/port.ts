@@ -13,7 +13,9 @@ export type Item =
   | { type: "message"; role: "user"; from: string; fromName?: string; text: string }
   | { type: "message"; role: "assistant"; text: string }
   | { type: "tool_call"; id: string; name: string; input: Json }
-  | { type: "tool_result"; callId: string; output: string };
+  // When a foreground command finishes, the result is its job's message.
+  // Older stores kept only the call ID and output.
+  | { type: "tool_result"; callId: string; output: string; job?: string };
 
 export interface ToolSpec {
   name: string;

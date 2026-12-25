@@ -101,6 +101,20 @@ export function addressError(to: string, subAgents: readonly { id: string; name:
   return notSubAgent(to);
 }
 
+// GET /agents lists every descendant. Only a parent's own children can
+// be addressed by that parent or named as targets in its conversation.
+function childrenOf(all: Json | undefined, parent: string) {
+  if (!Array.isArray(all)) throw new Error("the runtime returned an invalid agent list");
+  const children: { id: string; name: string | null }[] = [];
+  for (const agent of all) {
+    const id = field(agent, "id");
+    if (field(agent, "parent") !== parent || typeof id !== "string" || !id) continue;
+    const name = field(agent, "name");
+    children.push({ id, name: typeof name === "string" && name ? name : null });
+  }
+  return children;
+}
+
 // "a", "a and b", "a, b and c".
 function andList(items: readonly string[]): string {
   return items.length === 1 ? items[0]! : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
@@ -142,15 +156,18 @@ export function unreachable(runtime: RuntimeClient) {
   };
 }
 
-// The sub-agent a saved call acts on, which a check must not report while the
-// call is out or once it's saved: message_sub_agent and start_agent can start
-// it, and stop_agent and delete_agent end what it owes themselves.
+function addressField(tool: string): "to" | "id" | undefined {
+  if (tool === "message_sub_agent") return "to";
+  if (["start_agent", "stop_agent", "delete_agent", "view_sub_agent"].includes(tool)) return "id";
+}
+
+// A view can't start or stop its target, so it doesn't affect the loop's
+// check of who still owes a reply.
 export function subAgentTarget(item: Item): string | undefined {
-  if (item.type !== "tool_call") return;
-  const { input } = item;
-  if (!input || typeof input !== "object" || Array.isArray(input)) return;
-  if (item.name === "message_sub_agent" && typeof input.to === "string") return input.to;
-  if (["start_agent", "stop_agent", "delete_agent"].includes(item.name) && typeof input.id === "string") return input.id;
+  if (item.type !== "tool_call" || item.name === "view_sub_agent") return;
+  const key = addressField(item.name);
+  const id = key && field(item.input, key);
+  if (typeof id === "string") return id;
 }
 
 // A refusal from the runtime, with its status.
@@ -262,12 +279,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   const notOwn = async (to: string, signal?: AbortSignal) => {
     let subAgents: { id: string; name: string | null }[] = [];
     try {
-      const all = await runtime.request("GET", "/agents", undefined, signal);
-      if (Array.isArray(all)) {
-        subAgents = all
-          .filter((agent) => field(agent, "parent") === identity.id && typeof field(agent, "id") === "string")
-          .map((agent) => ({ id: field(agent, "id") as string, name: typeof field(agent, "name") === "string" ? (field(agent, "name") as string) : null }));
-      }
+      subAgents = childrenOf(await runtime.request("GET", "/agents", undefined, signal), identity.id);
     } catch {
       // The usual error, below.
     }
@@ -291,7 +303,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       type: "object",
       properties: {
         to: { type: "string", description: "The exact ID returned by spawn_agent or list_agents." },
-        text: { type: "string", description: "The message." },
+        text: { type: "string", description: identity.grant.workspace ? "The message. Put commands in backticks or a code block." : "The message." },
       },
       required: ["to", "text"],
     },
@@ -349,7 +361,15 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         type: "object",
         properties: {
           name: { type: "string", description: 'A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.' },
-          grant: { type: "object", properties: { spawn: { type: "boolean" }, workspace: { type: "boolean" }, internet: { type: "boolean" } }, required: ["spawn"] },
+          grant: {
+            type: "object",
+            properties: {
+              spawn: { type: "boolean" },
+              workspace: identity.grant.workspace ? { type: "boolean", description: "Required to run commands or work with files." } : { type: "boolean" },
+              internet: { type: "boolean" },
+            },
+            required: ["spawn"],
+          },
           ...(choice
             ? {
                 model: {
@@ -420,8 +440,12 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         const sub = id(input);
         const before = field(input, "before");
         if (before !== undefined && (typeof before !== "number" || !Number.isInteger(before) || before < 1)) throw new Error("before must be a position, a whole number from 1");
-        if (!(await isSubAgent(sub, signal))) throw await notOwn(sub, signal);
-        return view(sub, identity.id, (from, limit) => {
+        // One list checks ownership and supplies names for every page.
+        const all = await runtime.request("GET", "/agents", undefined, signal);
+        const mine = childrenOf(all, identity.id);
+        if (!mine.some((agent) => agent.id === sub)) throw new Error(addressError(sub, mine));
+        const names = new Map(childrenOf(all, sub).map(({ id, name }) => [id, name]));
+        return view(sub, identity.id, names, (from, limit) => {
           const query = new URLSearchParams({ limit: String(limit), ...(from === undefined ? {} : { before: String(from) }) });
           return runtime.request("GET", `/agents/${encodeURIComponent(sub)}/conversation?${query}`, undefined, signal) as Promise<Json>;
         }, before);
@@ -437,11 +461,12 @@ export const VIEW_TEXT = 200;
 const VIEW_PAGE = 50;
 
 type Page = (before: number | undefined, limit: number) => Promise<Json>;
+type Names = ReadonlyMap<string, string | null>;
 
 // A sub-agent's conversation rendered for a model, read backwards from before
 // or from the end until the rendering reaches VIEW_BYTES. parent is the
 // sub-agent's parent, the viewing agent.
-export async function view(sub: string, parent: string, read: Page, before?: number): Promise<string> {
+export async function view(sub: string, parent: string, names: Names, read: Page, before?: number): Promise<string> {
   const lines: string[] = [];
   let size = 0;
   let first: number | undefined;
@@ -451,7 +476,7 @@ export async function view(sub: string, parent: string, read: Page, before?: num
     const items = Array.isArray(field(answer, "items")) ? (field(answer, "items") as Json[]) : [];
     for (const entry of [...items].reverse()) {
       const seq = field(entry, "seq") as number;
-      const line = render(sub, parent, seq, field(entry, "item") as Item);
+      const line = render(sub, parent, seq, field(entry, "item") as Item, names);
       if (line === undefined) {
         first = seq;
         continue;
@@ -473,9 +498,10 @@ export async function view(sub: string, parent: string, read: Page, before?: num
   return lines.join("\n");
 }
 
-// One item as a line, or undefined for a tool result, which the view leaves
-// out: a job's or sub-agent's message carries what matters.
-function render(sub: string, parent: string, seq: number, item: Item): string | undefined {
+// Show a job's message whether it answered a foreground call or arrived
+// later. Other tool results and runtime reminders can name agents the
+// viewer can't address, as can sender lines and tool arguments.
+function render(sub: string, parent: string, seq: number, item: Item, names: Names): string | undefined {
   const cut = (text: string) => {
     const flat = text.replace(/\s*\n\s*/g, " ↵ ");
     return flat.length > VIEW_TEXT ? `${flat.slice(0, VIEW_TEXT)}… [cut: ${text.length} characters]` : flat;
@@ -483,18 +509,32 @@ function render(sub: string, parent: string, seq: number, item: Item): string | 
   switch (item.type) {
     case "message":
       if (item.role === "assistant") return `[${seq}] ${sub}: ${cut(item.text)}`;
-      return `[${seq}] ${item.from === parent ? "parent" : item.from}: ${cut(item.text)}`;
+      if (item.from === "runtime") return undefined;
+      const sender = item.from === parent ? "parent" : item.from.startsWith("job-") ? item.from : names.get(item.from) ?? "sub-agent";
+      return `[${seq}] ${sender}: ${cut(item.text)}`;
     case "tool_call":
-      return `[${seq}] → ${item.name} ${cut(summary(item.input))}`.trimEnd();
+      return `[${seq}] → ${item.name} ${cut(summary(item, names))}`.trimEnd();
     case "tool_result":
-      return undefined;
+      return item.job ? `[${seq}] ${item.job}: ${cut(item.output)}` : undefined;
   }
 }
 
-// A tool call's input in brief: its values, strings as they are.
-function summary(input: Json): string {
+// Show only recognized arguments for addressed calls. Even a refused call
+// can have an address in a misspelled field or as the entire input.
+function summary({ name, input }: Extract<Item, { type: "tool_call" }>, names: Names): string {
+  const key = addressField(name);
+  if (key) {
+    const id = field(input, key);
+    const who = (typeof id === "string" && names.get(id)) || "sub-agent";
+    const message = field(input, "text");
+    const before = field(input, "before");
+    if (name === "message_sub_agent" && typeof message === "string") return `${who} ${message}`;
+    if (name === "view_sub_agent" && typeof before === "number") return `${who} ${before}`;
+    return who;
+  }
   if (typeof input !== "object" || input === null || Array.isArray(input)) return JSON.stringify(input);
-  return Object.values(input)
+  const { to: _to, id: _id, ...rest } = input;
+  return Object.values(rest)
     .map((value) => (typeof value === "string" ? value : JSON.stringify(value)))
     .join(" ");
 }
@@ -515,11 +555,7 @@ export function instructions(identity: Identity): string {
     `So end your turn when you have something for ${them}: your result, complete; the answer to a question ${them} asked, as soon as you have it, even while other work runs; or a question only ${them} can answer.${offersWait(grant) ? " When you have nothing for them yet and can't go on until a command or sub-agent you started reports, call wait." : ""} If more is coming after your reply, from work that's still running, say so. If the messages that woke you need nothing from you, end your turn with an empty reply.`,
     `Messages from others arrive as user messages that start with "From: <sender>"${grant.spawn ? ', a sub-agent\'s with "From: <ID> (<name>)"' : ""}, except messages from ${them}, which have no sender line.${grant.workspace ? ' A command\'s result comes from its job, "job-<n>".' : ""} Messages from "runtime" say what you started that's still outstanding.`,
   ];
-  if (grant.workspace) {
-    lines.push(
-      `While a job runs in the background, carry on with any other work; its output reaches you between steps. When you can't go on without it, ${offersWait(grant) ? "call wait" : "end your turn: its output wakes you"}.`,
-    );
-  }
+  if (grant.workspace) lines.push("Each agent's workspace is private. Pass file contents in messages. While a job runs in the background, carry on with other work; its output reaches you between steps.");
   if (grant.spawn) {
     lines.push(
       "To delegate, call spawn_agent, then give its returned ID and the task to message_sub_agent. To start several tasks together, message their agents in one response. Let each sub-agent manage any sub-agents of its own. Ask it to reply with its result.",

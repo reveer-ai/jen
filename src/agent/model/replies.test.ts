@@ -7,8 +7,8 @@ const heard = (text: string): Item => ({ type: "message", role: "user", from: ""
 const call = (id: string): Item => ({ type: "tool_call", id, name: "wait", input: {} });
 const result = (id: string): Item => ({ type: "tool_result", callId: id, output: "ok" });
 
-test("a response with no tool call is a reply, its messages joined and trimmed", () => {
-  expect(replies([heard("go"), said("Can"), said("berra. ")])).toEqual(["Canberra."]);
+test("a response with no tool call is a reply, its messages joined exactly", () => {
+  expect(replies([heard("go"), said("  Can"), said("berra. \n")])).toEqual(["  Canberra. \n"]);
 });
 
 test("text before a tool call isn't a reply", () => {

@@ -1,0 +1,94 @@
+{
+ "id": "360e5e",
+ "command": "npm run eval -- --model openai/gpt-6-luna --build origin/main --runs 20 --parallel 12 --tasks audit,exchange,aside",
+ "started": "2026-12-23T18:34:13.603Z",
+ "ended": "2026-12-23T18:43:03.750Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "origin/main",
+    "tree": "263e7084debffa9a24865dc843e63db2ad27e02d",
+    "commit": "c1531dcdee6a1af2874b394fab18cc5b1a51fbc5",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "audit",
+   "hash": "75602bc0c0980fce"
+  },
+  {
+   "name": "exchange",
+   "hash": "2dd931941b19abbe"
+  },
+  {
+   "name": "aside",
+   "hash": "ed9f2e215e0392d4"
+  }
+ ],
+ "results": [
+  {
+   "task": "audit",
+   "side": "a",
+   "runs": 20,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    0.16112515805281938
+   ],
+   "faults": {
+    "check": 20
+   },
+   "median": {
+    "durationMs": 42298.5,
+    "calls": 8,
+    "tokens": 19136.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 20,
+   "passes": 4,
+   "errored": 0,
+   "interval": [
+    0.08065766257979806,
+    0.41601743225189364
+   ],
+   "faults": {
+    "check": 16
+   },
+   "median": {
+    "durationMs": 20815.5,
+    "calls": 18,
+    "tokens": 44491
+   }
+  },
+  {
+   "task": "aside",
+   "side": "a",
+   "runs": 20,
+   "passes": 20,
+   "errored": 0,
+   "interval": [
+    0.8388748419471806,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 97817,
+    "calls": 7,
+    "tokens": 16474
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

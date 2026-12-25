@@ -1,8 +1,7 @@
 import type { Item } from "./port.ts";
 
-// What an agent replied to its parent, read from its saved items, for the
-// live checks: the joined, trimmed text of each model response with no tool
-// call. A response is a run of assistant messages and tool calls, ended by
+// Nonempty replies: the exact joined text of each model response with no
+// tool call. A response is a run of assistant messages and tool calls, ended by
 // any other item. Its text may come before, between or after its calls, and
 // any call means none of its text is a reply.
 //
@@ -14,7 +13,7 @@ export function replies(items: readonly Item[]): string[] {
   let text = "";
   let called = false;
   const end = () => {
-    if (!called && text.trim() !== "") found.push(text.trim());
+    if (!called && text.trim() !== "") found.push(text);
     text = "";
     called = false;
   };

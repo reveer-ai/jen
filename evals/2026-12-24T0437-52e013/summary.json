@@ -1,0 +1,50 @@
+{
+ "id": "52e013",
+ "command": "npm run eval -- --model openai/gpt-6-luna --build origin/main --runs 20 --parallel 12 --tasks exchange",
+ "started": "2026-12-24T04:37:09.557Z",
+ "ended": "2026-12-24T04:39:47.992Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "origin/main",
+    "tree": "d4efd96d558a1967d5f21a6e0b5107c1d2047e30",
+    "commit": "621bd995e01edd761dc65f061db0e7a0460766de",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "ba66a7e52a157be9"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 20,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.531299122381256,
+    0.8881382985923343
+   ],
+   "faults": {
+    "check": 5
+   },
+   "median": {
+    "durationMs": 41395,
+    "calls": 20.5,
+    "tokens": 51528
+   }
+  }
+ ],
+ "comparisons": [],
+ "chanceFlags": null,
+ "errors": []
+}

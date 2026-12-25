@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, toolsFor, unreachable, subAgentTarget, type Identity } from "./delegation.ts";
+import { DELIVERED, delegationTools, GONE, instructions, notSubAgent, readIdentity, RuntimeClient, RuntimeRefusal, STILL_STOPPED, subAgentTarget, toolsFor, unreachable, type Identity } from "./delegation.ts";
 import { Agent, ALL_REPLIED, INTERRUPTED, jobEnded, LOST, NOTHING_TO_WAIT_FOR, NOT_RUN_STOPPED, type Tool } from "./loop.ts";
 import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
@@ -144,6 +144,15 @@ describe("an agent messages only its own sub-agents", () => {
     expect(Object.keys((send.inputSchema as { properties: object }).properties)).toEqual(["to", "text"]);
     await send.run({ to: "d1d1d1d1d1d1", text: "stop", urgent: true }, signal);
     expect(requests.at(-1)!.body).toEqual({ text: "stop" });
+  });
+
+  test("only a workspace sender gets quoting guidance; the message is delivered literally", async () => {
+    const send = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "message_sub_agent");
+    expect(send.inputSchema).toMatchObject({ properties: { text: { description: "The message. Put commands in backticks or a code block." } } });
+    expect(toolOf(root, "message_sub_agent").inputSchema).toMatchObject({ properties: { text: { description: "The message." } } });
+    const text = "Run `pwd`. Save these lines:\n```\n  hello\n```\n";
+    await send.run({ to: "d1d1d1d1d1d1", text }, signal);
+    expect(requests.at(-1)!.body).toEqual({ text });
   });
 
   test("a send with a missing receiver or text is refused before any request", async () => {
@@ -288,6 +297,9 @@ describe("delegation tools follow the grant", () => {
   test("spawn_agent can pass workspace on", () => {
     const schema = toolOf(root, "spawn_agent").inputSchema as { properties: { grant: { properties: object } } };
     expect(Object.keys(schema.properties.grant.properties)).toEqual(["spawn", "workspace", "internet"]);
+    expect(schema.properties.grant.properties).toHaveProperty("workspace", { type: "boolean" });
+    const sender = toolOf({ ...root, grant: { ...root.grant, workspace: true } }, "spawn_agent");
+    expect(sender.inputSchema).toMatchObject({ properties: { grant: { properties: { workspace: { description: expect.stringContaining("run commands") } } } } });
   });
 
   test("stop, start and delete call their routes and return the runtime's answer, without the parent", async () => {
@@ -442,6 +454,7 @@ describe("names for people, IDs for tools", () => {
   test.each(["stop_agent", "start_agent", "delete_agent", "view_sub_agent"])("%s given a name points to the ID, and acts on nothing", async (name) => {
     await expect(toolOf(root, name).run({ id: "Writer" }, signal)).rejects.toThrow('"Writer" is the name of your sub-agent 3f9a12bc4d5e. Address it by its ID.');
     expect(acts()).toEqual([]);
+    if (name === "view_sub_agent") expect(requests.map((r) => r.path)).toEqual(["/agents"]);
   });
 
   test("a made-up address, or a grandchild's name, keeps the usual error", async () => {
@@ -549,11 +562,15 @@ describe("a runtime refusal is a tool error", () => {
 
 describe("an agent views a sub-agent's conversation", () => {
   const a2 = "d1d1d1d1d1d1";
+  const viewed = { id: a2, parent: root.id, name: "Lead" };
+  const writer = { id: "f1f1f1f1f1f1", parent: a2, name: "Writer" };
+  const editor = { id: "e1e1e1e1e1e1", parent: a2, name: "Editor", state: "stopped" };
   const entry = (seq: number, item: Item) => ({ seq, item });
-  // Answers each read of a2's conversation from items, as the agent's
-  // GET /conversation does: the last limit before before, oldest first.
-  const serve = (items: { seq: number; item: Item }[]) => {
+  // The runtime lists all descendants. The agent serves the last limit
+  // items before the position, oldest first.
+  const serve = (items: { seq: number; item: Item }[], agents: Json[] = [viewed]) => {
     answer = (_method, path) => {
+      if (path === "/agents") return { status: 200, body: agents };
       const query = new URLSearchParams(path.split("?")[1]);
       const before = Number(query.get("before") ?? Infinity);
       const limit = Number(query.get("limit"));
@@ -579,7 +596,78 @@ describe("an agent views a sub-agent's conversation", () => {
         "[45] job-1: `npm test` exited with code 1. ↵ FAIL src/sum.test.ts",
       ].join("\n"),
     );
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([`GET /agents/${a2}`, `GET /agents/${a2}/conversation?limit=50`]);
+    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /agents", `GET /agents/${a2}/conversation?limit=50`]);
+  });
+
+  test("the view includes foreground job messages, even on a different page from their calls", async () => {
+    serve([
+      entry(1, { type: "tool_call", id: "c", name: "run_command", input: { command: "test" } }),
+      entry(2, { type: "tool_result", callId: "c", job: "job-1", output: "`test` exited with code 0.\nreceipt" }),
+      ...Array.from({ length: 49 }, (_, i) => entry(i + 3, { type: "tool_result", callId: `old-${i}`, output: "other" })),
+    ]);
+    expect(await viewOf({ id: a2 })).toBe("[1] → run_command test\n[2] job-1: `test` exited with code 0. ↵ receipt");
+  });
+
+  test("opening the same view after deletion hides the old name and address", async () => {
+    const { id } = writer;
+    const agents = [viewed, writer];
+    serve([
+      entry(1, { type: "tool_result", callId: "c", output: JSON.stringify(writer) }),
+      entry(2, { type: "tool_call", id: "m", name: "message_sub_agent", input: { to: id, text: "Write it." } }),
+      entry(3, { type: "message", role: "user", from: "runtime", text: `Still working: ${id}.` }),
+      entry(4, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id } }),
+      entry(5, { type: "message", role: "user", from: id, fromName: "Writer", text: "Draft" }),
+      entry(6, { type: "tool_call", id: "d", name: "delete_agent", input: { id } }),
+    ], agents);
+    const view = toolOf(root, "view_sub_agent");
+    expect(await view.run({ id: a2 }, signal)).toBe("[2] → message_sub_agent Writer Write it.\n[4] → view_sub_agent Writer\n[5] Writer: Draft\n[6] → delete_agent Writer");
+    agents.pop();
+    expect(await view.run({ id: a2 }, signal)).toBe("[2] → message_sub_agent sub-agent Write it.\n[4] → view_sub_agent sub-agent\n[5] sub-agent: Draft\n[6] → delete_agent sub-agent");
+  });
+
+  test("an address in a malformed call stays out of the view", async () => {
+    const { id } = writer;
+    serve([
+      entry(1, { type: "tool_call", id: "m", name: "message_sub_agent", input: { agent_id: id, text: "Write it." } }),
+      entry(2, { type: "tool_call", id: "s", name: "stop_agent", input: id }),
+      entry(3, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id, before: id } }),
+      entry(4, { type: "tool_call", id: "d", name: "delete_agent", input: [id] }),
+    ], [viewed, writer]);
+    expect(await viewOf({ id: a2 })).toBe([
+      "[1] → message_sub_agent sub-agent Write it.",
+      "[2] → stop_agent sub-agent",
+      "[3] → view_sub_agent Writer",
+      "[4] → delete_agent sub-agent",
+    ].join("\n"));
+  });
+
+  test("one list names all five addressed calls across pages, even without a successful spawn result", async () => {
+    serve([
+      entry(1, { type: "tool_result", callId: "s", output: INTERRUPTED }),
+      entry(2, { type: "tool_call", id: "m", name: "message_sub_agent", input: { to: writer.id, text: "Write it." } }),
+      ...Array.from({ length: 46 }, (_, i) => entry(i + 3, { type: "tool_result", callId: `old-${i}`, output: "other" })),
+      entry(49, { type: "tool_call", id: "v", name: "view_sub_agent", input: { id: editor.id, before: 25 } }),
+      entry(50, { type: "tool_call", id: "stop", name: "stop_agent", input: { id: editor.id } }),
+      entry(51, { type: "tool_call", id: "start", name: "start_agent", input: { id: writer.id } }),
+      entry(52, { type: "tool_call", id: "delete", name: "delete_agent", input: { id: writer.id } }),
+    ], [viewed, writer, editor]);
+    expect(await viewOf({ id: a2 })).toBe([
+      "[2] → message_sub_agent Writer Write it.",
+      "[49] → view_sub_agent Editor 25",
+      "[50] → stop_agent Editor",
+      "[51] → start_agent Writer",
+      "[52] → delete_agent Writer",
+    ].join("\n"));
+    expect(requests.map((r) => r.path)).toEqual(["/agents", `/agents/${a2}/conversation?limit=50`, `/agents/${a2}/conversation?limit=50&before=3`]);
+  });
+
+  test("a refused address can't pick up a parent's or sibling's name", async () => {
+    serve([
+      entry(1, { type: "message", role: "user", from: root.id, fromName: "Parent", text: "Stop it." }),
+      entry(2, { type: "tool_call", id: "c", name: "stop_agent", input: { id: root.id } }),
+      entry(3, { type: "tool_call", id: "s", name: "stop_agent", input: { id: child.id } }),
+    ], [viewed, { id: child.id, parent: root.id, name: "Sibling" }]);
+    expect(await viewOf({ id: a2 })).toBe("[1] parent: Stop it.\n[2] → stop_agent sub-agent\n[3] → stop_agent sub-agent");
   });
 
   test("text past 200 characters is cut, and says so", async () => {
@@ -605,12 +693,17 @@ describe("an agent views a sub-agent's conversation", () => {
     expect(await viewOf({ id: a2 })).toBe(`${a2}'s conversation is empty.`);
   });
 
-  test("its own parent's ID is refused before anything is read", async () => {
-    lookup = (id) => (id === root.parent ? { status: 404, body: { error: "no agent" } } : subAgentOf(root.id)(id));
+  test("a parent and a listed grandchild are refused before any conversation is read", async () => {
+    serve([], [viewed, writer]);
     await expect(viewOf({ id: "owner" })).rejects.toThrow(/you have no sub-agent owner/);
-    lookup = subAgentOf("f0f0f0f0f0f0");
-    await expect(viewOf({ id: "f0f0f0f0f0f0" })).rejects.toThrow(/you have no sub-agent/);
-    expect(requests.every((r) => !r.path.includes("/conversation"))).toBe(true);
+    await expect(viewOf({ id: writer.id })).rejects.toThrow(notSubAgent(writer.id));
+    expect(requests.map((r) => r.path)).toEqual(["/agents", "/agents"]);
+  });
+
+  test("an invalid list can't authorize a read", async () => {
+    answer = () => ({ status: 200, body: viewed });
+    await expect(viewOf({ id: a2 })).rejects.toThrow("invalid agent list");
+    expect(requests.map((r) => r.path)).toEqual(["/agents"]);
   });
 });
 
@@ -654,7 +747,11 @@ describe("the agent is told how to work in a tree", () => {
   test("every agent is told when to end its turn, and only one with workspace hears of jobs", () => {
     for (const identity of [root, lead, child]) expect(instructions(identity)).toMatch(/end your turn when you have something for/);
     expect(instructions(child)).not.toMatch(/job-<n>/);
-    expect(instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } })).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    const working = instructions({ ...child, grant: { spawn: false, workspace: true, internet: false } });
+    expect(working).toMatch(/A command's result comes from its job, "job-<n>"\./);
+    expect(working).toContain("Each agent's workspace is private. Pass file contents in messages.");
+    expect(instructions(child)).not.toContain("workspace is private");
+    expect(working).toContain("While a job runs in the background, carry on with other work");
   });
 
   test("a sub-agent without spawn is told its parent started it, and nothing of sub-agents or wait", () => {

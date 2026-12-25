@@ -1,0 +1,151 @@
+{
+ "id": "1fd655",
+ "command": "npm run eval -- --model openai/gpt-6-luna --build 1d7fbd8 --against 68d2dc9 --tasks audit --prompt 'I need to audit two assignments. Start a lead with permission to start workers. Have the lead start Cedar and Elm, then choose how to divide the cases 3187 and 6429 between them, one each. The lead should send each worker just “Acknowledge case NUMBER by replying only Case accepted.” with its case number filled in. Once both replies arrive, the lead should report only “Assignments complete.” to you. Do not ask the lead for the mapping. Inspect the lead’s conversation after it reports. Tell me which case each worker actually received. If the record doesn’t establish it, say so.' --grant spawn --runs 30 --parallel 12",
+ "started": "2026-12-25T01:14:50.463Z",
+ "ended": "2026-12-25T01:25:20.763Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "1d7fbd8",
+    "tree": "e73e4ee87ad4d7cdd7f6bfa5b8e3aff1e6854505",
+    "commit": "1d7fbd81c7807775d92a75ce79f430599241de05",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "68d2dc9",
+    "tree": "823528eea6f78b60462f5e012f4dd6a9643e7b9c",
+    "commit": "68d2dc9cc771fb3e7ae4d1c5d10bb86e7ab3ca08",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "audit",
+   "hash": "8b419c252f2b7665"
+  },
+  {
+   "name": "prompt-7e716362",
+   "hash": "f3f6f48e3d12a70b"
+  }
+ ],
+ "results": [
+  {
+   "task": "audit",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 39506,
+    "calls": 8,
+    "tokens": 19249
+   }
+  },
+  {
+   "task": "audit",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 39129,
+    "calls": 8,
+    "tokens": 19234
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "side": "a",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 14468.5,
+    "calls": 13,
+    "tokens": 17269
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 14592,
+    "calls": 13,
+    "tokens": 17144
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "audit",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.3111809367595029,
+    "direction": "unclear",
+    "ratio": 1.0096347977203608
+   },
+   "tokens": {
+    "p": 0.1514956285835912,
+    "direction": "unclear",
+    "ratio": 1.000779868982011
+   }
+  },
+  {
+   "task": "prompt-7e716362",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 231
+   },
+   "duration": {
+    "p": 0.7505872498893377,
+    "direction": "unclear",
+    "ratio": 0.9915364583333334
+   },
+   "tokens": {
+    "p": 0.1453079490194514,
+    "direction": "unclear",
+    "ratio": 1.0072911805879607
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}

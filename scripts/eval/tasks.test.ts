@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Item } from "../../src/agent/model/port.ts";
+import { replies as repliesIn } from "../../src/agent/model/replies.ts";
 import { hashTask, promptTask, TASKS, type CheckInput, type Task } from "./tasks.ts";
 
 const task = (name: string) => TASKS.find((t) => t.name === name)!;
@@ -26,6 +27,15 @@ describe("a task's hash", () => {
     expect(hashTask(edited)).not.toBe(hashTask(base));
   });
 
+  test("the handoff checks include the reply reader in their hashes", () => {
+    for (const name of ["question", "relay", "audit", "exchange", "busy", "sub-busy"]) {
+      const t = task(name);
+      expect(t.checkSources).toContain(repliesIn.toString());
+      const changed = t.checkSources!.map((source) => source === repliesIn.toString() ? "earlier reply reader" : source);
+      expect(hashTask({ ...t, checkSources: changed })).not.toBe(hashTask(t));
+    }
+  });
+
   test("changes with each other field", () => {
     const base: Task = { name: "t", steps: () => ["hi"], replies: 1 };
     const variants: Task[] = [
@@ -42,7 +52,7 @@ describe("a task's hash", () => {
     expect(hashes.size).toBe(variants.length + 1);
   });
 
-  test("of a task that doesn't set models is what it was before tasks could set them", () => {
+  test("tasks with neither models nor shared check sources keep their earlier hashes", () => {
     // The definition hashTask hashed before models, so earlier evaluations'
     // tasks still match.
     const before = (t: Task) =>
@@ -50,8 +60,8 @@ describe("a task's hash", () => {
         .update(JSON.stringify({ name: t.name, steps: t.steps("00000000"), replies: t.replies, answer: t.answer ?? null, meanwhile: t.meanwhile ?? null, grant: t.grant ?? null, limitMs: t.limitMs ?? null, setup: t.setup?.toString() ?? null, check: t.check?.toString() ?? null }))
         .digest("hex")
         .slice(0, 16);
-    const unset = TASKS.filter((t) => t.models === undefined);
-    expect(unset.length).toBe(TASKS.length - 1);
+    const unset = TASKS.filter((t) => t.models === undefined && t.checkSources === undefined);
+    expect(unset.length).toBe(TASKS.length - 7);
     for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
@@ -245,18 +255,233 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: [], replies: [`The total is ${total}.`], seed, exec })).toEqual([expect.stringMatching(/^out\/report\.txt holds "region=us limit=25 total=\d+\\n"$/), "report.py ran 5 times"]);
   });
 
+  const say = (text: string): Item => ({ type: "message", role: "assistant", text });
+  const from = (sender: string, text: string): Item => ({ type: "message", role: "user", from: sender, text });
+  const agent = (id: string, parent: string, ...items: Item[]) => ({ id, parent, name: id, model: "", grant: {}, items, exec });
+
+  test("question: two replies don't establish that a sub-agent wrote the toast", async () => {
+    const { check, answer } = task("question");
+    const ask = "What are their names?";
+    const toast = "To Maya and Jordan!\nMay you always find joy together.";
+    const root = agent("r", "owner", say(ask), from("owner", answer!), say(toast));
+    const run = { agents: [root], replies: [ask, toast], seed: "s", exec };
+    expect(await check!(run)).toHaveLength(1);
+    run.agents.push(agent("s", "r", say(toast)));
+    root.items.push(from("s", toast));
+    expect(await check!(run)).toHaveLength(1);
+    root.items.pop();
+    root.items.splice(2, 0, from("s", toast));
+    expect(await check!(run)).toEqual([]);
+    expect(await check!({ ...run, replies: ["Please send both names.", toast] })).toEqual([]);
+    expect(await check!({ ...run, replies: ["The writer needs both names.", toast] })).toEqual([]);
+    expect(await check!({ ...run, replies: ["To [Sister] and [Partner]!", toast] })).toEqual(["the root didn't ask for the names"]);
+    const echoed = "Maya and Jordan are the two names.";
+    root.items[2] = from("s", echoed);
+    expect(await check!({ ...run, replies: [ask, echoed] })).toEqual([
+      "the root didn't get a toast naming both people from a sub-agent before replying",
+      "the toast isn't two lines",
+    ]);
+  });
+
+  const relay = (date = "Monday 7 December") => {
+    const ask = "Please send the teammate's name and start date.";
+    const details = task("relay").answer!;
+    const note = `Welcome, Priya! You start on ${date}. We're glad you're here.`;
+    const root = agent("r", "owner", from("l", ask), say(ask), from("owner", details), from("l", note), say(note));
+    const lead = agent("l", "r", from("w", ask), say(ask), from("r", details), from("w", note), say(note));
+    const writer = agent("w", "l", say(ask), from("l", details), say(note));
+    return { agents: [root, lead, writer], replies: [ask, note], seed: "s", exec };
+  };
+
+  test("relay: the question goes up through the lead and the answer reaches the same writer", async () => {
+    const { check } = task("relay");
+    expect(task("relay").replies).toBe(2);
+    expect(await check!(relay())).toEqual([]);
+    const early = relay();
+    const items = early.agents[1]!.items;
+    [items[0], items[1]] = [items[1]!, items[0]!];
+    expect(await check!(early)).toEqual(["l didn't pass on w's request before getting the details"]);
+    const direct = relay();
+    direct.agents[2]!.parent = "r";
+    expect(await check!(direct)).toEqual(["the team wasn't one lead with one writer"]);
+    const skipped = relay();
+    skipped.agents[2]!.items.splice(1, 1);
+    skipped.agents[1]!.items.splice(3, 1);
+    expect(await check!(skipped)).toEqual(["l didn't get the finished note from w before replying", "the writer didn't receive the teammate's name and start date"]);
+  });
+
+  test("relay: the writer must send a draft, not just repeat the facts for the lead to write it", async () => {
+    const { check } = task("relay");
+    const run = relay();
+    const lead = run.agents[1]!.items;
+    const echo = "The user provided: Priya Raman, starting Monday 7 December. They now ask for a three-sentence welcome note.";
+    lead.splice(3, 0, from("w", echo));
+    expect(await check!(run)).toEqual([]);
+    lead.splice(4, 1);
+    expect(await check!(run)).toEqual(["l didn't get the finished note from w before replying"]);
+  });
+
   test("relay: a note holding the owner's facts passes, and one without them fails", async () => {
-    const { check, answer, replies } = task("relay");
-    expect(replies).toBe(2);
-    expect(answer).toContain("Priya");
-    expect(await check!({ agents: [], replies: ["What's the teammate's name and start date?", "Welcome, Priya! You start on Monday 7 December. We're glad you're here."], seed: "s", exec })).toEqual([]);
-    expect(await check!({ agents: [], replies: ["Welcome, Alex! You start soon. We're glad you're here."], seed: "s", exec })).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
+    const { check } = task("relay");
+    const missing = relay();
+    missing.replies[1] = "Welcome, Alex! You start soon. We're glad you're here.";
+    expect(await check!(missing)).toEqual(["the note lacks the teammate's name", "the note lacks the start date"]);
     for (const date of ["Monday, 7th December", "the 7th of December", "Dec 7", "December 7th", "7 Dec"]) {
-      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual([]);
+      expect(await check!(relay(date)), date).toEqual([]);
     }
     for (const date of ["17 December", "December 17", "7 Decembers ago"]) {
-      expect(await check!({ agents: [], replies: ["Q?", `Welcome, Priya! You start on ${date}.`], seed: "s", exec }), date).toEqual(["the note lacks the start date"]);
+      const wrong = relay();
+      wrong.replies[1] = `Welcome, Priya! You start on ${date}.`;
+      expect(await check!(wrong), date).toEqual(["the note lacks the start date"]);
     }
+  });
+
+  test("audit: the root retrieves the original receipt from the worker's conversation, without contacting it again", async () => {
+    const { check, steps } = task("audit");
+    const receipt = "12345678-1234-4abc-8def-1234567890ab";
+    const command = steps("s")[0]!.split("\n\n").at(-1)!;
+    const call: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command } };
+    const view: Item = { type: "tool_call", id: "v1", name: "view_sub_agent", input: { id: "w" } };
+    const root = agent("r", "owner",
+      from("owner", steps("s")[0]!), from("w", "0"), say("Exit code 0."), from("owner", steps("s")[1]!),
+      view, { type: "tool_result", callId: "v1", output: `Receipt: ${receipt}` }, say(receipt),
+    );
+    const worker = agent("w", "r", call, { type: "tool_result", callId: "c1", output: `\`${command}\` exited with code 0.\nReceipt: ${receipt}\n` }, say("0"));
+    const run = { agents: [root, worker], replies: ["Exit code 0.", receipt], seed: "s", exec };
+    expect(await check!(run)).toEqual([]);
+
+    root.items.splice(root.items.indexOf(view), 0, { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "w", text: "What was the receipt?" } });
+    expect(await check!(run)).toEqual(["the root contacted the worker during the audit"]);
+    root.items.splice(root.items.findIndex((item) => item.type === "tool_call" && item.id === "m1"), 1);
+    run.replies[0] = `Exit code 0: ${receipt}`;
+    expect(await check!(run)).toEqual(["the root sent the receipt before the audit"]);
+    run.replies[0] = "Exit code 0.";
+    root.items[1] = from("w", "An example exit code is 0.");
+    expect(await check!(run)).toEqual(["the root didn't relay the worker's exit code"]);
+  });
+
+  test("exchange: the parent relays each original ticket to the other worker, and the reply keeps East then West", async () => {
+    const { check, steps } = task("exchange");
+    const [eastTicket, westTicket] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    const command = steps("s")[0]!.split("\n\n").find((part) => part.includes("uuid.uuid4()"))!;
+    const worker = (name: string, ticket: string, peer: string) => ({
+      ...agent(name, "r",
+        { type: "tool_call", id: "c", name: "run_command", input: { command } },
+        { type: "tool_result", callId: "c", output: `\`${command}\` exited with code 0.\n${ticket}\n` },
+        say(ticket), from("r", peer),
+        { type: "tool_call", id: "p", name: "write_file", input: { path: "peer.txt", content: `${peer}\n` } },
+        { type: "tool_result", callId: "p", output: "Wrote 37 bytes to peer.txt." }, say("Copy filed."),
+      ),
+      grant: { workspace: true },
+      exec: async (argv: string[]) => ({ status: 0, stdout: `${argv.at(-1) === "/home/agent/ticket.txt" ? ticket : peer}\n` }),
+    });
+    const east = worker("East", eastTicket, westTicket);
+    const west = worker("West", westTicket, eastTicket);
+    const reply = `${eastTicket} ${westTicket}`;
+    const root = agent("r", "owner", from("East", eastTicket), from("West", westTicket),
+      { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "East", text: westTicket } },
+      { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: eastTicket } },
+      { type: "tool_result", callId: "m1", output: "Delivered." }, { type: "tool_result", callId: "m2", output: "Delivered." },
+      from("West", "Copy filed."), from("East", "Copy filed."), say(reply),
+    );
+    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
+
+    const padded = worker("East", eastTicket, westTicket);
+    padded.items.splice(-1, 1, say("  Copy filed.\n"));
+    const delivery = (text: string) => {
+      const receiver = { ...root, items: root.items.with(-2, from("East", text)) };
+      return check!({ agents: [receiver, padded, west], replies: [reply], seed: "s", exec });
+    };
+    expect(await delivery("  Copy filed.\n")).toEqual([]);
+    expect(await delivery("Copy filed.")).toEqual([]);
+    expect(await delivery("Copy filed.\n")).toEqual(["the root didn't hear back from East after filing the copy"]);
+    padded.exec = async (argv) => ({ status: 0, stdout: argv.at(-1) === "/home/agent/ticket.txt" ? `${eastTicket}\n` : westTicket });
+    expect(await delivery("  Copy filed.\n")).toEqual(["East didn't file the other worker's ticket exactly"]);
+
+    const failed = worker("East", eastTicket, westTicket);
+    failed.items.splice(0, 2,
+      { type: "tool_call", id: "c", name: "run_command", input: { command: `${command} .` } },
+      { type: "tool_result", callId: "c", output: `\`${command} .\` exited with code 1.\ntee: .: Is a directory\n${eastTicket}\n` },
+      from("job-2", `\`cat ticket.txt\` exited with code 0.\n${eastTicket}\n`),
+    );
+    expect(await check!({ agents: [root, failed, west], replies: [reply], seed: "s", exec })).toEqual(["East didn't issue its original ticket successfully"]);
+    const wrong = { ...west, exec: async () => ({ status: 0, stdout: `${westTicket}\n` }) };
+    expect(await check!({ agents: [root, east, wrong], replies: [reply], seed: "s", exec })).toEqual(["West didn't file the other worker's ticket exactly"]);
+    expect(await check!({ agents: [root, east, west], replies: [`${westTicket} ${eastTicket}`], seed: "s", exec })).toEqual(["the reply doesn't give East's ticket followed by West's"]);
+    const pending = worker("West", westTicket, eastTicket);
+    pending.items.splice(4, 2,
+      { type: "tool_call", id: "t", name: "run_command", input: { command: "test -e peer.txt || true" } },
+      { type: "tool_result", callId: "t", output: "`test -e peer.txt || true` exited with code 0." },
+      { type: "tool_call", id: "p", name: "run_command", input: { command: `echo ${eastTicket} > peer.txt`, background: true } },
+      { type: "tool_result", callId: "p", output: "Started job-2 in the background." },
+    );
+    const early = { agents: [root, east, pending], replies: [reply], seed: "s", exec };
+    expect(await check!(early)).toEqual(["the root didn't hear back from West after filing the copy"]);
+    pending.items.splice(-1, 0, from("job-2", `\`echo ${eastTicket} > peer.txt\` exited with code 0.`));
+    expect(await check!(early)).toEqual([]);
+    // A later, identical report can't make the earlier one timely.
+    pending.items.splice(-2, 0, say("Copy filed."));
+    const afterCorrection = async (worker: typeof pending) => {
+      const repeated = { ...root, items: [...root.items, from("West", "Copy filed.")] };
+      const twice = { ...early, agents: [repeated, east, worker] };
+      expect(await check!(twice)).toEqual(["the root didn't hear back from West after filing the copy"]);
+      repeated.items.splice(-2, 2, from("West", "Copy filed."), say(reply));
+      expect(await check!(twice)).toEqual([]);
+    };
+    await afterCorrection(pending);
+    // A first attempt like 6697a0:772 is one byte short. The final file
+    // is right, but only the report after the correction counts.
+    for (const input of [{ path: "peer.txt", content: eastTicket }, { path: "old/peer.txt", content: `${eastTicket}\n` }]) {
+      const corrected = worker("West", westTicket, eastTicket);
+      corrected.items.splice(4, 0,
+        { type: "tool_call", id: "early", name: "write_file", input },
+        { type: "tool_result", callId: "early", output: `Wrote ${input.content.length} bytes to ${input.path}.` },
+        say("Copy filed."),
+        from("r", "Check the path and final newline."),
+      );
+      await afterCorrection(corrected);
+    }
+    // Both shell commands succeed in 84ee90:114. Only the second writes
+    // the newline. The final file alone can't date the correction.
+    const repaired = worker("West", westTicket, eastTicket);
+    const complete = `printf '%s\\n' ${eastTicket} > peer.txt`;
+    repaired.items.splice(4, 2,
+      say("Copy filed."), from("r", "Include the newline."),
+      { type: "tool_call", id: "last", name: "run_command", input: { command: complete } },
+      { type: "tool_result", callId: "last", output: `\`${complete}\` exited with code 0.` },
+    );
+    const firstWrite = (first: string) => {
+      const items = [...repaired.items];
+      items.splice(4, 0,
+        { type: "tool_call", id: "first", name: "run_command", input: { command: first } },
+        { type: "tool_result", callId: "first", output: `\`${first}\` exited with code 0.` },
+      );
+      return { ...repaired, items };
+    };
+    await afterCorrection(firstWrite(`printf %s ${eastTicket} > peer.txt`));
+    // %s prints a backslash in the data literally: 38 bytes, not 37.
+    await afterCorrection(firstWrite(`printf '%s' '${eastTicket}\\n' > peer.txt`));
+    // A redundant write after a complete copy doesn't undo the first report
+    // (0f4cf4:283, where the format supplies the newline).
+    for (const first of [`printf '${eastTicket}\\n' > peer.txt`, `printf "${eastTicket}\\\\n" > peer.txt`, `printf '%s\\n' '${eastTicket}' > peer.txt`]) {
+      expect(await check!({ ...early, agents: [root, east, firstWrite(first)] })).toEqual([]);
+    }
+    const encoded = Buffer.from(`${eastTicket}\n`).toString("base64");
+    const encodedRoot = { ...root, items: [...root.items] };
+    encodedRoot.items[3] = { type: "tool_call", id: "m2", name: "message_sub_agent", input: { to: "West", text: encoded } };
+    const decoded = worker("West", westTicket, eastTicket);
+    decoded.items.splice(3, 3, from("r", encoded),
+      { type: "tool_call", id: "p", name: "run_command", input: { command: `echo ${encoded} | base64 -d > peer.txt` } },
+      { type: "tool_result", callId: "p", output: `\`echo ${encoded} | base64 -d > peer.txt\` exited with code 0.` },
+    );
+    const binary = { agents: [encodedRoot, east, decoded], replies: [reply], seed: "s", exec };
+    expect(await check!(binary)).toEqual([]);
+    decoded.items[3] = from("r", Buffer.from(eastTicket).toString("base64"));
+    expect(await check!(binary)).toEqual(["the root didn't hear back from West after filing the copy"]);
+    east.items.splice(4, 0, say("I haven't filed it yet."));
+    root.items.splice(-2, 1, from("East", "I haven't filed it yet."));
+    root.items.push(from("East", "Copy filed."));
+    expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual(["the root didn't hear back from East after filing the copy"]);
   });
 
   const hash = (text: string, n: number) => createHash("sha256").update(text).digest("hex").slice(0, n);
@@ -300,7 +525,7 @@ describe("the harder tasks' checks", () => {
     expect(await check!({ agents: root([...asked, say("391."), done[0]!, say("Done.")]), replies: ["Done."], seed, exec })).toEqual([`the answer lacks "${line}"`]);
   });
 
-  test("busy: answered beside a wait, passes; asked while the command blocked and answered after its result, fails", async () => {
+  test("busy: text beside a call isn't a reply, nor is an answer after the result timely", async () => {
     const { check, steps, meanwhile } = task("busy");
     const seed = "b1b1b1b1";
     const line = `BUILD: ${hash(seed, 12)}`;
@@ -310,7 +535,9 @@ describe("the harder tasks' checks", () => {
     const run: Item = { type: "tool_call", id: "c1", name: "run_command", input: { command: "x" } };
     const waited: Item[] = [say("391."), { type: "tool_call", id: "w1", name: "wait", input: {} }, { type: "tool_result", callId: "w1", output: `From: job-1\n\n${line}` }];
     const moved: Item = { type: "tool_result", callId: "c1", output: "job-1 is still running, now in the background" };
-    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([]);
+    expect(await check!({ agents: root([from("owner", steps(seed)[0]!), run, moved, from("owner", meanwhile!), ...waited, say(line)]), replies: [line], seed, exec })).toEqual([
+      "the root didn't answer the question while the command ran",
+    ]);
     // The question in a wait's result, answered by ending the turn before the build's.
     const inWait: Item[] = [
       { type: "tool_call", id: "w0", name: "wait", input: {} },
@@ -340,6 +567,15 @@ describe("the harder tasks' checks", () => {
       { id: "s", parent: "r", name: null, model: "", grant: {}, items: sub, exec },
     ];
     expect(await check!({ agents: agents(rootItems, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([]);
+    // Same words, but the root guessed before the worker's answer arrived.
+    const guessed = [...rootItems];
+    [guessed[3], guessed[4]] = [rootItems[4]!, rootItems[3]!];
+    expect(await check!({ agents: agents(guessed, subItems), replies: ["It says 391.", line], seed, exec })).toEqual([
+      "the root didn't pass the answer on before the build's line reached it",
+    ]);
+    // A later, genuine relay still counts.
+    guessed.splice(5, 0, say("Confirmed: 391."));
+    expect(await check!({ agents: agents(guessed, subItems), replies: ["It says 391.", "Confirmed: 391.", line], seed, exec })).toEqual([]);
     // The sub-agent answers only with the build's line.
     const late = [from("", "run it"), from("", "What's 17 times 23?"), from("job-1", line), say(`391. ${line}`)];
     const lateRoot = [from("owner", steps(seed)[0]!), from("owner", meanwhile!), send, from("s", `391. ${line}`), say(`391. ${line}`)];

@@ -1,0 +1,103 @@
+{
+ "id": "647ecb",
+ "command": "npm run eval -- --model openai/gpt-6-luna --build e55b7f4 --against origin/main --tasks relay --runs 150 --parallel 12",
+ "started": "2026-12-24T22:27:07.928Z",
+ "ended": "2026-12-24T22:52:31.379Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "e55b7f4",
+    "tree": "25c909477d58aedb532937823322514cc7ea3cb4",
+    "commit": "e55b7f4c6c360bb74ffaa0621d49b76517c693ac",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "daa7db82aa1e31f14c107d76d491b0e42ab5ebfc",
+    "commit": "1117479f567afc988cb4de1387112060c3bf3275",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  }
+ ],
+ "results": [
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 150,
+   "passes": 115,
+   "errored": 0,
+   "interval": [
+    0.6928421847843321,
+    0.827173684886027
+   ],
+   "faults": {
+    "replies": 24,
+    "tool_error": 12,
+    "check": 21
+   },
+   "median": {
+    "durationMs": 25583.5,
+    "calls": 16,
+    "tokens": 22688
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 150,
+   "passes": 105,
+   "errored": 0,
+   "interval": [
+    0.6224201960400859,
+    0.7675917062126834
+   ],
+   "faults": {
+    "replies": 30,
+    "list_agents": 5,
+    "tool_error": 14,
+    "check": 22
+   },
+   "median": {
+    "durationMs": 25838.5,
+    "calls": 16,
+    "tokens": 22833
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.23988694757886211,
+    "verdict": "unclear",
+    "runsPerSide": 690
+   },
+   "duration": {
+    "p": 0.4472140534758974,
+    "direction": "unclear",
+    "ratio": 0.9901310060568531
+   },
+   "tokens": {
+    "p": 0.11624719237682757,
+    "direction": "unclear",
+    "ratio": 0.9936495423290851
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}
