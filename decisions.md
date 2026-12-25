@@ -8,7 +8,8 @@ Set by the maintainer in [JEN-51](https://linear.app/reveer/issue/JEN-51), revie
 
 - **JEN-51's work merges as part of the task, one agent at a time.** Astra's goes first, then another agent starts from the new `main`, so the issue stays open when #48 merges. Supersedes the issue's first rule, that nothing merges from it.
 - **The runtime's reminder to answer now stays only while a command runs, not when only sub-agents are outstanding.** Supersedes in part 2026-12-12's "Keep the runtime reminder". *Why:* it pushed a parent asked to put a question to its sub-agent into answering for it, in 13 of 30 `sub-busy` runs on `main` against none (`evals/2026-12-24T1157-6c3712`, on #48's branch).
-- **jen stops trimming replies, rather than telling agents that it does.** *Why:* the trimming loses a file's last line break when an agent replies with its contents, and jen causes that itself. Not yet built or measured.
+- **jen stops trimming replies, rather than telling agents that it does.** *Why:* the trimming loses a file's last line break when an agent replies with its contents, and jen causes that itself. Delivering replies exactly cost nothing: `exchange` 140 against 139 and `question` 144 against 140 of 150 (`evals/2026-12-24T1736-4583c9`).
+- **`view_sub_agent` looks up the names of a sub-agent's own sub-agents when it's opened, and jen doesn't store them.** A deleted one shows as `sub-agent`. *Why:* the runtime already lists them, and a label isn't worth a table in every agent's database. *Rejected:* #48's first version, which stored each name to keep a deleted agent's.
 
 Set by the maintainer in [JEN-52](https://linear.app/reveer/issue/JEN-52):
 
