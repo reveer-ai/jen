@@ -55,6 +55,12 @@ Drop the request to preserve whitespace in files. Without it, `245df7` had three
 
 Keep the two sentences about private workspaces and passing file contents. In `23548c`, with them versus without them, `exchange` took 19.14 vs 19.73 seconds at the median (p=.016) and used 47,556 vs 48,829 tokens (p=.036). The pass counts were inconclusive: 135 vs 140 of 150 on `exchange` and 142 vs 138 on `question`. A worker can still search for a private file or start a long sleep and forget it (`:304`). The time and token savings, measured across all runs, justify the hint.
 
+## Combined result
+
+In `84933c`, the branch passed 640/660 against 598/660 on `main`. Showing the receipt accounted for 30 of the 42 extra passes (`:28` vs `:27`). Without `audit` it was 610 vs 598 of 630; on the original 20 tasks, 585 vs 576 of 600. Neither smaller difference was significant. In `sub-busy`, parents gave the answer before receiving it in 0 vs 11 runs. Two of those controls still passed by relaying the answer a second time (`:830,1095`).
+
+`relay` fell from 28 to 21 of 30 (p=.042). The lead sometimes asked before hearing from the writer (`:373`); repeated questions could prompt the root to ask the owner several times (`:461`). A separate comparison on the same builds (`647ecb`) found 115 vs 105 of 150 (p=.240). Neither comparison had any worker text with surrounding whitespace on `relay`. Leave the general delegation instructions alone.
+
 ## Risks / Trade-offs
 
 - **Older conversations.** A result with no job marker stays hidden. A call with no known name shows `sub-agent`, including a first call viewed before the permission check. Names can repeat. They are labels for the viewer; addressing still uses IDs. The store creates the table on open without rewriting any saved items.

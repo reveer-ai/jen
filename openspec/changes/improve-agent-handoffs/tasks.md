@@ -22,5 +22,5 @@
 
 ## 4. Verify the combination
 
-- [ ] 4.1 Compare the finished build against `origin/main` at 30 runs per task and side on Luna, `--parallel 12`. Commit every evaluation. Recount with and without `audit` and on the original tasks.
+- [x] 4.1 Compare the finished build against `origin/main` at 30 runs per task and side on Luna, `--parallel 12` (`84933c`). Commit every evaluation. Recount with and without `audit` and on the original tasks. Check the `relay` loss separately at 150 per side (`647ecb`).
 - [x] 4.2 Run `npm run check`, `npm test`, the model adapter, agent container and runtime live checks, and strict OpenSpec validation.
