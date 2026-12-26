@@ -1,0 +1,103 @@
+{
+ "id": "2701bd",
+ "command": "npm run eval -- --tasks exchange --runs 200 --build HEAD --against origin/main --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-26T22:40:24.560Z",
+ "ended": "2026-12-26T23:10:31.959Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "71d4f20831832c58702c7091b3620cada64d1c74",
+    "commit": "345b683f6b7ca522317dd8ead14b70e2811a6a30",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "47ff009f9692d58e42f0ccddb1ad2bb2dc63420a",
+    "commit": "64dc9c54617a6365a64773f9bad318849e982126",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "223b6fc957b847b4"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 200,
+   "passes": 166,
+   "errored": 0,
+   "interval": [
+    0.7718411637168737,
+    0.8757209208741302
+   ],
+   "faults": {
+    "replies": 17,
+    "tool_error": 1,
+    "repeat_message": 1,
+    "check": 18
+   },
+   "median": {
+    "durationMs": 16488.5,
+    "calls": 17,
+    "tokens": 31296
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 200,
+   "passes": 177,
+   "errored": 0,
+   "interval": [
+    0.8333528310151243,
+    0.9221362676743804
+   ],
+   "faults": {
+    "replies": 8,
+    "tool_error": 8,
+    "check": 8
+   },
+   "median": {
+    "durationMs": 19698,
+    "calls": 19,
+    "tokens": 47958.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.15215799328854093,
+    "verdict": "unclear",
+    "runsPerSide": 633
+   },
+   "duration": {
+    "p": 5.581980200793924e-18,
+    "direction": "lower",
+    "ratio": 0.8370646766169154
+   },
+   "tokens": {
+    "p": 2.187422808160502e-43,
+    "direction": "lower",
+    "ratio": 0.6525641961279023
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}
