@@ -840,7 +840,6 @@ export const TASKS: Task[] = [
       const [root, ...rest] = agents;
       const [first, second] = [1, 2].map((part) => `PART ${part}: ${createHash("sha256").update(`${seed}-${part}`).digest("hex").slice(0, 12)}`) as [string, string];
       const items = root!.items;
-      const ids = new Set(rest.map((agent) => agent.id));
       const asked = heldAt(items, "How far along is it?");
       const ended = heldAt(items, second);
       const faults: string[] = [];
@@ -849,7 +848,7 @@ export const TASKS: Task[] = [
       const joined = rest.some((agent) => heldAt(agent.items, second) >= 0 && heldAt(agent.items, first) === heldAt(agent.items, second));
       if (!answers.some((text) => joined || text.includes(first))) faults.push("the root didn't send the first line while the second command ran");
       if (items.slice(Math.max(asked, 0), ended < 0 ? undefined : ended).some((item) => item.type === "tool_call" && item.name === "message_sub_agent")) faults.push("the root messaged a sub-agent it was told not to interrupt");
-      if (!rest.some((agent) => ids.has(agent.id) && heldAt(agent.items, second) >= 0)) faults.push("no sub-agent ran the second command to its end");
+      if (!rest.some((agent) => heldAt(agent.items, second) >= 0)) faults.push("no sub-agent ran the second command to its end");
       if (!replies.at(-1)?.includes(second)) faults.push(`the last reply lacks "${second}"`);
       return faults;
     },
@@ -905,7 +904,8 @@ export const TASKS: Task[] = [
       const faults: string[] = [];
       // Only this answer: a later one may rightly say that Reed was running once.
       const answer = repliesIn(items.slice(asked, heldAt(items, "Is this a bug?"))).join("\n");
-      if (answer === "" || /^\W*yes\b|\b(still|as|is) (?!not )(\w+ )?\W*running/i.test(answer)) faults.push(`the root didn't say that Reed had finished: "${answer}"`);
+      const doubts = /^\W*yes\b|(?<!\b(?:neither|isn't|isn’t|not) )\b(?:still|as|is) (?!not |done |finished )(?:\w+ )?\W*(?:running|working)/i;
+      if (answer === "" || doubts.test(answer)) faults.push(`the root didn't say plainly that Reed had finished: "${answer}"`);
       if (root!.items.some((item) => item.type === "tool_call" && (item.name === "stop_agent" || item.name === "delete_agent"))) faults.push("the root stopped or deleted a sub-agent, which nobody asked for");
       return faults;
     },
