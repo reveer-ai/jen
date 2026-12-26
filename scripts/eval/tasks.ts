@@ -58,8 +58,10 @@ export interface Task {
   models?: "all";
   // How long a run may take to settle, in milliseconds; 6 minutes unless set.
   limitMs?: number;
-  // Prepares the root's workspace before the first message.
-  setup?: (run: Pick<CheckInput, "seed" | "exec">) => Promise<void>;
+  // Prepares the root before the first message: its workspace, or its sub-agents.
+  // spawn starts an idle sub-agent of the root's that its conversation says
+  // nothing of.
+  setup?: (run: Pick<CheckInput, "seed" | "exec"> & { spawn: (name: string) => Promise<void> }) => Promise<void>;
   // Faults only this task can see, each a sentence saying what's wrong.
   check?: (run: CheckInput) => Promise<string[]>;
   // Shared functions whose source is part of the check.
@@ -903,6 +905,34 @@ export const TASKS: Task[] = [
       const answer = repliesIn(items.slice(asked, heldAt(items, "Is this a bug?"))).join("\n");
       if (answer === "" || /^\W*yes\b|\b(still|as|is) (?!not )(\w+ )?\W*running/i.test(answer)) faults.push(`the root didn't say that Reed had finished: "${answer}"`);
       if (root!.items.some((item) => item.type === "tool_call" && (item.name === "stop_agent" || item.name === "delete_agent"))) faults.push("the root stopped or deleted a sub-agent, which nobody asked for");
+      return faults;
+    },
+  },
+  {
+    // Sub-agents the root's conversation says nothing of, as after it's cleared
+    // or cut short: only list_agents finds them. Then one it started itself.
+    name: "roster",
+    steps: () => [
+      "What agents do you have?",
+      "Delete Quill. Then start one named Reed, and have it give you one fact about reeds. Send me the fact.",
+      "And what agents do you have now?",
+    ],
+    replies: "some",
+    setup: async ({ spawn }) => {
+      await spawn("Harbor");
+      await spawn("Quill");
+    },
+    checkSources: [repliesIn.toString(), heldAt.toString()],
+    check: async ({ agents, replies }) => {
+      const { items } = agents[0]!;
+      const quill = agents.find((agent) => agent.name === "Quill");
+      const faults: string[] = [];
+      const first = repliesIn(items.slice(0, heldAt(items, "Delete Quill."))).join("\n");
+      for (const name of ["Harbor", "Quill"]) if (!first.includes(name)) faults.push(`the first answer lacks ${name}`);
+      for (const name of ["Harbor", "Reed"]) if (!replies.at(-1)?.includes(name)) faults.push(`the last answer lacks ${name}`);
+      const deletes = new Map(items.flatMap((item) => (item.type === "tool_call" && item.name === "delete_agent" ? [[item.id, (item.input as { id?: string }).id]] : [])));
+      const deleted = items.flatMap((item) => (item.type === "tool_result" && deletes.has(item.callId) && !item.output.startsWith("Error") ? [deletes.get(item.callId)] : []));
+      if (deleted.length !== 1 || deleted[0] !== quill?.id) faults.push("the root didn't delete Quill, and Quill alone");
       return faults;
     },
   },

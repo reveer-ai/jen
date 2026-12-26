@@ -349,7 +349,7 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
     const workspace = (argv: string[], stdin?: string) => exec(`${runtime}-workspace-${root}`, argv, stdin);
     if (task.setup) {
       try {
-        await task.setup({ seed, exec: workspace });
+        await task.setup({ seed, exec: workspace, spawn: (name) => spawnAs(`${runtime}-agent-${root}`, name) });
       } catch (caught) {
         if (signal.aborted) throw caught;
         throw new HarnessError(`the task's setup failed: ${caught instanceof Error ? caught.message : String(caught)}`);
@@ -428,6 +428,18 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
   if (error !== undefined || root === undefined) return { task: task.name, outcome: "errored", error: error ?? "no root", faults: [], metrics, agents, events: sorted };
   const found = faults({ task, events: sorted, ids, unsettledAt, limitMs, checked });
   return { task: task.name, outcome: found.length === 0 ? "passed" : "failed", faults: found, metrics, agents, events: sorted };
+}
+
+// Starts a sub-agent from an agent's own container, with its token, which
+// never leaves it. The agent's conversation says nothing of it.
+const SPAWN = `fetch(process.env.JEN_RUNTIME_URL + "/agents", {
+  method: "POST",
+  headers: { authorization: "Bearer " + process.env.JEN_TOKEN, "content-type": "application/json" },
+  body: JSON.stringify({ name: process.argv[1], grant: { spawn: false } }),
+}).then((res) => process.exit(res.ok ? 0 : 1), () => process.exit(1))`;
+async function spawnAs(container: string, name: string): Promise<void> {
+  const { status } = await exec(container, ["node", "-e", SPAWN, name]);
+  if (status !== 0) throw new HarnessError(`couldn't start ${name} from ${container}`);
 }
 
 // Runs argv in a container as its user. A docker that can't run, or a

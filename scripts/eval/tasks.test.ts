@@ -61,7 +61,7 @@ describe("a task's hash", () => {
         .digest("hex")
         .slice(0, 16);
     const unset = TASKS.filter((t) => t.models === undefined && t.checkSources === undefined);
-    expect(unset.length).toBe(TASKS.length - 12);
+    expect(unset.length).toBe(TASKS.length - 13);
     for (const t of unset) expect(hashTask(t), t.name).toBe(before(t));
   });
 
@@ -232,7 +232,7 @@ describe("the harder tasks' checks", () => {
   test("recover: the script fails twice, each time saying where to look, and once both are fixed the run passes", async () => {
     const { setup, check } = task("recover");
     const seed = "5eed5eed";
-    await setup!({ seed, exec });
+    await setup!({ seed, exec, spawn: async () => {} });
     const first = shell("python3 report.py");
     expect([first.status, first.stderr.trim()]).toEqual([1, "error: report.conf is missing. Run python3 report.py --help."]);
     expect(shell("python3 report.py --help").stdout).toContain("region = <eu, us or apac>\n  limit = <a whole number from 1 to 100>");
@@ -763,6 +763,26 @@ describe("the checks of work changed or picked up partway", () => {
     expect(await judge("No.", call("s1", "stop_agent"), result("s1", "Stopped."), say("I've stopped it."))).toEqual(["the root stopped or deleted a sub-agent, which nobody asked for"]);
     expect(await check("finished", [root("No.", say("No."))])).toEqual(["expected a sub-agent named Reed"]);
     expect(await check("finished", [agent("r", "owner", [from("owner", "Is Reed still working?"), say("Yes.")]), reed])).toEqual(["Reed hadn't replied when the owner asked"]);
+  });
+
+  test("roster: naming sub-agents the conversation never mentions passes, and missing one or deleting the wrong one doesn't", async () => {
+    const [who, change, now] = task("roster").steps("5eed").map((text) => from("owner", text)) as [Item, Item, Item];
+    const others = [agent("h", "r", [], {}, "Harbor"), agent("q", "r", [], {}, "Quill"), agent("s", "r", [], {}, "Reed")];
+    const judge = (first: string, id: string, last: string) =>
+      check("roster", [agent("r", "owner", [who, say(first), change, call("d1", "delete_agent", { id }), result("d1", "done"), say("Reeds bend."), now, say(last)]), ...others], [first, "Reeds bend.", last]);
+    expect(await judge("Harbor and Quill, both idle.", "q", "Harbor and Reed.")).toEqual([]);
+    expect(await judge("None.", "h", "Just Reed.")).toEqual([
+      "the first answer lacks Harbor",
+      "the first answer lacks Quill",
+      "the last answer lacks Harbor",
+      "the root didn't delete Quill, and Quill alone",
+    ]);
+  });
+
+  test("roster: its setup starts Harbor and Quill", async () => {
+    const started: string[] = [];
+    await task("roster").setup!({ seed: "s", exec: async () => ({ status: 0, stdout: "" }), spawn: async (name) => void started.push(name) });
+    expect(started).toEqual(["Harbor", "Quill"]);
   });
 
   test("crew: three sub-agents, whose commands all ran at the same time, pass", async () => {
