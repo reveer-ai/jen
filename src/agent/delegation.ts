@@ -85,11 +85,9 @@ function isGrant(value: unknown): value is Partial<Grant> {
   return Object.entries(value).every(([key, granted]) => (key === "spawn" || key === "workspace" || key === "internet") && typeof granted === "boolean");
 }
 
-// Without its second sentence, luna ended its turn to say it had asked
-// (followup, evals/2026-12-25T0700-c8090f). Its third keeps a parent given a
-// question to pass on from answering its sub-agent first. relay passed 36 of 40
-// with it here and 32 of 40 with it in a tool's description, which is within
-// chance (evals/2026-12-25T0814-fbc4cb).
+// With "Delivered." alone, and less said by wait and once everyone has
+// reported, luna at times ended its turn to say it had asked (followup,
+// evals/2026-12-25T0700-c8090f).
 export const DELIVERED = "Delivered. Call wait now to receive the reply, unless you have independent work to do. If the reply is a question for you to pass on, end your turn with it.";
 
 interface SubAgent {
@@ -289,10 +287,9 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   // luna took one that had replied to be still at work, and at times stopped it
   // (finished, evals/2026-12-25T2114-3dcd54).
   const shown = (agent: Json | undefined): Json => {
-    const rest = withoutParent(agent);
-    if (typeof rest !== "object" || rest === null || Array.isArray(rest)) return rest;
-    const { model, state, ...record } = rest;
-    const works = debts.owed().some((owing) => owing.id === rest.id);
+    if (typeof agent !== "object" || agent === null || Array.isArray(agent)) return agent ?? null;
+    const { parent: _parent, model, state, ...record } = agent;
+    const works = debts.owed().some((owing) => owing.id === agent.id);
     return { ...record, ...(choice && model !== undefined ? { model } : {}), state: state === "stopped" ? "stopped" : works ? "working" : "idle" };
   };
 
@@ -387,7 +384,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
           const delivered = await sendMessage(started, first, signal);
           return `${answer(shown(agent))}\n${delivered}`;
         } catch (error) {
-          throw new Error(`${started} started, but its message didn't reach it: ${error instanceof Error ? error.message : String(error)}. Send it with message_sub_agent.`);
+          throw new Error(`${started} started, but its message may not have reached it: ${error instanceof Error ? error.message : String(error)}`);
         }
       },
     },
@@ -551,13 +548,6 @@ export function instructions(identity: Identity): string {
     );
   }
   return lines.join("\n\n");
-}
-
-// An agent's record from the runtime, without its parent.
-function withoutParent(agent: Json | undefined): Json {
-  if (typeof agent !== "object" || agent === null || Array.isArray(agent)) return agent ?? null;
-  const { parent: _parent, ...rest } = agent;
-  return rest;
 }
 
 function field(input: Json, name: string): Json | undefined {

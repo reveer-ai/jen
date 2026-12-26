@@ -396,6 +396,23 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     store.close();
   });
 
+  // Each waits in the inbox without answering the message that did arrive.
+  test.each([
+    ["an empty reply to something earlier", { from: "a1", text: "" }],
+    ["a reply that says more is coming", { from: "a1", text: "Started.", working: true }],
+  ] as const)("with %s in the inbox, a message that never arrives leaves the debt for the one before it", (_what, waiting) => {
+    const store = openStore(path);
+    for (const message of [waiting, undefined]) {
+      store.owe("a1");
+      store.sentTo("a1");
+      if (message) store.accept(message);
+    }
+    store.owe("a1");
+    store.clearUnsent();
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.close();
+  });
+
   test("a reply is queued marked working while anything is outstanding", () => {
     const store = openStore(path);
     store.startJob("npm test");

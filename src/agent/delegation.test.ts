@@ -279,7 +279,7 @@ describe("a sub-agent starts with its first message", () => {
     const spawned = spawns(input);
     answer = (method, path) => (path.endsWith("/messages") ? { status: 503, body: { error: "Writer isn't answering" } } : spawned(method, path));
     await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(
-      "d1d1d1d1d1d1 started, but its message didn't reach it: the runtime answered 503: Writer isn't answering. Send it with message_sub_agent.",
+      "d1d1d1d1d1d1 started, but its message may not have reached it: the runtime answered 503: Writer isn't answering",
     );
     expect(debts.owed.size).toBe(0);
   });
@@ -1008,6 +1008,23 @@ describe("a call on a sub-agent that a stop cut short", () => {
     expect(store.load()).toContainEqual({ type: "message", role: "user", from: sub, text: notice });
     expect(store.owed()).toEqual([]);
     expect(second.working).toBe(false);
+  });
+
+  test.each([
+    ["message_sub_agent", { to: sub, text: "Write it." }],
+    ["spawn_agent", { name: "Writer", text: "Write it.", grant: { spawn: false } }],
+  ])("a message %s delivered is still owed a reply after a restart", async (name, input) => {
+    const agent = { id: sub, parent: root.id, name: "Writer", grant: { spawn: false }, state: "running" };
+    const runtime = { request: async (method: string) => (method === "GET" ? [agent] : agent) } as unknown as RuntimeClient;
+    await delegationTools(root, runtime, store).find((t) => t.name === name)!.run(input, signal);
+    store.close();
+    store = openStore(join(dir, "agent.db"));
+    const second = recovering(runtime);
+    second.start();
+    second.accept({ from: root.parent, text: "go" });
+    await second.idle();
+    expect(resultOf("w1")).toBeUndefined();
+    expect(store.owed()).toEqual([{ id: sub }]);
   });
 
   test("a second message cut short leaves what the sub-agent owed for the first", async () => {

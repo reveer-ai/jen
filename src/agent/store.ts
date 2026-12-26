@@ -17,7 +17,7 @@ export interface Inbound {
 export const endsDebtOnDelivery = (message: Inbound) => message.text !== "" && !message.working;
 
 // An entry in the outbox: a reply waiting to be posted to the parent, with
-// working set when the agent still had work outstanding as it replied.
+// working set when the agent still had work to do as it replied.
 export interface Outgoing {
   seq: number;
   text: string;
@@ -202,7 +202,7 @@ export function openStore(path: string): Store {
   const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
   const selectFrom = db.prepare("SELECT text FROM inbox WHERE sender = ? ORDER BY seq");
   const deleteFrom = db.prepare("DELETE FROM inbox WHERE sender = ?");
-  const keepWorking = db.prepare("UPDATE inbox SET working = 1 WHERE sender = ? AND text <> '' AND working = 0");
+  const keepWorking = db.prepare("UPDATE inbox SET working = 1 WHERE sender = ? AND working = 0");
   const nextJob = db.prepare("INSERT INTO jobs (one, last) VALUES (1, 1) ON CONFLICT (one) DO UPDATE SET last = last + 1 RETURNING last");
   const setReplyOwed = db.prepare("INSERT OR IGNORE INTO reply_owed (one) VALUES (1)");
   const clearReplyOwed = db.prepare("DELETE FROM reply_owed");
