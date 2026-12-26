@@ -41,10 +41,16 @@ describe("the fault rules", () => {
     expect(kinds(observe(clean().slice(0, -1)))).toEqual(["replies"]);
   });
 
-  test("list_agents: any such call", () => {
-    expect(faults(observe([...clean().slice(0, -1), callTool("root", "c9", "list_agents"), result("root", "c9", "[]"), clean().at(-1)!]))).toEqual([
-      { kind: "list_agents", detail: "1 list_agents calls" },
-    ]);
+  test("list_agents: a second look with nothing new since the first", () => {
+    const look = (id: string) => [callTool("root", id, "list_agents"), result("root", id, "[]")];
+    const judge = (...between: Event[]) => faults(observe([...clean().slice(0, -1), ...look("c8"), ...between, clean().at(-1)!]));
+    expect(judge()).toEqual([]);
+    expect(judge(...look("c9"))).toEqual([{ kind: "list_agents", detail: "1 list_agents calls with nothing new since the last" }]);
+    // Neither looking at one of them nor another agent's news is news.
+    expect(judge(callTool("root", "v1", "view_sub_agent", { id: "sub" }), result("root", "v1", "…"), ...look("c9"))).toHaveLength(1);
+    // A message, or a change it made itself, is.
+    expect(judge({ t: 1, agent: "root", kind: "item", item: { type: "message", role: "user", from: "sub", text: "391" } }, ...look("c9"))).toEqual([]);
+    expect(judge(callTool("root", "s1", "stop_agent", { id: "sub" }), result("root", "s1", "{}"), ...look("c9"))).toEqual([]);
   });
 
   test("tool_error: a refused or failed call", () => {
@@ -122,7 +128,7 @@ describe("the fault rules", () => {
   });
 
   test("a run shows a fault of each kind it has", () => {
-    const events: Event[] = [...clean().slice(0, -1), callTool("root", "c9", "list_agents"), result("root", "c9", "Error: no"), clean().at(-1)!, { t: 1, agent: "root", kind: "error", item: { message: "x" } }];
+    const events: Event[] = [...clean().slice(0, -1), callTool("root", "c8", "list_agents"), callTool("root", "c9", "list_agents"), result("root", "c9", "Error: no"), clean().at(-1)!, { t: 1, agent: "root", kind: "error", item: { message: "x" } }];
     expect(kinds(observe(events, { unsettledAt: 1, checked: ["wrong"] }))).toEqual(["settle", "list_agents", "tool_error", "model_error", "check"]);
   });
 });

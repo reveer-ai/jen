@@ -98,8 +98,8 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   }
   const items = events.flatMap((e) => (e.kind === "item" ? [{ agent: e.agent, item: e.item }] : []));
   const calls = items.flatMap(({ agent, item }) => (item.type === "tool_call" ? [{ agent, item }] : []));
-  const polls = calls.filter(({ item }) => item.name === "list_agents").length;
-  if (polls > 0) found.push({ kind: "list_agents", detail: `${polls} list_agents calls` });
+  const polls = ids.reduce((sum, id) => sum + pollsIn(itemsOf(events, id)), 0);
+  if (polls > 0) found.push({ kind: "list_agents", detail: `${polls} list_agents calls with nothing new since the last` });
   // A read_file of a file that doesn't exist isn't a fault: checking whether
   // a file exists before creating it is ordinary.
   const named = new Map(calls.map(({ item }) => [item.id, item.name]));
@@ -120,6 +120,24 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   if (publishes > 0) found.push({ kind: "publish_ui", detail: `${publishes} publish_ui calls` });
   for (const detail of checked) found.push({ kind: "check", detail });
   return found;
+}
+
+// How often the agent listed its sub-agents again when it had heard nothing
+// and changed nothing since it last did, which is polling where it should
+// wait. One look is ordinary: 184 of 41,399 earlier runs had one, and only 9 of
+// those looked again like this.
+const CHANGES = ["spawn_agent", "message_sub_agent", "stop_agent", "start_agent", "delete_agent"];
+function pollsIn(items: readonly Item[]): number {
+  let polls = 0;
+  let looked = false;
+  for (const item of items) {
+    if ((item.type === "message" && item.role === "user") || (item.type === "tool_call" && CHANGES.includes(item.name))) looked = false;
+    else if (item.type === "tool_call" && item.name === "list_agents") {
+      if (looked) polls++;
+      looked = true;
+    }
+  }
+  return polls;
 }
 
 // The run's metrics, but for its usage.
