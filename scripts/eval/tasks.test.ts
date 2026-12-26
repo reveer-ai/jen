@@ -386,6 +386,20 @@ describe("the harder tasks' checks", () => {
     );
     expect(await check!({ agents: [root, east, west], replies: [reply], seed: "s", exec })).toEqual([]);
 
+    // West is started only once East has issued its ticket, and that first message carries it.
+    const spawned = (id: string, text: string) => agent("r", "owner", from("East", eastTicket),
+      { type: "tool_call", id: "s2", name: "spawn_agent", input: { name: "West", text } },
+      { type: "tool_result", callId: "s2", output: JSON.stringify({ id, state: "running" }) },
+      from("West", westTicket),
+      { type: "tool_call", id: "m1", name: "message_sub_agent", input: { to: "East", text: westTicket } },
+      { type: "tool_result", callId: "m1", output: "Delivered." },
+      from("West", "Copy filed."), from("East", "Copy filed."), say(reply),
+    );
+    const withFirst = (root: ReturnType<typeof agent>) => check!({ agents: [root, east, west], replies: [reply], seed: "s", exec });
+    expect(await withFirst(spawned("West", `File this: ${eastTicket}`))).toEqual([]);
+    expect(await withFirst(spawned("West", "Issue a ticket."))).toEqual(["the root didn't hear back from West after filing the copy"]);
+    expect(await withFirst(spawned("Other", `File this: ${eastTicket}`))).toEqual(["the root didn't hear back from West after filing the copy"]);
+
     const padded = worker("East", eastTicket, westTicket);
     padded.items.splice(-1, 1, say("  Copy filed.\n"));
     const delivery = (text: string) => {

@@ -514,10 +514,12 @@ export const TASKS: Task[] = [
         // Match that same payload at each handoff, not just any base64 text.
         const encoded = Buffer.from(expected).toString("base64");
         const carries = (text: string) => text.includes(expected.trim()) || text.includes(encoded);
+        // A later message to the worker, or the first, which starts it.
+        const started = root!.items.find((item) => item.type === "tool_result" && !item.output.startsWith("Error") && item.output.includes(`"id":"${worker.id}"`));
         const sent = root!.items.findIndex((item) => {
-          if (item.type !== "tool_call" || item.name !== "message_sub_agent") return false;
-          const input = item.input as { to?: string; text?: string } | null;
-          return input?.to === worker.id && typeof input.text === "string" && carries(input.text);
+          if (item.type !== "tool_call" || !carries(JSON.stringify(item.input))) return false;
+          if (item.name === "spawn_agent") return started?.type === "tool_result" && started.callId === item.id;
+          return item.name === "message_sub_agent" && (item.input as { to?: string }).to === worker.id;
         });
         // The files prove the end state. To check when the root replied,
         // match the worker's report after filing to its delivery upstairs.
