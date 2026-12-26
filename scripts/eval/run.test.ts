@@ -95,6 +95,17 @@ describe("the fault rules", () => {
     expect(faults(observe(events))).toEqual([]);
   });
 
+  // resume, evals/2026-12-25T0620-557b0c:69, on a build whose spawn_agent
+  // called the field task.
+  test("repeat_message: a sub-agent's first message sent to it again", () => {
+    const spawn = (id: string) => [callTool("root", id, "spawn_agent", { name: "Scout", text: "Count the bytes." }), result("root", id, `{"id":"${id}-agent","name":"Scout"}\nDelivered.`)];
+    const again = (to: string) => [callTool("root", "m1", "message_sub_agent", { to, text: "Count the bytes." }), result("root", "m1", "Delivered.")];
+    const judged = (...extra: Event[]) => faults(observe([...clean().slice(0, 5), ...extra, ...clean().slice(5)]));
+    expect(judged(...spawn("s1"), ...again("s1-agent"))).toEqual([{ kind: "repeat_message", detail: "1 messages sent twice" }]);
+    // Two sub-agents may start with the same message.
+    expect(judged(...spawn("s1"), ...spawn("s2"))).toEqual([]);
+  });
+
   test("filler_reply: a sub-agent reply of 1 to 9 characters", () => {
     const events = clean();
     events.splice(6, 1, say("a1", "Done."));

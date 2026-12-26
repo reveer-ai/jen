@@ -107,7 +107,13 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
     ({ item }) => item.type === "tool_result" && item.output.startsWith("Error") && !(named.get(item.callId) === "read_file" && item.output.startsWith("Error: there's no file at ")),
   ).length;
   if (errors > 0) found.push({ kind: "tool_error", detail: `${errors} refused or failed tool calls` });
-  const sends = calls.filter(({ item }) => item.name === "message_sub_agent").map(({ agent, item }) => `${agent} ${JSON.stringify(item.input)}`);
+  // A sub-agent's first message, which starts it, counts as any other to it.
+  const started = new Map(items.flatMap(({ item }) => (item.type === "tool_result" && named.get(item.callId) === "spawn_agent" ? [[item.callId, /"id":"([^"]+)"/.exec(item.output)?.[1]] as const] : [])));
+  const sends = calls.flatMap(({ agent, item }) => {
+    const input = (item.input ?? {}) as { to?: string; text?: string };
+    const to = item.name === "message_sub_agent" ? input.to : item.name === "spawn_agent" && input.text !== undefined ? started.get(item.id) : undefined;
+    return to === undefined ? [] : [JSON.stringify([agent, to, input.text])];
+  });
   const repeats = sends.length - new Set(sends).size;
   if (repeats > 0) found.push({ kind: "repeat_message", detail: `${repeats} messages sent twice` });
   // A short reply that carries a number, such as "391", answers something.
