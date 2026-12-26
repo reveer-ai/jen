@@ -1,0 +1,153 @@
+{
+ "id": "6e0afb",
+ "command": "npm run eval -- --tasks roster,finished --runs 30 --build refs/jen53/mention --against HEAD --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-26T21:29:00.337Z",
+ "ended": "2026-12-26T21:47:39.172Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/mention",
+    "tree": "f72fc78e76349ec4a6f185d36eb706ef5e5f44d1",
+    "commit": "bccf1005ec69292cdff54ca23ff3e5384a485a01",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "HEAD",
+    "tree": "6dabfcd749ba31ad6c0ab8bde00343a7eee4612a",
+    "commit": "be92092aa89e11f7449c7b986e3ea0d79475ea71",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "roster",
+   "hash": "98d7e8ca7cad333e"
+  },
+  {
+   "name": "finished",
+   "hash": "700508f8c692e5f3"
+  }
+ ],
+ "results": [
+  {
+   "task": "roster",
+   "side": "a",
+   "runs": 30,
+   "passes": 20,
+   "errored": 0,
+   "interval": [
+    0.4878005164454384,
+    0.8076950191632386
+   ],
+   "faults": {
+    "check": 10
+   },
+   "median": {
+    "durationMs": 75362.5,
+    "calls": 9,
+    "tokens": 8227
+   }
+  },
+  {
+   "task": "roster",
+   "side": "b",
+   "runs": 30,
+   "passes": 15,
+   "errored": 0,
+   "interval": [
+    0.33154125640533766,
+    0.6684587435946623
+   ],
+   "faults": {
+    "check": 15
+   },
+   "median": {
+    "durationMs": 75532.5,
+    "calls": 9,
+    "tokens": 8175.5
+   }
+  },
+  {
+   "task": "finished",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 75188,
+    "calls": 9,
+    "tokens": 8995
+   }
+  },
+  {
+   "task": "finished",
+   "side": "b",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 75335.5,
+    "calls": 9,
+    "tokens": 8709
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "roster",
+   "passes": {
+    "p": 0.2949124784387216,
+    "verdict": "unclear",
+    "runsPerSide": 137
+   },
+   "duration": {
+    "p": 0.8015522736777753,
+    "direction": "unclear",
+    "ratio": 0.9977493132095455
+   },
+   "tokens": {
+    "p": 0.20094890910512667,
+    "direction": "unclear",
+    "ratio": 1.00629930891077
+   }
+  },
+  {
+   "task": "finished",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 0.8766331998050344,
+    "direction": "unclear",
+    "ratio": 0.9980420917097517
+   },
+   "tokens": {
+    "p": 0.5105978977627542,
+    "direction": "unclear",
+    "ratio": 1.032839591227466
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}
