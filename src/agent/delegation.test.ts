@@ -756,6 +756,9 @@ describe("the agent is told how to work in a tree", () => {
     // Said in view_sub_agent's description alone, luna guessed or asked the
     // sub-agent in 6 of 30 runs (progress, evals/2026-12-25T0540-eebf41).
     expect(instructions(root)).toContain("To see how it's going, look at its conversation with view_sub_agent instead of asking it.");
+    // Without this, luna said it had none in about half of its runs (roster,
+    // evals/2026-12-26T2209-b28a10).
+    expect(instructions(root)).toContain("They stay until you delete them, so you may have some that your conversation doesn't mention: list_agents shows them all.");
     expect(instructions(child)).not.toMatch(/sub-agent/i);
   });
 
