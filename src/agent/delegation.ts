@@ -283,13 +283,17 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
   // Without quotes, luna added a full stop to a command that ended a task
   // (crew, evals/2026-12-25T0448-d2eaab).
   const quoting = identity.grant.workspace ? " Put each command in backticks or a code block, so that nothing around it is run with it." : "";
-  // An agent's record as the model sees it: without its parent, and without
-  // its model unless there's a choice of models.
+  // A sub-agent's record as the model sees it: without its parent, without its
+  // model unless there's a choice of models, and with its state in terms of its
+  // work. The runtime calls it running for as long as its container is up, and
+  // luna took one that had replied to be still at work, and at times stopped it
+  // (finished, evals/2026-12-25T2114-3dcd54).
   const shown = (agent: Json | undefined): Json => {
     const rest = withoutParent(agent);
-    if (choice || typeof rest !== "object" || rest === null || Array.isArray(rest)) return rest;
-    const { model: _model, ...without } = rest;
-    return without;
+    if (typeof rest !== "object" || rest === null || Array.isArray(rest)) return rest;
+    const { model, state, ...record } = rest;
+    const works = debts.owed().some((owing) => owing.id === rest.id);
+    return { ...record, ...(choice && model !== undefined ? { model } : {}), state: state === "stopped" ? "stopped" : works ? "working" : "idle" };
   };
 
   // Sends a sub-agent a message, and records that it owes a reply. Recorded
@@ -310,7 +314,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "The sub-agent's ID, as spawn_agent returned it." },
+        to: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." },
         text: { type: "string", description: `The message.${exact}${quoting}` },
       },
       required: ["to", "text"],
@@ -334,7 +338,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     },
   };
 
-  const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID, as spawn_agent returned it." } }, required: ["id"] };
+  const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." } }, required: ["id"] };
   // Stopping or deleting a sub-agent ends what it owes.
   const ending = async (input: Json, signal: AbortSignal, request: () => Promise<Json | undefined>) => {
     await checkOwn(id(input), signal);
@@ -386,14 +390,14 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
           if (model === undefined) throw new Error(`model is required: one of ${identity.models.map((m) => m.id).join(", ")}, chosen for the sub-agent's task`);
           body.model = model;
         }
-        const agent = shown(await runtime.request("POST", "/agents", body, signal));
+        const agent = (await runtime.request("POST", "/agents", body, signal)) ?? null;
         const started = text(agent, "id");
         try {
           await deliver(started, task, signal);
         } catch (error) {
           throw new Error(`${started} started, but its task didn't reach it: ${error instanceof Error ? error.message : String(error)}. Send it with message_sub_agent.`);
         }
-        return `${answer(agent)}\n${DELIVERED}`;
+        return `${answer(shown(agent))}\n${DELIVERED}`;
       },
       // A stop may have cut the call short with the reply recorded as owed and
       // the task never sent. No result told the model of that sub-agent, so
@@ -401,6 +405,19 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       interrupted() {
         const told = debts.load().flatMap((item) => (item.type === "tool_result" ? [item.output] : []));
         for (const { id: owing, label } of debts.owed()) if (label === undefined && !told.some((output) => output.includes(owing))) debts.clear(owing);
+      },
+    },
+    {
+      // An agent's conversation names the sub-agents it started, but not one
+      // whose start a stop cut short, nor what others did to them, and one
+      // that's cleared or cut short would name none.
+      name: "list_agents",
+      description: `List your sub-agents, with each one's name, ${choice ? "model, " : ""}grant and state: working, idle once it has replied, or stopped.`,
+      inputSchema: { type: "object", properties: {} },
+      run: async (_input, signal) => {
+        const all = await runtime.request("GET", "/agents", undefined, signal);
+        const own = Array.isArray(all) ? all.filter((agent) => field(agent, "parent") === identity.id) : [];
+        return answer(own.map(shown));
       },
     },
     {
@@ -423,7 +440,7 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
       inputSchema: {
         type: "object",
         properties: {
-          id: { type: "string", description: "The sub-agent's ID, as spawn_agent returned it." },
+          id: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." },
           before: { type: "number", description: "Show the items before this position. The latest unless set." },
         },
         required: ["id"],
