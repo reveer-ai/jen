@@ -11,6 +11,12 @@ import type { Item, Json } from "./model/port.ts";
 import { ScriptedModel } from "./model/scripted.ts";
 import { openStore, type Store } from "./store.ts";
 
+// Records that a sub-agent owes a reply to a message it got.
+const owes = (store: Pick<Store, "owe" | "sentTo">, id: string) => {
+  store.owe(id);
+  store.sentTo(id);
+};
+
 const LUNA = { id: "openai/gpt-6-luna", use: "fast and cheap, for most work" };
 const TERRA = { id: "openai/gpt-6.1-terra", use: "mid-tier, for everyday coding, writing and agentic work that needs more than luna; 10 times luna's price" };
 const SOL = { id: "openai/gpt-6.2-sol", use: "the most capable, for the hardest reasoning and design; 20 times luna's price" };
@@ -108,18 +114,20 @@ const signal = new AbortController().signal;
 // A record of debts kept in memory, as the store keeps them.
 function ledger() {
   const owed = new Set<string>();
+  const unsent = new Set<string>();
   return {
     owed,
-    owe: (id: string) => !owed.has(id) && Boolean(owed.add(id)),
+    owe: (id: string) => void (owed.has(id) || (owed.add(id), unsent.add(id))),
+    sentTo: (id: string) => void unsent.delete(id),
+    clearUnsent: () => (unsent.forEach((id) => owed.delete(id)), unsent.clear()),
     clear: (id: string) => void owed.delete(id),
-    items: [] as Item[],
     publish: () => 1,
     startJob: () => "job-1",
     stop: () => undefined,
   };
 }
 // The ledger as the tools take it.
-const recordOf = (debts: ReturnType<typeof ledger>) => ({ ...debts, owed: () => [...debts.owed].map((id) => ({ id })), load: () => debts.items });
+const recordOf = (debts: ReturnType<typeof ledger>) => ({ ...debts, owed: () => [...debts.owed].map((id) => ({ id })) });
 let debts: ReturnType<typeof ledger>;
 beforeEach(() => (debts = ledger()));
 
@@ -219,7 +227,7 @@ describe("the agent records which sub-agents owe it a reply", () => {
     // Only the post fails: the lookup still finds the sub-agent.
     await expect(send.run({ to: "d1d1d1d1d1d1", text: "hi" }, signal)).rejects.toThrow("500");
     expect(debts.owed.size).toBe(0);
-    debts.owe("d1d1d1d1d1d1");
+    owes(debts, "d1d1d1d1d1d1");
     await expect(send.run({ to: "d1d1d1d1d1d1", text: "more" }, signal)).rejects.toThrow("500");
     expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
   });
@@ -243,10 +251,10 @@ describe("the agent records which sub-agents owe it a reply", () => {
 const spawns = (described: object) => (method: string, path: string) =>
   method === "POST" && path === "/agents" ? { status: 201, body: { id: "d1d1d1d1d1d1", parent: root.id, model: "openai/gpt-6-luna", state: "running", ...described } } : { status: 202 };
 
-describe("a sub-agent starts with its task", () => {
-  const input = { name: "Writer", task: "Write a haiku.", grant: { spawn: false } };
+describe("a sub-agent starts with its first message", () => {
+  const input = { name: "Writer", text: "Write a haiku.", grant: { spawn: false } };
 
-  test("spawn_agent starts the agent, records that it owes a reply, then sends it the task", async () => {
+  test("spawn_agent starts the agent, records that it owes a reply, then sends it the message", async () => {
     let owedWhilePosting = false;
     const spawned = spawns(input);
     answer = (method, path) => {
@@ -262,16 +270,16 @@ describe("a sub-agent starts with its task", () => {
     expect([...debts.owed]).toEqual(["d1d1d1d1d1d1"]);
   });
 
-  test("a spawn without a task fails naming task, and creates nothing", async () => {
-    for (const task of [undefined, ""]) await expect(toolOf(root, "spawn_agent").run({ ...input, task } as Json, signal)).rejects.toThrow("task must be a non-empty string");
+  test("a spawn without a message fails naming text, and creates nothing", async () => {
+    for (const text of [undefined, ""]) await expect(toolOf(root, "spawn_agent").run({ ...input, text } as Json, signal)).rejects.toThrow("text must be a non-empty string");
     expect(requests).toEqual([]);
   });
 
-  test("a task that doesn't reach the new agent gives its ID, says how to send it, and leaves nothing owed", async () => {
+  test("a message that doesn't reach the new agent gives its ID, says how to send it, and leaves nothing owed", async () => {
     const spawned = spawns(input);
     answer = (method, path) => (path.endsWith("/messages") ? { status: 503, body: { error: "Writer isn't answering" } } : spawned(method, path));
     await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(
-      "d1d1d1d1d1d1 started, but its task didn't reach it: the runtime answered 503: Writer isn't answering. Send it with message_sub_agent.",
+      "d1d1d1d1d1d1 started, but its message didn't reach it: the runtime answered 503: Writer isn't answering. Send it with message_sub_agent.",
     );
     expect(debts.owed.size).toBe(0);
   });
@@ -282,21 +290,12 @@ describe("a sub-agent starts with its task", () => {
     expect(requests).toHaveLength(1);
     expect(debts.owed.size).toBe(0);
   });
-
-  // The stop fell between the debt and the call's result, which would have
-  // given the model the ID, so it can't know whom it's waiting for.
-  test("a spawn cut short leaves only the sub-agents a result has named owing a reply", () => {
-    debts.items.push({ type: "tool_result", callId: "s1", output: '{"id":"e2e2e2e2e2e2","name":"Editor"}' });
-    for (const id of ["e2e2e2e2e2e2", "d1d1d1d1d1d1"]) debts.owe(id);
-    toolOf(root, "spawn_agent").interrupted!(input);
-    expect([...debts.owed]).toEqual(["e2e2e2e2e2e2"]);
-  });
 });
 
 describe("the model sees no agent ID it can't message", () => {
   test("spawn_agent returns the new agent's ID, name, grant and state, and not its parent", async () => {
     answer = spawns({ name: "Writer", grant: { spawn: false } });
-    const [agent, delivered] = (await toolOf(root, "spawn_agent").run({ name: "Writer", task: "Write it.", grant: { spawn: false } }, signal)).split("\n");
+    const [agent, delivered] = (await toolOf(root, "spawn_agent").run({ name: "Writer", text: "Write it.", grant: { spawn: false } }, signal)).split("\n");
     expect(JSON.parse(agent!)).toEqual({ id: "d1d1d1d1d1d1", name: "Writer", grant: { spawn: false }, state: "working" });
     expect(delivered).toBe(DELIVERED);
   });
@@ -367,13 +366,17 @@ describe("delegation tools follow the grant", () => {
 
   // Without the quotes, luna ran a command with a full stop on its end (crew,
   // evals/2026-12-25T0448-d2eaab:255).
-  test("an agent with workspace is told to quote commands, in a task as in a message", () => {
+  test("spawn_agent takes everything a message does, described the same, and sends it as message_sub_agent does", async () => {
     const working = { ...root, grant: { ...root.grant, workspace: true } };
-    for (const [name, field] of [["spawn_agent", "task"], ["message_sub_agent", "text"]] as const) {
-      const described = (identity: Identity) => (toolOf(identity, name).inputSchema as { properties: Record<string, { description: string }> }).properties[field]!.description;
-      expect(described(working)).toContain("Put each command in backticks or a code block, so that nothing around it is run with it.");
-      expect(described(root)).not.toContain("commands");
+    for (const identity of [root, working]) {
+      const schemaOf = (name: string) => toolOf(identity, name).inputSchema as { properties: Record<string, unknown>; required: string[] };
+      const { to: _to, ...message } = schemaOf("message_sub_agent").properties;
+      expect(schemaOf("spawn_agent").properties).toMatchObject(message);
+      expect(schemaOf("spawn_agent").required).toEqual(expect.arrayContaining(schemaOf("message_sub_agent").required.filter((name) => name !== "to")));
     }
+    answer = spawns({ name: "Writer", grant: { spawn: false } });
+    const posted = async (name: string, input: Json) => (await toolOf(root, name).run(input, signal), requests.at(-1));
+    expect(await posted("spawn_agent", { name: "Writer", text: "Write it.", grant: { spawn: false } })).toEqual(await posted("message_sub_agent", { to: "d1d1d1d1d1d1", text: "Write it." }));
   });
 
   test("stop and delete call their routes and return the runtime's answer, without the parent", async () => {
@@ -407,23 +410,23 @@ describe("a parent names its sub-agents, and may choose their models", () => {
 
   test("spawn_agent requires a name, described for people", () => {
     const schema = schemaOf(root);
-    expect(schema.required).toEqual(["name", "task", "grant"]);
+    expect(schema.required).toEqual(["name", "text", "grant"]);
     expect(schema.properties.name!.description).toBe('A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.');
   });
 
   test("a spawn without a name fails naming name, and creates nothing", async () => {
-    for (const input of [{ task: "Write it.", grant: { spawn: false } }, { name: "", task: "Write it.", grant: { spawn: false } }] as Json[]) {
+    for (const input of [{ text: "Write it.", grant: { spawn: false } }, { name: "", text: "Write it.", grant: { spawn: false } }] as Json[]) {
       await expect(toolOf(root, "spawn_agent").run(input, signal)).rejects.toThrow(/name/);
     }
     expect(requests).toEqual([]);
   });
 
   test("with one model offered, nothing mentions a model: not the schema, the results or the instructions", async () => {
-    expect(Object.keys(schemaOf(root).properties)).toEqual(["name", "task", "grant"]);
+    expect(Object.keys(schemaOf(root).properties)).toEqual(["name", "text", "grant"]);
     const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Writer", grant: { spawn: false }, model: "openai/gpt-6-luna", state: "running" };
     answer = () => ({ status: 200, body: described });
     const outputs = [
-      await toolOf(root, "spawn_agent").run({ name: "Writer", task: "Write it.", grant: { spawn: false }, model: SOL.id }, signal),
+      await toolOf(root, "spawn_agent").run({ name: "Writer", text: "Write it.", grant: { spawn: false }, model: SOL.id }, signal),
       await toolOf(root, "stop_agent").run({ id: "d1d1d1d1d1d1" }, signal),
       await toolOf(root, "list_agents").run({}, signal),
     ];
@@ -444,7 +447,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
         "- `openai/gpt-6.2-sol`: the most capable, for the hardest reasoning and design; 20 times luna's price.",
       ].join("\n"),
     );
-    expect(schemaOf(chooser).required).toEqual(["name", "task", "grant", "model"]);
+    expect(schemaOf(chooser).required).toEqual(["name", "text", "grant", "model"]);
     expect(instructions(chooser)).toContain("You run on openai/gpt-6-luna.");
     expect(instructions({ ...chooser, model: SOL.id })).toContain("You run on openai/gpt-6.2-sol.");
     // Without it, luna never chose (evals/2026-12-13T0205-89f750, 0405-c16ccd).
@@ -453,7 +456,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
   });
 
   test("with a choice, a spawn without a model fails naming model and the offered IDs, and creates nothing", async () => {
-    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", task: "Design it.", grant: { spawn: false } }, signal)).rejects.toThrow(
+    await expect(toolOf(chooser, "spawn_agent").run({ name: "Designer", text: "Design it.", grant: { spawn: false } }, signal)).rejects.toThrow(
       "model is required: one of openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.2-sol, chosen for the sub-agent's task",
     );
     expect(requests).toEqual([]);
@@ -462,7 +465,7 @@ describe("a parent names its sub-agents, and may choose their models", () => {
   test("a chosen model reaches the runtime, and results give each agent's model", async () => {
     const described = { id: "d1d1d1d1d1d1", parent: root.id, name: "Designer", grant: { spawn: false }, model: SOL.id, state: "running" };
     answer = () => ({ status: 201, body: described });
-    const [spawned] = (await toolOf(chooser, "spawn_agent").run({ name: "Designer", task: "Design it.", grant: { spawn: false }, model: SOL.id }, signal)).split("\n");
+    const [spawned] = (await toolOf(chooser, "spawn_agent").run({ name: "Designer", text: "Design it.", grant: { spawn: false }, model: SOL.id }, signal)).split("\n");
     expect(requests[0]!.body).toEqual({ name: "Designer", grant: { spawn: false }, model: SOL.id });
     expect(JSON.parse(spawned!)).toEqual({ id: "d1d1d1d1d1d1", name: "Designer", grant: { spawn: false }, model: SOL.id, state: "working" });
     expect(JSON.parse(await toolOf(chooser, "list_agents").run({}, signal))).toMatchObject([{ id: "d1d1d1d1d1d1", model: LUNA.id }]);
@@ -904,7 +907,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
   test("a refused snapshot leaves the reply owed until the next check confirms deletion", async () => {
     vi.useFakeTimers();
     try {
-      store.owe(sub);
+      owes(store, sub);
       const request = vi.fn<RuntimeClient["request"]>()
         .mockRejectedValueOnce(new RuntimeRefusal(404, "no agent list available"))
         .mockResolvedValue([]);
@@ -941,7 +944,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
 
   test.each([false, true])("another crash (results saved: %s) neither strands debt nor treats a skipped send as interrupted", async (saved) => {
     const other = "b1b1b1b1b1b1";
-    store.owe(other);
+    owes(store, other);
     store.save([
       { type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "do it" } },
       { type: "tool_call", id: "c2", name: "message_sub_agent", input: { to: other, text: "do this too" } },
@@ -982,7 +985,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
   });
 
   test.each([null, { to: sub }])("an interrupted malformed send (%j) preserves earlier debt and lets the agent start", async (input) => {
-    store.owe(sub);
+    owes(store, sub);
     store.save([{ type: "tool_call", id: "c1", name: "message_sub_agent", input }]);
     const second = recovering();
     second.start();
@@ -996,7 +999,7 @@ describe("a call on a sub-agent that a stop cut short", () => {
     ["stop_agent", { id: sub, parent: root.id, grant: { spawn: false }, state: "stopped" }, STILL_STOPPED],
     ["delete_agent", undefined, GONE],
   ] as const)("a %s that took is found at the restart, and the sub-agent's notice ends the wait", async (name, after, notice) => {
-    store.owe(sub);
+    owes(store, sub);
     const run = await cutShort({ type: "tool_call", id: "c1", name, input: { id: sub } }, () => after);
     const second = run.restart(true);
     await second.idle();
@@ -1007,8 +1010,41 @@ describe("a call on a sub-agent that a stop cut short", () => {
     expect(second.working).toBe(false);
   });
 
+  test("a second message cut short leaves what the sub-agent owed for the first", async () => {
+    owes(store, sub);
+    const run = await cutShort({ type: "tool_call", id: "c1", name: "message_sub_agent", input: { to: sub, text: "and this" } }, () => undefined);
+    const second = run.restart(false);
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("w1")).toBeUndefined();
+    expect(store.owed()).toEqual([{ id: sub }]);
+  });
+
+  test("a spawn cut short while its message is on its way leaves no reply owed", async () => {
+    let posting = false;
+    const runtime = {
+      async request(_method: string, path: string) {
+        if (path === "/agents") return { id: sub, parent: root.id, name: "Writer", grant: { spawn: false }, state: "running" };
+        posting = true;
+        return new Promise(() => {});
+      },
+    } as unknown as RuntimeClient;
+    const call: Item = { type: "tool_call", id: "c1", name: "spawn_agent", input: { name: "Writer", text: "Write it.", grant: { spawn: false } } };
+    const first = new Agent({ store, model: new ScriptedModel([[call]]), tools: delegationTools(root, runtime, store), instructions: "", parent: root.parent, wait: true });
+    first.start();
+    first.accept({ from: root.parent, text: "go" });
+    await vi.waitFor(() => expect(posting).toBe(true));
+    expect(store.owed()).toEqual([{ id: sub }]);
+    const second = recovering();
+    second.start();
+    await second.idle();
+    expect(resultOf("c1")).toMatchObject({ output: INTERRUPTED });
+    expect(resultOf("w1")).toMatchObject({ output: NOTHING_TO_WAIT_FOR });
+    expect(store.owed()).toEqual([]);
+  });
+
   test("a stop that didn't take leaves the running sub-agent's reply owed", async () => {
-    store.owe(sub);
+    owes(store, sub);
     const run = await cutShort({ type: "tool_call", id: "c1", name: "stop_agent", input: { id: sub } }, () => undefined);
     const second = run.restart(false);
     await second.idle();

@@ -248,7 +248,7 @@ function parse(body: Buffer): Json | undefined {
 export function toolsFor(
   identity: Identity,
   runtime: RuntimeClient,
-  store: Pick<Store, "owe" | "clear" | "publish" | "startJob" | "stop" | "owed" | "load">,
+  store: Pick<Store, "owe" | "sentTo" | "clearUnsent" | "clear" | "publish" | "startJob" | "stop" | "owed">,
   accept: (message: Inbound) => void,
 ): Tool[] {
   return [...delegationTools(identity, runtime, store), ...workspaceTools(identity, runtime, { record: store, accept }), ...uiTools(identity, runtime, store)];
@@ -259,7 +259,7 @@ export function toolsFor(
 // debts is the record of which sub-agents owe a reply. No result
 // shows the model an ID it can't message, such as a sub-agent's parent, which
 // is the agent itself.
-export function delegationTools(identity: Identity, runtime: RuntimeClient, debts: Pick<Store, "owe" | "clear" | "owed" | "load">): Tool[] {
+export function delegationTools(identity: Identity, runtime: RuntimeClient, debts: Pick<Store, "owe" | "sentTo" | "clearUnsent" | "clear" | "owed">): Tool[] {
   if (!identity.grant.spawn) return [];
   const id = (input: Json) => text(input, "id");
   const agentPath = (input: Json, action = "") => `/agents/${encodeURIComponent(id(input))}${action}`;
@@ -296,46 +296,23 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     return { ...record, ...(choice && model !== undefined ? { model } : {}), state: state === "stopped" ? "stopped" : works ? "working" : "idle" };
   };
 
-  // Sends a sub-agent a message, and records that it owes a reply. Recorded
-  // first, so a reply that comes back fast can't land before its debt.
-  const deliver = async (to: string, message: string, signal: AbortSignal) => {
-    const added = debts.owe(to);
+  // What a message to a sub-agent holds, its first or a later one.
+  const message = {
+    properties: { text: { type: "string", description: `The message.${exact}${quoting}` } },
+    required: ["text"],
+    from: (input: Json) => ({ text: text(input, "text") }),
+  };
+  // Sends a sub-agent a message. It owes a reply only once the message arrives.
+  const sendMessage = async (to: string, body: Json, signal: AbortSignal) => {
+    debts.owe(to);
     try {
-      await runtime.request("POST", `/agents/${encodeURIComponent(to)}/messages`, { text: message }, signal);
+      await runtime.request("POST", `/agents/${encodeURIComponent(to)}/messages`, body, signal);
     } catch (error) {
-      if (added) debts.clear(to);
+      debts.clearUnsent();
       throw error;
     }
-  };
-
-  const send: Tool = {
-    name: "message_sub_agent",
-    description: "Send a message to a sub-agent you started, such as a follow-up. Its reply comes back to you as a message.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        to: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." },
-        text: { type: "string", description: `The message.${exact}${quoting}` },
-      },
-      required: ["to", "text"],
-    },
-    async run(input, signal) {
-      const to = text(input, "to");
-      const message = text(input, "text");
-      await checkOwn(to, signal);
-      await deliver(to, message, signal);
-      return DELIVERED;
-    },
-    // A message a stop cut short may never have reached the sub-agent, which
-    // would then never reply, so it owes nothing. A reply that does come is
-    // delivered as any message is: late, not lost. A stop or delete cut short
-    // needs nothing: the start finds the sub-agent stopped or gone if it took.
-    interrupted(input) {
-      const to = field(input, "to");
-      const message = field(input, "text");
-      // Only a valid send could have recorded a debt.
-      if (typeof to === "string" && to !== "" && typeof message === "string" && message !== "") debts.clear(to);
-    },
+    debts.sentTo(to);
+    return DELIVERED;
   };
 
   const byId = { type: "object", properties: { id: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." } }, required: ["id"] };
@@ -347,16 +324,30 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
     return answer(value === undefined ? undefined : shown(value));
   };
   return [
-    send,
+    {
+      name: "message_sub_agent",
+      description: "Send a message to a sub-agent you started, such as a follow-up. Its reply comes back to you as a message.",
+      inputSchema: {
+        type: "object",
+        properties: { to: { type: "string", description: "The sub-agent's ID, from spawn_agent or list_agents." }, ...message.properties },
+        required: ["to", ...message.required],
+      },
+      async run(input, signal) {
+        const to = text(input, "to");
+        const body = message.from(input);
+        await checkOwn(to, signal);
+        return sendMessage(to, body, signal);
+      },
+    },
     {
       name: "spawn_agent",
       description:
-        "Start a new sub-agent of your own on a task. Its reply comes back to you as a message.",
+        "Start a new sub-agent of your own with a first message: its task, with everything it needs to know, since it sees nothing of your conversation. Its reply comes back to you as a message.",
       inputSchema: {
         type: "object",
         properties: {
           name: { type: "string", description: 'A short name for what the sub-agent is for, such as "Release 2.3". The user sees it. Address the sub-agent by its ID.' },
-          task: { type: "string", description: `Its first message: the task, with everything it needs to know, since it sees nothing of your conversation.${quoting}` },
+          ...message.properties,
           grant: {
             type: "object",
             description: "What it may do.",
@@ -380,10 +371,10 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         },
         // With a choice, model is required: left optional, luna left it
         // unset, and so on its own model, in 11 of 30 choose-model runs.
-        required: choice ? ["name", "task", "grant", "model"] : ["name", "task", "grant"],
+        required: ["name", ...message.required, "grant", ...(choice ? ["model"] : [])],
       },
       run: async (input, signal) => {
-        const task = text(input, "task");
+        const first = message.from(input);
         const body: { [key: string]: Json } = { name: text(input, "name"), grant: field(input, "grant") ?? null };
         if (choice) {
           const model = field(input, "model");
@@ -393,18 +384,11 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
         const agent = (await runtime.request("POST", "/agents", body, signal)) ?? null;
         const started = text(agent, "id");
         try {
-          await deliver(started, task, signal);
+          const delivered = await sendMessage(started, first, signal);
+          return `${answer(shown(agent))}\n${delivered}`;
         } catch (error) {
-          throw new Error(`${started} started, but its task didn't reach it: ${error instanceof Error ? error.message : String(error)}. Send it with message_sub_agent.`);
+          throw new Error(`${started} started, but its message didn't reach it: ${error instanceof Error ? error.message : String(error)}. Send it with message_sub_agent.`);
         }
-        return `${answer(shown(agent))}\n${DELIVERED}`;
-      },
-      // A stop may have cut the call short with the reply recorded as owed and
-      // the task never sent. No result told the model of that sub-agent, so
-      // nothing is waited for: a reply that does come is late, not lost.
-      interrupted() {
-        const told = debts.load().flatMap((item) => (item.type === "tool_result" ? [item.output] : []));
-        for (const { id: owing, label } of debts.owed()) if (label === undefined && !told.some((output) => output.includes(owing))) debts.clear(owing);
       },
     },
     {

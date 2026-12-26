@@ -387,9 +387,7 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     const store = openStore(path);
     store.owe("a1");
     store.accept({ from: "a1", text: "First draft." });
-    // The debt is a new one, since the reply answered the last, so a send that fails can clear it.
-    expect(store.owe("a1")).toBe(true);
-    expect(store.owe("a1")).toBe(false);
+    store.owe("a1");
     expect(store.deliver("owner", (owed) => owed.map((o) => o.id).join())).toBe(2);
     expect(store.owed()).toEqual([{ id: "a1" }]);
     store.accept({ from: "a1", text: "Second draft." });
@@ -534,15 +532,35 @@ describe("the store records which sub-agents owe a reply", () => {
   });
   test("accepting a message clears its sender, and the record survives reopening", () => {
     const store = openStore(path);
-    expect(store.owe("a1")).toBe(true);
-    expect(store.owe("a2")).toBe(true);
-    expect(store.owe("a1")).toBe(false);
+    store.owe("a1");
+    store.owe("a2");
+    store.owe("a1");
     store.accept({ from: "a1", text: "" });
     expect(store.owed()).toEqual([{ id: "a2" }]);
     store.close();
     const reopened = openStore(path);
     expect(reopened.owed()).toEqual([{ id: "a2" }]);
     reopened.clear("a2");
+    expect(reopened.owed()).toEqual([]);
+    reopened.close();
+  });
+
+  test("a message that never arrived is owed no reply, even across a reopening, and one that did still is", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.sentTo("a1");
+    // A second message that never arrives leaves what it owed for the first.
+    store.owe("a1");
+    store.owe("a2");
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "a2" }]);
+    store.close();
+    const reopened = openStore(path);
+    reopened.clearUnsent();
+    expect(reopened.owed()).toEqual([{ id: "a1" }]);
+    // Its reply to the first is in, so only the unsent message is unanswered.
+    reopened.accept({ from: "a1", text: "First draft." });
+    reopened.owe("a1");
+    reopened.clearUnsent();
     expect(reopened.owed()).toEqual([]);
     reopened.close();
   });

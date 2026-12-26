@@ -113,10 +113,16 @@ export interface Store {
   outbox(): Outgoing[];
   // Deletes an outbox entry once the parent has it, or can never have it.
   sent(seq: number): void;
-  // Records that id is outstanding, with label, and returns false if it
-  // already was. A reply from id that waits in the inbox came before what it's
-  // now asked for, so it's marked working and doesn't end this debt.
-  owe(id: string, label?: string): boolean;
+  // Records, before a message is sent to id, that it will owe a reply, so one
+  // that comes back fast can't land before its debt. The debt is unsent until
+  // sentTo, unless id already owed one. A reply from id that waits in the inbox
+  // came before this message, so it's marked working and doesn't end this debt.
+  owe(id: string): void;
+  // Records that the message to id arrived.
+  sentTo(id: string): void;
+  // Clears the unsent debts: a message that never arrived is owed no reply.
+  // One that did arrive after all is answered as any is: late, not lost.
+  clearUnsent(): void;
   // Records a new job running command, numbered from 1 for this agent and
   // never reused, as outstanding, and returns its ID, job-<n>.
   startJob(command: string): string;
@@ -169,6 +175,7 @@ export function openStore(path: string): Store {
   if (!columns("outbox").includes("working")) db.exec("ALTER TABLE outbox ADD COLUMN working INTEGER NOT NULL DEFAULT 0");
   if (!columns("owed").includes("label")) db.exec("ALTER TABLE owed ADD COLUMN label TEXT");
   if (!columns("owed").includes("call")) db.exec("ALTER TABLE owed ADD COLUMN call TEXT");
+  if (!columns("owed").includes("unsent")) db.exec("ALTER TABLE owed ADD COLUMN unsent INTEGER NOT NULL DEFAULT 0");
 
   const select = db.prepare("SELECT item FROM items ORDER BY seq");
   const selectAfter = db.prepare("SELECT seq, item FROM items WHERE seq > ? ORDER BY seq LIMIT ?");
@@ -188,6 +195,8 @@ export function openStore(path: string): Store {
   const insertOwed = db.prepare("INSERT OR IGNORE INTO owed (id, label) VALUES (?, ?)");
   const deleteOwed = db.prepare("DELETE FROM owed WHERE id = ?");
   const deleteSubAgentDebt = db.prepare("DELETE FROM owed WHERE id = ? AND label IS NULL");
+  const setUnsent = db.prepare("UPDATE owed SET unsent = ? WHERE id = ?");
+  const deleteUnsent = db.prepare("DELETE FROM owed WHERE unsent = 1");
   const selectOwed = db.prepare("SELECT id, label, call FROM owed ORDER BY seq");
   const setCall = db.prepare("UPDATE owed SET call = ? WHERE id = ?");
   const selectCall = db.prepare("SELECT call FROM owed WHERE id = ?");
@@ -328,12 +337,14 @@ export function openStore(path: string): Store {
         return o;
       }),
     sent: (seq) => void deleteOutbox.run(seq),
-    owe(id, label) {
-      return transaction(() => {
+    owe(id) {
+      transaction(() => {
         const answered = keepWorking.run(id).changes > 0;
-        return insertOwed.run(id, label ?? null).changes > 0 || answered;
+        if (insertOwed.run(id, null).changes > 0 || answered) setUnsent.run(1, id);
       });
     },
+    sentTo: (id) => void setUnsent.run(0, id),
+    clearUnsent: () => void deleteUnsent.run(),
     startJob(command) {
       return transaction(() => {
         const id = `job-${(nextJob.get() as { last: number }).last}`;

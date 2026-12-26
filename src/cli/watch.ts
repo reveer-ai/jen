@@ -315,7 +315,7 @@ export function describe(name: string, input: unknown): string {
     case "spawn_agent": {
       const grant = (typeof o.grant === "object" && o.grant !== null ? o.grant : {}) as Record<string, unknown>;
       const grants = [grant.workspace === true && "workspace", grant.internet === true && "internet", grant.spawn === true && "spawn"].filter(Boolean).join(", ");
-      return [grants, text(o.task)].filter(Boolean).join(": ");
+      return [grants, text(o.text)].filter(Boolean).join(": ");
     }
     case "message_sub_agent":
       if (text(o.to) !== undefined && text(o.text) !== undefined) return `${o.to} ${o.text}`;

@@ -24,6 +24,12 @@ import { instructions, offersWait, RuntimeClient, STILL_STOPPED, toolsFor, unrea
 import { createReaderServer, createServer } from "./server.ts";
 import { openStore, type Store } from "./store.ts";
 
+// Records that a sub-agent owes a reply to a message it got.
+const owes = (store: Pick<Store, "owe" | "sentTo">, id: string) => {
+  store.owe(id);
+  store.sentTo(id);
+};
+
 // A small seeded generator, so a failing seed can be run again.
 function random(seed: number) {
   let s = seed >>> 0;
@@ -444,7 +450,7 @@ test.each([{ nudged: false }, { nudged: true }])("a stopped child's parent hears
     parent.start();
     // The child had accepted work when its previous process stopped.
     childStore.accept({ from: root.id, text: "first task" });
-    rootStore.owe(child.id);
+    owes(rootStore, child.id);
     parent.accept({ from: "owner", text: "wait for the child" });
     await parent.idle();
     expect(rootStore.load().at(-1)).toMatchObject({ type: "tool_call", id: "wait" });
