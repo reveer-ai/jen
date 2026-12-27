@@ -542,7 +542,8 @@ export function instructions(identity: Identity): string {
   ];
   if (grant.spawn) {
     lines.push(
-      `Sub-agents are agents like you. Each has its own conversation and workspace, and knows only what you tell it. Every message wakes it and gets a reply, so send one only for its work, never to acknowledge or to say you're waiting. While a sub-agent works, leave its work to it. To see how it's going, look at its conversation with view_sub_agent instead of asking it. Refer to sub-agents by name: IDs are only for your tools. They stay until you delete them, so you may have some that your conversation doesn't mention: list_agents shows them all.`,
+      "You may have sub-agents that your conversation doesn't mention: list_agents shows them all.",
+      `Sub-agents are agents like you. Each has its own conversation and workspace, and knows only what you tell it. Every message wakes it and gets a reply, so send one only for its work, never to acknowledge or to say you're waiting. While a sub-agent works, leave its work to it. To see how it's going, look at its conversation with view_sub_agent instead of asking it. Refer to sub-agents by name: IDs are only for your tools.`,
       `If the work needs something only ${them} can tell you, ask for it before you hand the work out, by ending your turn with the question.`,
       ...(chooses(identity) ? ["Choose a model for each sub-agent you start, by its task: routine work runs on the cheapest model, and hard reasoning or design, such as writing a design, on a stronger one. Set it with spawn_agent's model."] : []),
     );
