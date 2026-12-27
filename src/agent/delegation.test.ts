@@ -354,13 +354,16 @@ describe("delegation tools follow the grant", () => {
     expect(toolsFor({ ...child, grant }, client, recordOf(debts), () => {}).map((t) => t.name)).toEqual(names);
   });
 
-  test("spawn_agent offers only the capabilities the agent has, and says internet needs workspace", () => {
+  test("spawn_agent offers only the capabilities the agent has, and says what needs workspace", () => {
     const offered = (grant: Identity["grant"]) =>
       (toolOf({ ...root, grant }, "spawn_agent").inputSchema as { properties: { grant: { properties: Record<string, { description: string }> } } }).properties.grant.properties;
     expect(Object.keys(offered({ spawn: true, workspace: false, internet: false }))).toEqual(["spawn"]);
-    expect(Object.keys(offered({ spawn: true, workspace: true, internet: false }))).toEqual(["spawn", "workspace"]);
+    const local = offered({ spawn: true, workspace: true, internet: false });
+    expect(Object.keys(local)).toEqual(["spawn", "workspace"]);
+    expect(local.workspace!.description).toBe("Required to run commands or work with files.");
     const all = offered({ spawn: true, workspace: true, internet: true });
     expect(Object.keys(all)).toEqual(["spawn", "workspace", "internet"]);
+    expect(all.workspace!.description).toBe("Required to run commands or work with files, and for `internet`.");
     expect(all.internet!.description).toContain("Needs `workspace`.");
   });
 

@@ -348,10 +348,13 @@ export function delegationTools(identity: Identity, runtime: RuntimeClient, debt
           grant: {
             type: "object",
             description: "What it may do.",
-            // Only what the agent has, since it can't give more.
+            // Only what the agent has, since it can't give more. Told only what
+            // a workspace is, luna at times gave none to a worker that had to
+            // run a command, and the worker made up the result (audit,
+            // evals/2026-12-27T0514-7e6d33).
             properties: {
               spawn: { type: "boolean", description: "Start sub-agents of its own." },
-              ...(identity.grant.workspace ? { workspace: { type: "boolean", description: "Run commands and work with files, in a workspace of its own." } } : {}),
+              ...(identity.grant.workspace ? { workspace: { type: "boolean", description: `Required to run commands or work with files${identity.grant.internet ? ", and for \`internet\`" : ""}.` } } : {}),
               ...(identity.grant.internet ? { internet: { type: "boolean", description: "Let its commands reach the internet. Needs `workspace`." } } : {}),
             },
             required: ["spawn"],
