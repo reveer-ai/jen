@@ -1,0 +1,98 @@
+{
+ "id": "ad31cd",
+ "command": "npm run eval -- --tasks question --runs 100 --build 42cfac0 --against f0abb7d --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-27T00:20:21.436Z",
+ "ended": "2026-12-27T00:32:14.433Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "42cfac0",
+    "tree": "66cba2935cbd4b689ba6746b53bef05189b36e40",
+    "commit": "42cfac000ef33516e3ab6c4fe01b84dfff926eec",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "f0abb7d",
+    "tree": "62338e4053fca87522be70cdb32d04417442344d",
+    "commit": "f0abb7d0dc60f719c9523f75cdefdba4b1eb0dae",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "question",
+   "hash": "5999a166b70c2e08"
+  }
+ ],
+ "results": [
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 100,
+   "passes": 79,
+   "errored": 0,
+   "interval": [
+    0.7002003116591013,
+    0.858343459380847
+   ],
+   "faults": {
+    "check": 21
+   },
+   "median": {
+    "durationMs": 9063.5,
+    "calls": 5,
+    "tokens": 3552.5
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 100,
+   "passes": 86,
+   "errored": 0,
+   "interval": [
+    0.7786281178903616,
+    0.9147365634006086
+   ],
+   "faults": {
+    "check": 14
+   },
+   "median": {
+    "durationMs": 8632,
+    "calls": 5,
+    "tokens": 3700
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.26401876979552924,
+    "verdict": "unclear",
+    "runsPerSide": 462
+   },
+   "duration": {
+    "p": 0.2774406237543263,
+    "direction": "unclear",
+    "ratio": 1.0499884151992587
+   },
+   "tokens": {
+    "p": 1.45976166588144e-9,
+    "direction": "lower",
+    "ratio": 0.9601351351351352
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}
