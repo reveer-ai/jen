@@ -1,0 +1,103 @@
+{
+ "id": "18620a",
+ "command": "npm run eval -- --tasks exchange --runs 200 --build refs/jen53/quiet --against refs/jen53/exact --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-26T23:12:02.686Z",
+ "ended": "2026-12-26T23:41:33.852Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/quiet",
+    "tree": "73150bd88510bcb488691968071fb870ff9393bc",
+    "commit": "7f527cea3afc923f8d5e37bba9dac9d20bdecae4",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/exact",
+    "tree": "5ba2287a10d86994bea086f0397c7b87cd7f1caa",
+    "commit": "ae7c575bd8a58ac0577479be4fc21afc6735c263",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "223b6fc957b847b4"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 200,
+   "passes": 170,
+   "errored": 0,
+   "interval": [
+    0.7939442071583334,
+    0.89286406437758
+   ],
+   "faults": {
+    "replies": 15,
+    "tool_error": 3,
+    "check": 12
+   },
+   "median": {
+    "durationMs": 15918,
+    "calls": 16,
+    "tokens": 30328
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 200,
+   "passes": 169,
+   "errored": 0,
+   "interval": [
+    0.7883930940765792,
+    0.8886036307231068
+   ],
+   "faults": {
+    "settle": 1,
+    "replies": 18,
+    "tool_error": 1,
+    "check": 14
+   },
+   "median": {
+    "durationMs": 15605.5,
+    "calls": 16,
+    "tokens": 30769
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 81153
+   },
+   "duration": {
+    "p": 0.29709118365161824,
+    "direction": "unclear",
+    "ratio": 1.0200249911890038
+   },
+   "tokens": {
+    "p": 0.4574890191075052,
+    "direction": "unclear",
+    "ratio": 0.9856673925054438
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}
