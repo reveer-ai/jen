@@ -26,9 +26,9 @@ The changes were found by experiment, so most of this was built before it was wr
 ## 5. Verification
 
 - [x] 5.1 Run `npm run check` and `npm test`.
-- [ ] 5.2 Run every task against `main`, 30 runs a side, and commit the results to `evals/`.
+- [x] 5.2 Run every task against `main`, 30 runs a side, and commit the results to `evals/`.
 - [x] 5.3 Run the live checks of what changed, which are all but the UI's and the machine's: runtime, workspace, model, container, sandbox and the `jen` command.
-- [ ] 5.4 Update `docs/architecture.html` and `docs/interactions.html`, and record the interactions page's conversations from 5.2's runs. Verify by reading each against the specs.
+- [x] 5.4 Update `docs/architecture.html` and `docs/interactions.html`, and record the interactions page's conversations from 5.2's runs. Verify by reading each against the specs.
 
 ## Workflow follow-up
 

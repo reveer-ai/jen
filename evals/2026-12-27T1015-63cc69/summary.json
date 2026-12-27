@@ -1,0 +1,225 @@
+{
+ "id": "63cc69",
+ "command": "npm run eval -- --tasks question,relay,parallel --runs 200 --build HEAD --against origin/main --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-27T10:15:26.363Z",
+ "ended": "2026-12-27T11:40:14.000Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "8976daea255e3e325d99fda61e378544e5cad973",
+    "commit": "807ca30a08e69dbd430de7424f94cc5c9cd42ca6",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "47ff009f9692d58e42f0ccddb1ad2bb2dc63420a",
+    "commit": "64dc9c54617a6365a64773f9bad318849e982126",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "question",
+   "hash": "5999a166b70c2e08"
+  },
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "parallel",
+   "hash": "dd2b3f5711faf9a1"
+  }
+ ],
+ "results": [
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 200,
+   "passes": 176,
+   "errored": 0,
+   "interval": [
+    0.8276574790170326,
+    0.9180200729362449
+   ],
+   "faults": {
+    "replies": 1,
+    "check": 24
+   },
+   "median": {
+    "durationMs": 8263,
+    "calls": 5,
+    "tokens": 3772
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 200,
+   "passes": 181,
+   "errored": 0,
+   "interval": [
+    0.8563983883518006,
+    0.9383368972826135
+   ],
+   "faults": {
+    "replies": 4,
+    "check": 16
+   },
+   "median": {
+    "durationMs": 9197.5,
+    "calls": 6,
+    "tokens": 7029
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 200,
+   "passes": 183,
+   "errored": 0,
+   "interval": [
+    0.8681041292843443,
+    0.9462542498225244
+   ],
+   "faults": {
+    "settle": 1,
+    "replies": 12,
+    "tool_error": 5,
+    "check": 5
+   },
+   "median": {
+    "durationMs": 18392,
+    "calls": 14,
+    "tokens": 14411.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 200,
+   "passes": 151,
+   "errored": 0,
+   "interval": [
+    0.6909575644379659,
+    0.8094313191096282
+   ],
+   "faults": {
+    "replies": 32,
+    "tool_error": 11,
+    "check": 30
+   },
+   "median": {
+    "durationMs": 22448.5,
+    "calls": 16,
+    "tokens": 22743.5
+   }
+  },
+  {
+   "task": "parallel",
+   "side": "a",
+   "runs": 200,
+   "passes": 195,
+   "errored": 0,
+   "interval": [
+    0.942821659593358,
+    0.9892752803482386
+   ],
+   "faults": {
+    "tool_error": 1,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 23082.5,
+    "calls": 2,
+    "tokens": 3127
+   }
+  },
+  {
+   "task": "parallel",
+   "side": "b",
+   "runs": 200,
+   "passes": 198,
+   "errored": 0,
+   "interval": [
+    0.9642782382838231,
+    0.9972533418664555
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 23189,
+    "calls": 2,
+    "tokens": 4137
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "question",
+   "passes": {
+    "p": 0.5188853044866889,
+    "verdict": "unclear",
+    "runsPerSide": 2409
+   },
+   "duration": {
+    "p": 2.752984287916601e-16,
+    "direction": "lower",
+    "ratio": 0.8983963033432998
+   },
+   "tokens": {
+    "p": 9.384830136279458e-66,
+    "direction": "lower",
+    "ratio": 0.5366339450846493
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.000022130753365528513,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 9.995812779141653e-42,
+    "direction": "lower",
+    "ratio": 0.8192975031739315
+   },
+   "tokens": {
+    "p": 9.818902692128427e-64,
+    "direction": "lower",
+    "ratio": 0.6336535713500561
+   }
+  },
+  {
+   "task": "parallel",
+   "passes": {
+    "p": 0.4489819549351275,
+    "verdict": "unclear",
+    "runsPerSide": 1199
+   },
+   "duration": {
+    "p": 0.01224907172227555,
+    "direction": "lower",
+    "ratio": 0.9954073051878045
+   },
+   "tokens": {
+    "p": 1.2640838548832805e-53,
+    "direction": "lower",
+    "ratio": 0.7558617355571671
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}
