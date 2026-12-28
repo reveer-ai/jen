@@ -32,4 +32,4 @@ The changes were found by experiment, so most of this was built before it was wr
 
 ## Workflow follow-up
 
-- When this is archived, `agent-delegation`'s Purpose still names starting sub-agents among its tools, which a delta can't change. Drop the word then.
+- [x] Correct `agent-delegation`'s Purpose, which named a tool to start sub-agents. A delta can't change it, so this was done on archiving.
