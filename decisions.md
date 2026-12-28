@@ -2,6 +2,16 @@
 
 Newest first. Each entry gives the decision and why. When an entry is superseded, mark it and link the entry that replaces it.
 
+## 2026-12-26
+
+Set by the maintainer in [JEN-53](https://linear.app/reveer/issue/JEN-53), reviewing [#49](https://github.com/reveer-ai/jen/pull/49):
+
+- **Nothing in jen works by searching the conversation.** What jen has to know about its own state, it records in the store. *Why:* a conversation will one day be compacted or cleared ([JEN-42](https://linear.app/reveer/issue/JEN-42)), and sub-agents can outlive what it holds. `src/agent/loop.ts` still reads the conversation's end in four places, which [JEN-54](https://linear.app/reveer/issue/JEN-54) inspects.
+- **`spawn_agent` requires a first message, and sends it with the code and the options of `message_sub_agent`.** *Why:* there's no reason to start an agent with nothing to do, and a parent that sent the task separately often left out what only it had heard.
+- **A sub-agent owes a reply only to a message that reached it.**
+- **`list_agents` stays, and says whether each sub-agent is working, idle or stopped.** *Why:* it's the only way to learn of sub-agents the conversation doesn't mention. *Rejected:* no list at all, #49's first build.
+- **`start_agent` and the runtime's message naming who's still working are gone.** Supersedes in part 2026-11-06's "Every result names who's still working". *Why:* a message already starts a stopped sub-agent, and removing the message alone cost nothing on `exchange`, `relay` and `fanout` (`evals/2026-12-25T1701-be389c`).
+
 ## 2026-12-24
 
 Set by the maintainer in [JEN-51](https://linear.app/reveer/issue/JEN-51), reviewing its first agent's work, [#48](https://github.com/reveer-ai/jen/pull/48):
@@ -452,7 +462,7 @@ Made in [JEN-12](https://linear.app/reveer/issue/JEN-12), aligning on its propos
 - **jen's agents must behave on a model of `openai/gpt-6-luna`'s class.** *Why:* set by the maintainer. The tasks are simple, and if they only work on a stronger model, the instructions or the architecture are at fault. Luna stays the model for live checks because it exposes what a stronger model forgives. *Superseded in part 2026-11-10:* it covers delegation, and isn't decided for generative UI (see 2026-11-10).
 - **An agent answers its parent by ending its turn, sends only to its own sub-agents, and waits with a `wait` tool.** A turn's final text is the reply. A root's goes to the owner on its stream. *Why:* ending a turn to wait, with text that reached no one, went against how models are trained, and every failure left on Luna happened while an agent was waiting. A prototype passed 18 of 18 Luna runs against 15 of 18 for tuned wording. Supersedes in part 2026-11-03 ("agents talk only by sending") and 2026-11-04 (a child may send its parent an urgent message).
 - **A send never blocks until the reply.** *Why:* the maintainer needs to reach an agent while its sub-agents work, at every level of the tree. A blocking send would make the parent unreachable until its sub-agents replied.
-- **`wait` knows who owes a reply, and returns at once when nobody does.** *Why:* in the prototype a root that lost count waited forever. Every result names who's still working, so the model knows whether to wait again.
+- **`wait` knows who owes a reply, and returns at once when nobody does.** *Superseded in part 2026-12-26: nothing names who's still working.* *Why:* in the prototype a root that lost count waited forever. Every result names who's still working, so the model knows whether to wait again.
 
 ## 2026-11-04
 

@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 2026-12-24.
+Last updated 2026-12-28.
 
 ## Current project: Agent harness & UI engine
 
@@ -29,6 +29,8 @@ Finished work, newest first. The pull request holds the briefing, the maintainer
 
 | Done | Issue | Pull request | What it delivered |
 |---|---|---|---|
+| 2026-12-28 | [JEN-53](https://linear.app/reveer/issue/JEN-53) | [#49](https://github.com/reveer-ai/jen/pull/49) | A sub-agent starts with its task, sent as any message is, and shows as working, idle or stopped; instructions shrank from 2,803 characters to 1,171, and `start_agent` and other harness are gone. Luna passed 847/870 against 807/870 on `main`, level on the 22 tasks `main` had and better on the seven new ones. `question` and `relay` still failed intermittently. |
+| 2026-12-25 | [JEN-51](https://linear.app/reveer/issue/JEN-51) | [#48](https://github.com/reveer-ai/jen/pull/48) | Agent handoffs improved: replies are delivered exactly as written, and `view_sub_agent` shows a parent its sub-agents' command results. |
 | 2026-12-24 | [JEN-52](https://linear.app/reveer/issue/JEN-52) | [#47](https://github.com/reveer-ai/jen/pull/47) | CI and releases ask for a GitHub-hosted Mac only when the launcher changed. Otherwise a release ships the last release's signed launcher and publishes from Ubuntu, checking the packages as npm installs them on an Apple silicon Mac. |
 | 2026-12-23 | [JEN-48](https://linear.app/reveer/issue/JEN-48) | [#46](https://github.com/reveer-ai/jen/pull/46) | `jen` and `jen @<name>` take the whole screen: an overview of the roots at work with each one's last reply in full, and a page for each root holding its whole conversation with the owner, read backwards as it scrolls. `jen @<name> <message>` keeps its inline view. Not yet checked on a Mac. |
 | 2026-12-16 | [JEN-45](https://linear.app/reveer/issue/JEN-45) | [#44](https://github.com/reveer-ai/jen/pull/44) | edda 0.4.0: the record left `main` for its own `edda` branch, checked out at `.edda/` in every checkout and saved as it changes with `npx edda-ai save`, with its history. `deliver-change` saves it at handoff and briefs what it saved. |
