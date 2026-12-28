@@ -1,0 +1,99 @@
+{
+ "id": "6a1b0d",
+ "command": "npm run eval -- --tasks finished --runs 30 --build HEAD --against origin/main --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T21:03:26.418Z",
+ "ended": "2026-12-25T21:13:01.559Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "e20210a2781ab4505bbb3ad970c9e89b9ea94122",
+    "commit": "ae1dbbd93fa0fcdbccd4e14bd83226f1f4b08728",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "47ff009f9692d58e42f0ccddb1ad2bb2dc63420a",
+    "commit": "64dc9c54617a6365a64773f9bad318849e982126",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "finished",
+   "hash": "247c41bceda9ae1f"
+  }
+ ],
+ "results": [
+  {
+   "task": "finished",
+   "side": "a",
+   "runs": 30,
+   "passes": 28,
+   "errored": 0,
+   "interval": [
+    0.7867654163738308,
+    0.9815229762087295
+   ],
+   "faults": {
+    "check": 2
+   },
+   "median": {
+    "durationMs": 75649,
+    "calls": 8.5,
+    "tokens": 8466.5
+   }
+  },
+  {
+   "task": "finished",
+   "side": "b",
+   "runs": 30,
+   "passes": 26,
+   "errored": 0,
+   "interval": [
+    0.703186733179637,
+    0.9469034451594526
+   ],
+   "faults": {
+    "list_agents": 4,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 79088,
+    "calls": 10,
+    "tokens": 13900.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "finished",
+   "passes": {
+    "p": 0.6707485199902731,
+    "verdict": "unclear",
+    "runsPerSide": 317
+   },
+   "duration": {
+    "p": 0.000140668701751284,
+    "direction": "lower",
+    "ratio": 0.9565167914222132
+   },
+   "tokens": {
+    "p": 3.019859043840038e-11,
+    "direction": "lower",
+    "ratio": 0.6090788101147441
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

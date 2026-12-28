@@ -70,26 +70,21 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
   return {
     name: "run_command",
     description:
-      "Run a bash command in your workspace, and get its exit code and output, stdout and stderr together, once it ends. " +
+      "Run a bash command in your workspace, and get its exit code and output once it ends. " +
       "For file changes use write_file or edit_file instead of shell quoting or heredocs. " +
-      "Each command runs as a job, job-<n>. If a message arrives for you before the command ends, the call returns at once, the command carries on in the background, and its output comes to you as a message from its job. " +
-      "Set background to true to get the job's ID at once and carry on with other work while the command runs; its output then comes to you as a message from its job. " +
-      "Commands in one response run at the same time, as in separate terminals, so chain commands that depend on each other with && in one command. " +
-      "Each command starts in your home directory, /home/agent, which keeps its files for as long as you exist; a cd doesn't carry over to the next command. " +
+      "Each command starts in your home directory, /home/agent, which keeps its files for as long as you exist. " +
       "The workspace has Node, git, python3 with pip, curl, ssh, ripgrep (rg) and jq. " +
       `${internet ? ONLINE : OFFLINE} ` +
-      "A command is killed after 10 minutes unless you set timeout, up to 60 minutes. " +
-      "A job ends when the command's shell exits, so start anything meant to keep running, such as a server, detached with & and its output redirected, such as `npm run dev > dev.log 2>&1 &`: its job ends at once, and the server keeps running. " +
-      "Output is capped at about 8 KB: past that you get only its first 2 KB and last 6 KB, and the whole output is saved to a file the output names. " +
-      "So when output may be large, send it to a file and search it with grep or tail rather than printing it. " +
-      "A command may be at most 64 KB as sent, where escaped newlines and quotes count. " +
-      "To kill a job, use stop_command.",
+      "Commands in one response run at the same time. " +
+      "If a message arrives before the command ends, or you set background, it carries on as a job, job-<n>, and its output comes to you as a message from the job. " +
+      "A job ends when its shell exits, so detach a server with & and redirect its output. " +
+      "Output past 8 KB is cut to its first 2 KB and last 6 KB, and names a file that holds all of it.",
     inputSchema: {
       type: "object",
       properties: {
         command: { type: "string", description: "The bash command to run." },
         timeout: { type: "number", description: `Seconds before the command is killed: ${DEFAULT_TIMEOUT} unless set, at most ${MAX_TIMEOUT}.` },
-        background: { type: "boolean", description: "Whether to return at once with the job's ID, rather than when the command ends. False unless set." },
+        background: { type: "boolean", description: "Return at once with the job's ID, to carry on with other work while it runs." },
       },
       required: ["command"],
     },
@@ -133,7 +128,7 @@ function runCommand(runtime: RuntimeClient, { record, accept }: Jobs, running: M
 function stopCommand({ record }: Jobs, running: Map<string, AbortController>): Tool {
   return {
     name: "stop_command",
-    description: "Kill a job that run_command started, and every process its command started, by the job's ID, such as job-1. A stopped job sends no message.",
+    description: "Kill a job that run_command started, by its ID, such as job-1. A stopped job sends no message.",
     inputSchema: {
       type: "object",
       properties: { job: { type: "string", description: "The job's ID." } },

@@ -148,7 +148,7 @@ When an agent stops its loop after its model kept failing, an agent with a paren
 - **THEN** its parent receives the notice marked working
 
 ### Requirement: A turn's final text is the agent's reply to its parent
-When the agent saves a model response with no tool calls, the turn ends. Its reply SHALL be the response's assistant text joined exactly as written, including leading and trailing whitespace. Text containing only whitespace SHALL count as empty. An agent with a parent agent SHALL put the reply in its outbox in the same transaction that saves the response, marked working when anything is outstanding. An empty reply SHALL be sent only when a reply is owed, or when the last reply the parent got was marked working and nothing is outstanding now. A root SHALL have no outbox: its reply is the saved assistant message on its event stream.
+When the agent saves a model response with no tool calls, the turn ends. Its reply SHALL be the response's assistant text joined exactly as written, including leading and trailing whitespace. Text containing only whitespace SHALL count as empty. An agent with a parent agent SHALL put the reply in its outbox in the same transaction that saves the response, marked working when anything is outstanding or a non-empty message waits in its inbox, since the reply can't answer that one. An empty reply SHALL be sent only when a reply is owed, or when the last reply the parent got was marked working and nothing is outstanding now. A root SHALL have no outbox: its reply is the saved assistant message on its event stream.
 
 #### Scenario: A sub-agent replies
 - **WHEN** a sub-agent given a task by its parent ends its turn with the text "Herons wait in reeds" and nothing outstanding
@@ -181,6 +181,10 @@ When the agent saves a model response with no tool calls, the turn ends. Its rep
 #### Scenario: A root replies
 - **WHEN** a root ends its turn with the text "Canberra" and nothing outstanding
 - **THEN** nothing is posted, and its event stream holds the assistant message "Canberra"
+
+#### Scenario: A message the reply doesn't answer
+- **WHEN** a sub-agent's parent sends "Add a title." while the sub-agent's model writes its last response, "Drafted."
+- **THEN** its parent receives "Drafted." marked working, and the reply to "Add a title." comes after it, not marked working
 
 ### Requirement: A reply is owed once the parent has messaged the agent
 A reply SHALL be owed to the parent once a non-empty message from the parent has been delivered to the agent, as a conversation message or in a `wait` result, since the agent last saved a response with no tool calls.
@@ -299,7 +303,7 @@ When the agent starts and its only outstanding calls are a `wait` and commands h
 - **THEN** the call's result is `job-1`'s message saying it ended without a result
 
 ### Requirement: A start settles an old batch without running it
-When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` The agent SHALL save those results together. Before saving them, if the first call is a `message_sub_agent` with a sub-agent ID and non-empty text, the agent SHALL stop counting only that sub-agent as owing a reply, since the message may never have landed. A reply that does come is delivered as any message is. The next step SHALL then call the model.
+When the agent starts with outstanding tool calls, other than a lone `wait`, it SHALL run none of them. Taking the calls in the order the loop runs them, the first SHALL get `Error: interrupted before its result was saved, so whether it took effect is unknown.`, and each later one, a `wait` included, SHALL get `Error: not run, because the agent was stopped first. Call it again if it's still wanted.` The agent SHALL save those results together. On every start the agent SHALL also clear each unsent debt (see `agent-store`), since a message that was still on its way may never have landed. Which debts those are SHALL be read from the store, not worked out from the conversation. A reply that does come is delivered as any message is. The next step SHALL then call the model.
 
 #### Scenario: Crash after a saved call with a message waiting
 - **WHEN** the agent crashes after saving A's result from a response with calls A, B and C, with a message in its inbox, and starts again
@@ -329,16 +333,20 @@ When the agent starts with outstanding tool calls, other than a lone `wait`, it 
 - **WHEN** the agent starts with an interrupted `message_sub_agent` whose input is malformed or names a job
 - **THEN** the call gets the interrupted error and the send's recovery clears nothing; jobs are settled as usual
 
+#### Scenario: Crash while a second message is on its way
+- **WHEN** `a1` owes a reply to an earlier message, and the agent stops while another `message_sub_agent` call to `a1` is under way, and starts again
+- **THEN** the call gets the interrupted error, and `a1` still owes the reply to the earlier message
+
 ### Requirement: A wait's messages follow its result
-A `wait` call's result SHALL NOT hold the messages that answer it. When messages answer it, its result SHALL be `Messages arrived. They follow.` while anything is still outstanding after them, and otherwise `Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get `Nothing to wait for: no sub-agent or job is outstanding.` In the transaction that saves the result, every inbox message, empty ones too, SHALL be delivered after it in arrival order, as a step delivers them, followed by the message from `runtime` when anything is still outstanding (see "Every delivery ends with what's outstanding").
+A `wait` call's result SHALL NOT hold the messages that answer it. When messages answer it, its result SHALL be `Messages arrived. They follow.` while anything is still outstanding after them, and otherwise `Every sub-agent and job you started has reported back. Their messages follow.` A `wait` answered at once with nothing outstanding and nothing in the inbox SHALL get `Nothing to wait for: no sub-agent or job is outstanding.` In the transaction that saves the result, every inbox message, empty ones too, SHALL be delivered after it in arrival order, as a step delivers them, followed by the message from `runtime` when a job is still running (see "Every delivery ends with the jobs still running").
 
 #### Scenario: One reply of two
 - **WHEN** the agent waits on `a1` and `a2`, and `a1` replies "first"
-- **THEN** the call's result is `Messages arrived. They follow.`, followed by `first` from `a1`, then `Still working: a2.` from `runtime`
+- **THEN** the call's result is `Messages arrived. They follow.`, followed by `first` from `a1`, and nothing from `runtime`
 
 #### Scenario: The last reply
 - **WHEN** the agent waits on `a1` only, and `a1` replies "done"
-- **THEN** the call's result is `Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool.`, followed by `done` from `a1`, and nothing from `runtime`
+- **THEN** the call's result is `Every sub-agent and job you started has reported back. Their messages follow.`, followed by `done` from `a1`, and nothing from `runtime`
 
 #### Scenario: An empty reply
 - **WHEN** the agent waits on `a1` only, and `a1` sends an empty message
@@ -346,7 +354,7 @@ A `wait` call's result SHALL NOT hold the messages that answer it. When messages
 
 #### Scenario: A message from the parent
 - **WHEN** the agent waits on `a1`, and its parent sends "stop and report"
-- **THEN** the call's result is `Messages arrived. They follow.`, followed by the parent's message and `Still working: a1.` from `runtime`
+- **THEN** the call's result is `Messages arrived. They follow.`, followed by the parent's message, and nothing from `runtime`
 
 #### Scenario: A job's message
 - **WHEN** the agent waits on `job-1` and `job-2`, running `npm run lint`, and `job-1` ends
@@ -357,7 +365,7 @@ A `wait` call's result SHALL NOT hold the messages that answer it. When messages
 - **THEN** the result is `Nothing to wait for: no sub-agent or job is outstanding.`, and no message follows
 
 ### Requirement: A command in the foreground holds its call
-A `run_command` call in the foreground SHALL stay open until its job's message arrives, and that message SHALL be its result. When a non-empty message arrives first, from anyone other than the job, the call SHALL be answered at once with a result saying only what happened to it: the command is still running, as its job, now in the background, since a message arrived; and not to run it again. The message itself SHALL NOT be in that result: it SHALL be delivered after it, as any message, followed by the line from `runtime` (see "Every delivery ends with what's outstanding"). The job SHALL then stay outstanding, and its message SHALL be delivered as any message. An empty message SHALL leave the call open.
+A `run_command` call in the foreground SHALL stay open until its job's message arrives, and that message SHALL be its result. When a non-empty message arrives first, from anyone other than the job, the call SHALL be answered at once with a result saying only what happened to it: the command is still running, as its job, now in the background, since a message arrived; and not to run it again. The message itself SHALL NOT be in that result: it SHALL be delivered after it, as any message, followed by the line from `runtime` (see "Every delivery ends with the jobs still running"). The job SHALL then stay outstanding, and its message SHALL be delivered as any message. An empty message SHALL leave the call open.
 
 #### Scenario: The job ends first
 - **WHEN** the model calls `run_command` with `sleep 30` in the foreground, and nothing arrives before it ends
@@ -376,7 +384,7 @@ A `run_command` call in the foreground SHALL stay open until its job's message a
 - **THEN** the call stays open
 
 ### Requirement: Jobs and sub-agents are outstanding until they report
-A job SHALL be outstanding from when `run_command` starts it until its message is delivered or answers its held call, or `stop_command` stops it. A sub-agent SHALL be outstanding from when it's sent a message until a message from it not marked working is delivered, or an empty one not marked working is accepted. A message waiting in the inbox SHALL keep its sender outstanding. Whether anything is outstanding SHALL be read from the store alone.
+A job SHALL be outstanding from when `run_command` starts it until its message is delivered or answers its held call, or `stop_command` stops it. A sub-agent SHALL be outstanding from when it's sent a message until a message from it not marked working is delivered, or an empty one not marked working is accepted. A message waiting in the inbox SHALL keep its sender outstanding, and one that was already waiting when the agent sent its sender another SHALL NOT end what's owed for that one. Whether anything is outstanding SHALL be read from the store alone.
 
 #### Scenario: A job reports
 - **WHEN** `job-1`'s message is delivered
@@ -394,6 +402,10 @@ A job SHALL be outstanding from when `run_command` starts it until its message i
 - **WHEN** the agent deletes `a1` while `a1` owes a reply
 - **THEN** `a1` is no longer outstanding
 
+#### Scenario: Two replies for two messages
+- **WHEN** `a1`'s reply to a first message waits in the inbox as the agent sends it a second, and the agent then calls `wait` twice
+- **THEN** the first `wait` is answered with the first reply, and the second stays open until `a1` replies again
+
 ### Requirement: A response with no message still ends the turn
 When a model response with no tool calls holds no assistant message, such as reasoning alone, the agent SHALL save an assistant message with empty text in its place, so the turn's end is on its event stream, and the model isn't called again for that turn.
 
@@ -401,8 +413,8 @@ When a model response with no tool calls holds no assistant message, such as rea
 - **WHEN** a root's model responds to a job's message with no message and no tool call
 - **THEN** its event stream holds an assistant message with empty text, and the model isn't called again until a message arrives
 
-### Requirement: Every delivery ends with what's outstanding
-When a step or a `wait` delivers the inbox and anything is outstanding after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` for the outstanding jobs, then `Still working: <ids>.` for the outstanding sub-agents, leaving out a part that names nothing. Only when a job remains outstanding and the delivery includes a non-empty message from the owner or an agent SHALL it go on: `If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when nothing is outstanding.
+### Requirement: Every delivery ends with the jobs still running
+When a step or a `wait` delivers the inbox and a job is still running after the delivery, the agent SHALL save, in the same transaction and after the delivered messages, one message from `runtime`: `Still running: <job> (<command>), ….` Only when the delivery includes a non-empty message from the owner or an agent SHALL it go on: `If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop <ids>, which still wakes you when it ends.`, or `which still wake you as each ends.` for more than one, where the IDs are those of everything outstanding, sub-agents included. It SHALL never enter the inbox, so it SHALL NOT wake the agent. Nothing SHALL be saved when no job is running: sub-agents still at work aren't named, since the model has the messages it sent them.
 
 #### Scenario: One job reports, another runs
 - **WHEN** `job-1` and `job-2`, running `npm run lint`, are outstanding, and `job-1`'s message is delivered
@@ -410,11 +422,11 @@ When a step or a `wait` delivers the inbox and anything is outstanding after the
 
 #### Scenario: A job and a sub-agent
 - **WHEN** the owner's message is delivered while `job-1`, running `npm test`, and `a2` are outstanding
-- **THEN** the message from `runtime` is `Still running: job-1 (npm test). Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, a2, which still wake you as each ends.`
+- **THEN** the message from `runtime` is `Still running: job-1 (npm test). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop job-1, a2, which still wake you as each ends.`
 
 #### Scenario: Only a sub-agent is outstanding
-- **WHEN** the owner asks the root to get an answer from `a2` while only `a2` is outstanding
-- **THEN** the entire message from `runtime` is `Still working: a2.`
+- **WHEN** the owner's message is delivered while only `a2` is outstanding
+- **THEN** no message from `runtime` is saved with it
 
 #### Scenario: Nothing outstanding
 - **WHEN** a message is delivered while nothing is outstanding
@@ -453,7 +465,7 @@ The agent SHALL be working while anything is outstanding, its inbox holds a non-
 ### Requirement: The agent finds the sub-agents that owe a reply and can't give it
 On start, on the runtime's nudge, and a minute after each check ends, the agent SHALL check the sub-agents that owe it a reply, with one runtime list under one minute's deadline. A nudge during a check SHALL be followed by one more check once it ends. It SHALL report a child that is stopped or deleted. The report comes from that child, wakes a stalled agent, and leaves a held agent held.
 
-The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent`, `start_agent`, `stop_agent` or `delete_agent` call on it was pending at lookup start or saved since: the first two can start it, and the last two end its debt themselves. An inconclusive lookup SHALL NOT produce a report.
+The agent SHALL enqueue reports immediately unless a model request is in flight. In that case it SHALL enqueue reports after saving the response or after the request fails, before the next model request. If more than one lookup succeeds during the request, only the latest result applies. A report SHALL be skipped if the child no longer owes a reply, a non-empty final reply from it awaits delivery, or a `message_sub_agent`, `stop_agent` or `delete_agent` call on it was pending at lookup start or saved since: the first can start it, and the others end its debt themselves. An inconclusive lookup SHALL NOT produce a report.
 
 #### Scenario: A stopped child was read before the check
 - **WHEN** a child that owes a reply is stopped, the nudge is lost, and its parent reads its conversation before the next check
@@ -472,7 +484,7 @@ The agent SHALL enqueue reports immediately unless a model request is in flight.
 - **THEN** the `wait` is answered with `a1`'s message that it was deleted, and `a1` is no longer outstanding
 
 #### Scenario: A call that can wake a child overlaps a lookup
-- **WHEN** a `message_sub_agent` or `start_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued
+- **WHEN** a `message_sub_agent` call to `a1` is pending when a lookup starts or is saved before its results are enqueued
 - **THEN** that check does not report `a1` stopped or gone, and can still report other sub-agents
 - **AND** a later lookup that finds `a1` stopped after the call has settled can report it and end its debt
 

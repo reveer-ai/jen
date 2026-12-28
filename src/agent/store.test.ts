@@ -8,8 +8,8 @@ import { openStore, type Owed } from "./store.ts";
 
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
-// The snapshot a delivery saves while anything is outstanding.
-const status = (owed: Owed[]) => `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
+// The snapshot a delivery saves, empty with nothing outstanding.
+const status = (owed: Owed[]) => owed.length === 0 ? "" : `outstanding: ${owed.map((o) => (o.label === undefined ? o.id : `${o.id} (${o.label})`)).join(", ")}`;
 
 let dir: string;
 let path: string;
@@ -226,12 +226,12 @@ describe("a wait is answered, and the inbox delivered after it", () => {
     store.close();
   });
 
-  test("with nothing outstanding after the messages, no status follows them", () => {
+  test("no empty status follows the messages", () => {
     const store = openStore(path);
     store.owe("a1");
     store.save([{ type: "tool_call", id: "w1", name: "wait", input: {} }]);
     store.accept({ from: "a1", text: "done" });
-    store.answerWait("w1", undefined, () => "all", () => "status");
+    store.answerWait("w1", undefined, () => "all", status);
     expect(store.load().slice(1)).toEqual([
       { type: "tool_result", callId: "w1", output: "all" },
       { type: "message", role: "user", from: "a1", text: "done" },
@@ -361,6 +361,55 @@ describe("a sub-agent stays outstanding until it replies that it isn't working",
     store.accept({ from: "a1", text: "BUILD: 42" });
     store.deliver(undefined, status);
     expect(store.owed()).toEqual([]);
+    store.close();
+  });
+
+  // exchange, evals/2026-12-25T0408-35473b:108: the reply had crossed the
+  // message, and the parent finished without waiting for the answer to it.
+  test("a reply is queued marked working while a message waits unread, and an empty one doesn't count", () => {
+    const store = openStore(path);
+    store.accept({ from: "p", text: "", working: true });
+    store.endTurn([assistant("Ready for the ticket.")], "Ready for the ticket.");
+    store.accept({ from: "p", text: "Here's the ticket." });
+    store.endTurn([assistant("Still waiting for it.")], "Still waiting for it.");
+    store.deliver("p", () => "");
+    store.endTurn([assistant("Filed.")], "Filed.");
+    expect(store.outbox().map(({ text, working }) => ({ text, working }))).toEqual([
+      { text: "Ready for the ticket.", working: undefined },
+      { text: "Still waiting for it.", working: true },
+      { text: "Filed.", working: undefined },
+    ]);
+    store.close();
+  });
+
+  // nested, evals/2026-12-25T0213-1d1b04:92.
+  test("a reply that waited in the inbox when its sender was asked for more doesn't end the new debt, and the next one does", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.accept({ from: "a1", text: "First draft." });
+    store.owe("a1");
+    expect(store.deliver("owner", (owed) => owed.map((o) => o.id).join())).toBe(2);
+    expect(store.owed()).toEqual([{ id: "a1" }]);
+    store.accept({ from: "a1", text: "Second draft." });
+    expect(store.deliver("owner", status)).toBe(1);
+    expect(store.owed()).toEqual([]);
+    store.close();
+  });
+
+  // Each waits in the inbox without answering the message that did arrive.
+  test.each([
+    ["an empty reply to something earlier", { from: "a1", text: "" }],
+    ["a reply that says more is coming", { from: "a1", text: "Started.", working: true }],
+  ] as const)("with %s in the inbox, a message that never arrives leaves the debt for the one before it", (_what, waiting) => {
+    const store = openStore(path);
+    for (const message of [waiting, undefined]) {
+      store.owe("a1");
+      store.sentTo("a1");
+      if (message) store.accept(message);
+    }
+    store.owe("a1");
+    store.clearUnsent();
+    expect(store.owed()).toEqual([{ id: "a1" }]);
     store.close();
   });
 
@@ -500,15 +549,35 @@ describe("the store records which sub-agents owe a reply", () => {
   });
   test("accepting a message clears its sender, and the record survives reopening", () => {
     const store = openStore(path);
-    expect(store.owe("a1")).toBe(true);
-    expect(store.owe("a2")).toBe(true);
-    expect(store.owe("a1")).toBe(false);
+    store.owe("a1");
+    store.owe("a2");
+    store.owe("a1");
     store.accept({ from: "a1", text: "" });
     expect(store.owed()).toEqual([{ id: "a2" }]);
     store.close();
     const reopened = openStore(path);
     expect(reopened.owed()).toEqual([{ id: "a2" }]);
     reopened.clear("a2");
+    expect(reopened.owed()).toEqual([]);
+    reopened.close();
+  });
+
+  test("a message that never arrived is owed no reply, even across a reopening, and one that did still is", () => {
+    const store = openStore(path);
+    store.owe("a1");
+    store.sentTo("a1");
+    // A second message that never arrives leaves what it owed for the first.
+    store.owe("a1");
+    store.owe("a2");
+    expect(store.owed()).toEqual([{ id: "a1" }, { id: "a2" }]);
+    store.close();
+    const reopened = openStore(path);
+    reopened.clearUnsent();
+    expect(reopened.owed()).toEqual([{ id: "a1" }]);
+    // Its reply to the first is in, so only the unsent message is unanswered.
+    reopened.accept({ from: "a1", text: "First draft." });
+    reopened.owe("a1");
+    reopened.clearUnsent();
     expect(reopened.owed()).toEqual([]);
     reopened.close();
   });

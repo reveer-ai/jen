@@ -1,0 +1,101 @@
+{
+ "id": "fbc4cb",
+ "command": "npm run eval -- --tasks relay --runs 40 --build refs/jen53/trim-d --against refs/jen53/trim-q --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T08:14:00.784Z",
+ "ended": "2026-12-25T08:20:32.865Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/trim-d",
+    "tree": "a695aafd195ba573611e0ee75f27daf4c9dbb07d",
+    "commit": "3c5efcf260065404687c7c0c2fba8b28d3e7c12e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/trim-q",
+    "tree": "ed45a3279ec7db16feb19a169ab45bf7d6f03b12",
+    "commit": "ec0bcf67b93133caaa2b0d07458ae90a64ffc9f8",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  }
+ ],
+ "results": [
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 40,
+   "passes": 32,
+   "errored": 0,
+   "interval": [
+    0.652426936536005,
+    0.895000102745623
+   ],
+   "faults": {
+    "replies": 4,
+    "tool_error": 4
+   },
+   "median": {
+    "durationMs": 20961.5,
+    "calls": 14,
+    "tokens": 13549.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 40,
+   "passes": 36,
+   "errored": 0,
+   "interval": [
+    0.7694822477247771,
+    0.9604204713173936
+   ],
+   "faults": {
+    "replies": 3,
+    "tool_error": 1,
+    "check": 2
+   },
+   "median": {
+    "durationMs": 21648.5,
+    "calls": 14,
+    "tokens": 13743
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.34820626930285103,
+    "verdict": "unclear",
+    "runsPerSide": 199
+   },
+   "duration": {
+    "p": 0.39444077533905403,
+    "direction": "unclear",
+    "ratio": 0.9682656997020579
+   },
+   "tokens": {
+    "p": 0.06607102999523466,
+    "direction": "unclear",
+    "ratio": 0.9859201047806155
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

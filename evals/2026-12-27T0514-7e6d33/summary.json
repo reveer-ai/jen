@@ -1,0 +1,156 @@
+{
+ "id": "7e6d33",
+ "command": "npm run eval -- --tasks audit,online --runs 200 --build refs/jen53/grantword --against HEAD --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-27T05:14:22.206Z",
+ "ended": "2026-12-27T06:16:52.089Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/grantword",
+    "tree": "0af40c5e1552b17a072999078172d268ecf32dfb",
+    "commit": "20510807e6d56be50d3f856a1df3890b3497bb90",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "HEAD",
+    "tree": "ccbfdc36c232f8cc4ddb9d124c622d66bd00cccc",
+    "commit": "c8bf68b8e25484ba89ff634202ba215cd756c1e0",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "audit",
+   "hash": "8b419c252f2b7665"
+  },
+  {
+   "name": "online",
+   "hash": "1bca0b075182660a"
+  }
+ ],
+ "results": [
+  {
+   "task": "audit",
+   "side": "a",
+   "runs": 200,
+   "passes": 194,
+   "errored": 0,
+   "interval": [
+    0.9361057075454807,
+    0.9861796856598887
+   ],
+   "faults": {
+    "check": 6
+   },
+   "median": {
+    "durationMs": 38544,
+    "calls": 7,
+    "tokens": 12422
+   }
+  },
+  {
+   "task": "audit",
+   "side": "b",
+   "runs": 200,
+   "passes": 182,
+   "errored": 0,
+   "interval": [
+    0.8622342812328346,
+    0.9423125511378069
+   ],
+   "faults": {
+    "check": 18
+   },
+   "median": {
+    "durationMs": 38351,
+    "calls": 7,
+    "tokens": 12449.5
+   }
+  },
+  {
+   "task": "online",
+   "side": "a",
+   "runs": 200,
+   "passes": 190,
+   "errored": 0,
+   "interval": [
+    0.9104218518612239,
+    0.972617354399236
+   ],
+   "faults": {
+    "tool_error": 10
+   },
+   "median": {
+    "durationMs": 5685.5,
+    "calls": 5,
+    "tokens": 8133
+   }
+  },
+  {
+   "task": "online",
+   "side": "b",
+   "runs": 200,
+   "passes": 199,
+   "errored": 0,
+   "interval": [
+    0.9722262956021069,
+    0.9991168312843989
+   ],
+   "faults": {
+    "tool_error": 1
+   },
+   "median": {
+    "durationMs": 5725.5,
+    "calls": 5,
+    "tokens": 8156
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "audit",
+   "passes": {
+    "p": 0.018814263792385093,
+    "verdict": "better"
+   },
+   "duration": {
+    "p": 0.4637969900985802,
+    "direction": "unclear",
+    "ratio": 1.005032463299523
+   },
+   "tokens": {
+    "p": 4.451899720777446e-12,
+    "direction": "lower",
+    "ratio": 0.9977910759468251
+   }
+  },
+  {
+   "task": "online",
+   "passes": {
+    "p": 0.010666249828794517,
+    "verdict": "worse"
+   },
+   "duration": {
+    "p": 0.668543020925848,
+    "direction": "unclear",
+    "ratio": 0.9930137105929613
+   },
+   "tokens": {
+    "p": 0.00000299814270061855,
+    "direction": "lower",
+    "ratio": 0.9971799901912702
+   }
+  }
+ ],
+ "chanceFlags": 0.1,
+ "errors": []
+}

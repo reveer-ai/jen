@@ -1,0 +1,102 @@
+{
+ "id": "7b422e",
+ "command": "npm run eval -- --tasks exchange --runs 80 --build refs/jen53/pass1 --against refs/jen53/pass2 --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T14:50:07.173Z",
+ "ended": "2026-12-25T15:02:43.373Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/pass1",
+    "tree": "d64171ed9ec8bc0ff7d736b02db7bca34e6229ab",
+    "commit": "dfe5ae3a9047627af7a81fd2530d6e74cab91356",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/pass2",
+    "tree": "eb6ce684ed2235ab3029360727feb8e4217f7c83",
+    "commit": "c33f245b4849795f3bbcd512749dd1eac6f15fd5",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 80,
+   "passes": 60,
+   "errored": 0,
+   "interval": [
+    0.6451532538076602,
+    0.8319376814245761
+   ],
+   "faults": {
+    "replies": 8,
+    "tool_error": 1,
+    "check": 13
+   },
+   "median": {
+    "durationMs": 18968,
+    "calls": 17,
+    "tokens": 33517.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 80,
+   "passes": 74,
+   "errored": 0,
+   "interval": [
+    0.8458798391878072,
+    0.9651747507069949
+   ],
+   "faults": {
+    "settle": 1,
+    "replies": 3,
+    "filler_reply": 1,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 17427,
+    "calls": 17,
+    "tokens": 31440.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.00461706806153276,
+    "verdict": "worse"
+   },
+   "duration": {
+    "p": 0.017459361103334816,
+    "direction": "higher",
+    "ratio": 1.0884260056234578
+   },
+   "tokens": {
+    "p": 0.006266338098588039,
+    "direction": "higher",
+    "ratio": 1.0660612903738809
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

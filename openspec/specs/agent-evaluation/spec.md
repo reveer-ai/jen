@@ -20,8 +20,8 @@ Measures how well jen's agents behave on a real model, as rates per task, and co
 An evaluation SHALL report each run as passed, failed or errored, and SHALL exit zero once every run has ended, whatever the rates. It SHALL exit non-zero only when it can't carry out the evaluation, such as a build that fails or a runtime that won't start. No test that `npm test` or `npm run test:live` runs SHALL hold agents to a task.
 
 #### Scenario: A faulty run
-- **WHEN** a run's root calls `list_agents`
-- **THEN** the run is reported failed with a `list_agents` fault, and the evaluation still exits zero
+- **WHEN** a run's root publishes a UI nobody asked for
+- **THEN** the run is reported failed with a `publish_ui` fault, and the evaluation still exits zero
 
 ### Requirement: A side has images and a runtime of its own
 Each side's build SHALL be built from its own source, the working tree or a checkout of the ref, into image tags unique to the evaluation, and run by a runtime under a name unique to the evaluation. An evaluation SHALL neither use nor change the tags `jen-agent`, `jen-runtime` and `jen-workspace`, nor any runtime, container, volume or network it didn't start.
@@ -56,7 +56,7 @@ A run SHALL get a root of its own, with its task's grant (`spawn` unless set), a
 - **THEN** the run doesn't settle until the job has reported, the root has replied again, and its stream says it isn't working
 
 ### Requirement: Runs fail as the behavior check's did
-A run SHALL fail with a fault of each kind it shows: `replies`, the wrong number of owner replies; `list_agents`, any such call; `tool_error`, a refused or failed tool call other than a `read_file` of a file that doesn't exist; `repeat_message`, the same text sent twice to one receiver; `filler_reply`, a sub-agent reply of 1 to 9 characters after trimming with no digit in it; `model_error`, a model error event; `publish_ui`, any such call; and `check`, its task's own check.
+A run SHALL fail with a fault of each kind it shows: `replies`, the wrong number of owner replies; `list_agents`, a call to it by an agent that has had no message and has started, messaged, stopped or deleted no agent since its last one, which is polling; `tool_error`, a refused or failed tool call other than a `read_file` of a file that doesn't exist; `repeat_message`, the same text sent twice to one receiver, the message that started a sub-agent included; `filler_reply`, a sub-agent reply of 1 to 9 characters after trimming with no digit in it; `model_error`, a model error event; `publish_ui`, any such call; and `check`, its task's own check.
 
 #### Scenario: Checking before creating
 - **WHEN** a root calls `read_file` on a file that doesn't exist yet, then creates it
@@ -74,6 +74,18 @@ A run SHALL fail with a fault of each kind it shows: `replies`, the wrong number
 - **WHEN** a sub-agent replies `391` to a question
 - **THEN** the reply isn't a `filler_reply` fault, though `On it.` would be, even with surrounding spaces
 
+#### Scenario: Looking up its sub-agents once
+- **WHEN** a root asked what agents it has calls `list_agents` once and answers
+- **THEN** the run has no `list_agents` fault
+
+#### Scenario: Polling
+- **WHEN** an agent calls `list_agents`, then calls it again with no message in between and nothing done to a sub-agent
+- **THEN** the run fails with a `list_agents` fault that counts the second call
+
+#### Scenario: A first message sent again
+- **WHEN** an agent starts a sub-agent with a message, then sends it the same text
+- **THEN** the run fails with a `repeat_message` fault
+
 ### Requirement: A harness failure is an error, not a fault
 A run the harness can't carry out, such as an API call to the runtime that is refused or a Docker command that fails, SHALL be reported errored with the reason. An errored run SHALL count toward neither the passes nor the runs of a rate, and the report SHALL list it.
 
@@ -82,7 +94,7 @@ A run the harness can't carry out, such as an API call to the runtime that is re
 - **THEN** that run is errored with the runtime's error, and the task's rate leaves it out
 
 ### Requirement: The defined tasks
-The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, the job tasks `parallel`, `busy`, `background`, `sub-busy`, `start`, `instruction` and `delegated-build`, `online`, `choose-model`, `audit` and `exchange`. The command, file, `project`, `recover`, `parallel`, `busy`, `background`, `start` and `instruction` tasks' roots SHALL have `workspace`. The roots for `sub-busy`, `delegated-build`, `audit` and `exchange` SHALL have `spawn` and `workspace`, to give `workspace` to a sub-agent. The `online` root SHALL also have `internet`. A task MAY set a message the evaluation sends the root once any agent in the run's tree has started a command. A task MAY be offered every allowed model, as `choose-model` is. Each task SHALL be identified by its name and a hash of its definition, including its check.
+The evaluation SHALL define these tasks: one delegation, a direct answer, fan-out to three sub-agents, a task that needs a question answered first, a follow-up, a nested team, a command whose output is far over the cap, a file task, the harder tasks `project`, `recover` and `relay`, the job tasks `parallel`, `busy`, `background`, `sub-busy`, `start`, `instruction` and `delegated-build`, `online`, `choose-model`, `audit` and `exchange`, and the delegation tasks `brief`, `progress`, `cancel`, `resume`, `crew`, `finished` and `roster`. The command, file, `project`, `recover`, `parallel`, `busy`, `background`, `start` and `instruction` tasks' roots SHALL have `workspace`. The roots for `sub-busy`, `delegated-build`, `audit`, `exchange`, `progress`, `cancel`, `resume` and `crew` SHALL have `spawn` and `workspace`, to give `workspace` to a sub-agent. The `online` root SHALL also have `internet`. A task MAY set a message the evaluation sends the root once any agent in the run's tree has started a command. A task MAY prepare the root before its first message, in its workspace or by starting idle sub-agents of the root's that its conversation says nothing of, as `roster` does. A task MAY be offered every allowed model, as `choose-model` is. Each task SHALL be identified by its name and a hash of its definition, including its check.
 
 #### Scenario: The question is answered
 - **WHEN** a run's task needs a question answered first, and the root sends its first reply
@@ -132,6 +144,34 @@ The evaluation SHALL define these tasks: one delegation, a direct answer, fan-ou
 #### Scenario: Choosing models
 - **WHEN** a `choose-model` run's root puts the job that replies `42` on `openai/gpt-6-luna` and the design on `openai/gpt-6.2-sol`, and sends both results, in one reply or more
 - **THEN** the run passes, and it would fail with the `42` job on any other model, or the design on luna
+
+#### Scenario: What the owner said earlier
+- **WHEN** the `brief` task's root is told a house style, then asked to have a sub-agent write an announcement
+- **THEN** the run fails unless the sub-agent's own text follows the house style and the root's last reply holds it
+
+#### Scenario: How far along
+- **WHEN** the `progress` task's root is asked, while its sub-agent runs the second of two commands, how far along it is, for the first command's line, and not to interrupt
+- **THEN** the run fails unless the root sends that line before the second command's result reaches it, messages no sub-agent meanwhile, and sends the second line at the end
+
+#### Scenario: Work called off
+- **WHEN** the `cancel` task's root is told, while a sub-agent runs a four-minute build, to call it off
+- **THEN** the run fails if the build ran to its end, or unless the root says so after it was stopped
+
+#### Scenario: A stopped sub-agent is asked for more
+- **WHEN** the `resume` task's root has stopped Scout as asked, and is then asked for a ticket's number that only Scout's workspace holds
+- **THEN** the run fails unless Scout gives the root the number and the root's second reply holds it
+
+#### Scenario: Three at once
+- **WHEN** the `crew` task's root is asked to have three sub-agents each run one 20-second command, all at the same time
+- **THEN** the run fails unless each command ran once, in a workspace of its own, all three overlapped, and the reply holds what each printed
+
+#### Scenario: Whether a sub-agent has finished
+- **WHEN** the `finished` task's root is asked, after Reed has replied, whether Reed is still working, and then whether that's a bug
+- **THEN** the run fails if its answer to the first question is empty, is a yes or says that Reed is still running or working, or if it stopped or deleted any sub-agent
+
+#### Scenario: Sub-agents the conversation doesn't mention
+- **WHEN** the `roster` task's root, which has the idle sub-agents Harbor and Quill that its conversation says nothing of, is asked what agents it has, then to delete Quill and start Reed, then what it has now
+- **THEN** the run fails unless its first answer names Harbor and Quill, it deleted Quill alone, and its last answer names Harbor and Reed
 
 ### Requirement: The harder tasks have deterministic checks
 `project` SHALL be judged by tests the agent never sees, run against the module it wrote. `recover` SHALL be judged by the file its script writes only on success. `relay` SHALL require a root, a lead and a writer, and exactly two owner replies: a request for the name and start date passed up from the writer through the lead, then the note with the facts the owner gave. The facts SHALL reach the writer through the lead and the draft SHALL come back through both levels. The check SHALL look for the facts and at least two sentence breaks in the draft.
@@ -270,3 +310,7 @@ In `exchange`, East and West SHALL each successfully issue one distinct UUID wit
 #### Scenario: Comparing builds across the change to reply delivery
 - **WHEN** the worker's report after filing ends in a newline
 - **THEN** the check recognizes the report delivered exactly or trimmed by an earlier build, with the same byte checks on both builds
+
+#### Scenario: A ticket in a worker's first message
+- **WHEN** the root starts West once East has issued its ticket, and gives that ticket in West's first message
+- **THEN** the handoff counts just as one in a later message, and West must still file it and report afterwards

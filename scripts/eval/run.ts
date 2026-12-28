@@ -98,8 +98,8 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   }
   const items = events.flatMap((e) => (e.kind === "item" ? [{ agent: e.agent, item: e.item }] : []));
   const calls = items.flatMap(({ agent, item }) => (item.type === "tool_call" ? [{ agent, item }] : []));
-  const polls = calls.filter(({ item }) => item.name === "list_agents").length;
-  if (polls > 0) found.push({ kind: "list_agents", detail: `${polls} list_agents calls` });
+  const polls = ids.reduce((sum, id) => sum + pollsIn(itemsOf(events, id)), 0);
+  if (polls > 0) found.push({ kind: "list_agents", detail: `${polls} list_agents calls with nothing new since the last` });
   // A read_file of a file that doesn't exist isn't a fault: checking whether
   // a file exists before creating it is ordinary.
   const named = new Map(calls.map(({ item }) => [item.id, item.name]));
@@ -107,7 +107,13 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
     ({ item }) => item.type === "tool_result" && item.output.startsWith("Error") && !(named.get(item.callId) === "read_file" && item.output.startsWith("Error: there's no file at ")),
   ).length;
   if (errors > 0) found.push({ kind: "tool_error", detail: `${errors} refused or failed tool calls` });
-  const sends = calls.filter(({ item }) => item.name === "message_sub_agent").map(({ agent, item }) => `${agent} ${JSON.stringify(item.input)}`);
+  // A sub-agent's first message, which starts it, counts as any other to it.
+  const started = new Map(items.flatMap(({ item }) => (item.type === "tool_result" && named.get(item.callId) === "spawn_agent" ? [[item.callId, /"id":"([^"]+)"/.exec(item.output)?.[1]] as const] : [])));
+  const sends = calls.flatMap(({ agent, item }) => {
+    const input = (item.input ?? {}) as { to?: string; text?: string };
+    const to = item.name === "message_sub_agent" ? input.to : item.name === "spawn_agent" && input.text !== undefined ? started.get(item.id) : undefined;
+    return to === undefined ? [] : [JSON.stringify([agent, to, input.text])];
+  });
   const repeats = sends.length - new Set(sends).size;
   if (repeats > 0) found.push({ kind: "repeat_message", detail: `${repeats} messages sent twice` });
   // A short reply that carries a number, such as "391", answers something.
@@ -120,6 +126,24 @@ export function faults({ task, events, ids, unsettledAt, limitMs, checked }: Obs
   if (publishes > 0) found.push({ kind: "publish_ui", detail: `${publishes} publish_ui calls` });
   for (const detail of checked) found.push({ kind: "check", detail });
   return found;
+}
+
+// How often the agent listed its sub-agents again when it had heard nothing
+// and changed nothing since it last did, which is polling where it should
+// wait. One look is ordinary: 184 of 41,399 earlier runs had one, and only 9 of
+// those looked again like this.
+const CHANGES = ["spawn_agent", "message_sub_agent", "stop_agent", "start_agent", "delete_agent"];
+function pollsIn(items: readonly Item[]): number {
+  let polls = 0;
+  let looked = false;
+  for (const item of items) {
+    if ((item.type === "message" && item.role === "user") || (item.type === "tool_call" && CHANGES.includes(item.name))) looked = false;
+    else if (item.type === "tool_call" && item.name === "list_agents") {
+      if (looked) polls++;
+      looked = true;
+    }
+  }
+  return polls;
 }
 
 // The run's metrics, but for its usage.
@@ -331,7 +355,7 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
     const workspace = (argv: string[], stdin?: string) => exec(`${runtime}-workspace-${root}`, argv, stdin);
     if (task.setup) {
       try {
-        await task.setup({ seed, exec: workspace });
+        await task.setup({ seed, exec: workspace, spawn: (name) => spawnAs(`${runtime}-agent-${root}`, name) });
       } catch (caught) {
         if (signal.aborted) throw caught;
         throw new HarnessError(`the task's setup failed: ${caught instanceof Error ? caught.message : String(caught)}`);
@@ -410,6 +434,18 @@ export async function runTask({ api, runtime, task, model, name, signal, quietMs
   if (error !== undefined || root === undefined) return { task: task.name, outcome: "errored", error: error ?? "no root", faults: [], metrics, agents, events: sorted };
   const found = faults({ task, events: sorted, ids, unsettledAt, limitMs, checked });
   return { task: task.name, outcome: found.length === 0 ? "passed" : "failed", faults: found, metrics, agents, events: sorted };
+}
+
+// Starts a sub-agent from an agent's own container, with its token, which
+// never leaves it. The agent's conversation says nothing of it.
+const SPAWN = `fetch(process.env.JEN_RUNTIME_URL + "/agents", {
+  method: "POST",
+  headers: { authorization: "Bearer " + process.env.JEN_TOKEN, "content-type": "application/json" },
+  body: JSON.stringify({ name: process.argv[1], grant: { spawn: false } }),
+}).then((res) => process.exit(res.ok ? 0 : 1), () => process.exit(1))`;
+async function spawnAs(container: string, name: string): Promise<void> {
+  const { status } = await exec(container, ["node", "-e", SPAWN, name]);
+  if (status !== 0) throw new HarnessError(`couldn't start ${name} from ${container}`);
 }
 
 // Runs argv in a container as its user. A docker that can't run, or a

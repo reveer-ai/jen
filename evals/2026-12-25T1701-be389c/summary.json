@@ -1,0 +1,223 @@
+{
+ "id": "be389c",
+ "command": "npm run eval -- --tasks exchange,relay,fanout --runs 100 --build HEAD --against refs/jen53/withnotice --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T17:01:55.900Z",
+ "ended": "2026-12-25T17:43:49.597Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "46542331b52396fa376fe4cefe0574ac8a173fc5",
+    "commit": "14e8ddcbb7883cceef25f91868c149228bf73b31",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/withnotice",
+    "tree": "a474086374131abc037ff49951314c659c12e9f9",
+    "commit": "b4f256886cc0052252b3c5096f81cf5f5af4beb2",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  },
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "fanout",
+   "hash": "911f82369524b116"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 100,
+   "passes": 87,
+   "errored": 0,
+   "interval": [
+    0.7901964855992357,
+    0.9224283257275948
+   ],
+   "faults": {
+    "replies": 6,
+    "check": 8
+   },
+   "median": {
+    "durationMs": 16586,
+    "calls": 17,
+    "tokens": 31270.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 100,
+   "passes": 86,
+   "errored": 0,
+   "interval": [
+    0.7786281178903616,
+    0.9147365634006086
+   ],
+   "faults": {
+    "replies": 3,
+    "tool_error": 2,
+    "check": 9
+   },
+   "median": {
+    "durationMs": 17094,
+    "calls": 17,
+    "tokens": 31098
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 100,
+   "passes": 91,
+   "errored": 0,
+   "interval": [
+    0.837737871472837,
+    0.9519274599974348
+   ],
+   "faults": {
+    "replies": 6,
+    "tool_error": 2,
+    "check": 5
+   },
+   "median": {
+    "durationMs": 20413,
+    "calls": 14,
+    "tokens": 13722.5
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 100,
+   "passes": 88,
+   "errored": 0,
+   "interval": [
+    0.8018790057328857,
+    0.9300059356298052
+   ],
+   "faults": {
+    "replies": 12,
+    "tool_error": 1,
+    "check": 4
+   },
+   "median": {
+    "durationMs": 20893.5,
+    "calls": 14,
+    "tokens": 13735.5
+   }
+  },
+  {
+   "task": "fanout",
+   "side": "a",
+   "runs": 100,
+   "passes": 99,
+   "errored": 0,
+   "interval": [
+    0.9455138038212946,
+    0.9982325679358593
+   ],
+   "faults": {
+    "filler_reply": 1
+   },
+   "median": {
+    "durationMs": 10681,
+    "calls": 9,
+    "tokens": 6897
+   }
+  },
+  {
+   "task": "fanout",
+   "side": "b",
+   "runs": 100,
+   "passes": 100,
+   "errored": 0,
+   "interval": [
+    0.9630065017930143,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 10624,
+    "calls": 9,
+    "tokens": 7015
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 18330
+   },
+   "duration": {
+    "p": 0.6832397012396058,
+    "direction": "unclear",
+    "ratio": 0.9702819702819703
+   },
+   "tokens": {
+    "p": 0.7553958222391424,
+    "direction": "unclear",
+    "ratio": 1.0055469805132162
+   }
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 0.6454776047427202,
+    "verdict": "unclear",
+    "runsPerSide": 1638
+   },
+   "duration": {
+    "p": 0.049191416365575606,
+    "direction": "lower",
+    "ratio": 0.9770024170196473
+   },
+   "tokens": {
+    "p": 0.5774593598656161,
+    "direction": "unclear",
+    "ratio": 0.9990535473772342
+   }
+  },
+  {
+   "task": "fanout",
+   "passes": {
+    "p": 0.9999999999999413,
+    "verdict": "unclear",
+    "runsPerSide": 780
+   },
+   "duration": {
+    "p": 0.7405838359535872,
+    "direction": "unclear",
+    "ratio": 1.0053652108433735
+   },
+   "tokens": {
+    "p": 0.000002985056164318903,
+    "direction": "lower",
+    "ratio": 0.9831789023521026
+   }
+  }
+ ],
+ "chanceFlags": 0.15000000000000002,
+ "errors": []
+}

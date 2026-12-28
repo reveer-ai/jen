@@ -1,0 +1,103 @@
+{
+ "id": "37dbc2",
+ "command": "npm run eval -- --tasks exchange --runs 150 --build HEAD --against origin/main --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T16:38:53.426Z",
+ "ended": "2026-12-25T17:01:47.532Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "HEAD",
+    "tree": "66cba2935cbd4b689ba6746b53bef05189b36e40",
+    "commit": "42cfac000ef33516e3ab6c4fe01b84dfff926eec",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "origin/main",
+    "tree": "47ff009f9692d58e42f0ccddb1ad2bb2dc63420a",
+    "commit": "64dc9c54617a6365a64773f9bad318849e982126",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 150,
+   "passes": 133,
+   "errored": 0,
+   "interval": [
+    0.825997250162395,
+    0.928025760859626
+   ],
+   "faults": {
+    "replies": 5,
+    "tool_error": 2,
+    "check": 13
+   },
+   "median": {
+    "durationMs": 16302.5,
+    "calls": 17,
+    "tokens": 30406.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 150,
+   "passes": 137,
+   "errored": 0,
+   "interval": [
+    0.8573717762637809,
+    0.9486528217252759
+   ],
+   "faults": {
+    "replies": 3,
+    "list_agents": 1,
+    "tool_error": 1,
+    "check": 10
+   },
+   "median": {
+    "durationMs": 20122,
+    "calls": 19,
+    "tokens": 47627.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.5643379395204184,
+    "verdict": "unclear",
+    "runsPerSide": 1986
+   },
+   "duration": {
+    "p": 1.8515350176747335e-20,
+    "direction": "lower",
+    "ratio": 0.8101828844051288
+   },
+   "tokens": {
+    "p": 1.302923749756486e-43,
+    "direction": "lower",
+    "ratio": 0.6384231798855703
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

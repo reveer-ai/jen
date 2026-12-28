@@ -12,6 +12,12 @@ import { Agent, type AgentOptions, type Tool } from "./loop.ts";
 import { createReaderServer, createServer, MAX_MESSAGE, PAGE_POLICY } from "./server.ts";
 import { PAGE, TEXTBOX } from "./ui.ts";
 
+// Records that a sub-agent owes a reply to a message it got.
+const owes = (store: Pick<Store, "owe" | "sentTo">, id: string) => {
+  store.owe(id);
+  store.sentTo(id);
+};
+
 // A synced event at seq, saying whether the agent is working, and for how long
 // when it is.
 const syncedWith = (seq: number, working: boolean) => ({
@@ -149,7 +155,7 @@ describe("every request carries the agent's token", () => {
 
 describe("the runtime's nudge checks on owed sub-agents now", () => {
   test("POST /check answers 202 and runs a check at once, not a minute later", async () => {
-    store.owe("a1a1a1a1a1a1");
+    owes(store, "a1a1a1a1a1a1");
     const asked: string[][] = [];
     await serve(new ScriptedModel([]), { later: Infinity, unreachable: async (ids) => (asked.push([...ids]), []) });
     await agent.idle();
@@ -174,7 +180,7 @@ describe("a stopped agent's reader serves its conversation and nothing else", ()
 
   test("it pages the conversation with the token, and changes nothing", async () => {
     store.save([user("go"), assistant("working on it")]);
-    store.owe("a1a1a1a1a1a1");
+    owes(store, "a1a1a1a1a1a1");
     store.queue("partial");
     await serveReader();
     const res = await fetch(`${base}/conversation?limit=1`, { headers: auth });

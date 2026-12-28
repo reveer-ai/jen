@@ -1,0 +1,395 @@
+{
+ "id": "72b3ba",
+ "command": "npm run eval -- --tasks progress,relay,exchange,nested,question,brief,sub-busy --runs 30 --build refs/jen53/quiet --against refs/jen53/look --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-25T07:00:10.287Z",
+ "ended": "2026-12-25T07:00:21.488Z",
+ "partial": true,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/quiet",
+    "tree": "51fbb6b7447564fcd12875f39dc1fd786f49e24a",
+    "commit": "b6aa4d7679027d43aaea2f44e73b2ebb79e83d6e",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/look",
+    "tree": "f183d857e96961e4b8a5656493da9cd3e741f1fe",
+    "commit": "cb207b050575b2a0bb04294aa5392c6f3e0d8008",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "progress",
+   "hash": "840c18d3ba521b9f"
+  },
+  {
+   "name": "relay",
+   "hash": "694387904080dfd0"
+  },
+  {
+   "name": "exchange",
+   "hash": "c209323c48819a79"
+  },
+  {
+   "name": "nested",
+   "hash": "552a68161700b8ec"
+  },
+  {
+   "name": "question",
+   "hash": "5999a166b70c2e08"
+  },
+  {
+   "name": "brief",
+   "hash": "29ba560d22d0d0ef"
+  },
+  {
+   "name": "sub-busy",
+   "hash": "fb7ecfec502673fa"
+  }
+ ],
+ "results": [
+  {
+   "task": "progress",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "progress",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "relay",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "relay",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "nested",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "nested",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "question",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "question",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "brief",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "brief",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "a",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  },
+  {
+   "task": "sub-busy",
+   "side": "b",
+   "runs": 0,
+   "passes": 0,
+   "errored": 0,
+   "interval": [
+    0,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": null,
+    "calls": null,
+    "tokens": null
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "progress",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "relay",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "nested",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "question",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "brief",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  },
+  {
+   "task": "sub-busy",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear"
+   },
+   "duration": {
+    "p": 1,
+    "direction": "unclear",
+    "ratio": null
+   },
+   "tokens": null
+  }
+ ],
+ "chanceFlags": 0.35000000000000003,
+ "errors": []
+}

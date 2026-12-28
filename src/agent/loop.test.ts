@@ -8,6 +8,12 @@ import { Agent, ALL_REPLIED, ARRIVED, INTERRUPTED, NOT_RUN_STOPPED, NOTHING_TO_W
 import { openStore, type Store } from "./store.ts";
 import { subAgentTarget } from "./delegation.ts";
 
+// Records that a sub-agent owes a reply to a message it got.
+const owes = (store: Pick<Store, "owe" | "sentTo">, id: string) => {
+  store.owe(id);
+  store.sentTo(id);
+};
+
 const user = (text: string, from = "owner"): Item => ({ type: "message", role: "user", from, text });
 const assistant = (text: string): Item => ({ type: "message", role: "assistant", text });
 const call = (id: string, name: string, input: Json = {}): Item => ({ type: "tool_call", id, name, input });
@@ -493,7 +499,7 @@ describe("an agent that gives up tells its parent", () => {
     const model = failing(4, [[assistant("unexpected")]], "rate limited");
     const a = agent(model, [], { parent: P, post });
     a.start();
-    store.owe("a2");
+    owes(store, "a2");
     a.accept(fromParent("go"));
     await a.idle();
     a.accept(plain("", "a2"));
@@ -775,7 +781,7 @@ describe("an empty message never wakes the agent", () => {
     a.start();
     a.accept(plain("go"));
     await a.idle();
-    store.owe("a1");
+    owes(store, "a1");
     a.accept(plain("", "a1"));
     await a.idle();
     expect(model.calls).toHaveLength(1);
@@ -799,8 +805,8 @@ describe("an empty message never wakes the agent", () => {
   });
 
   test("while others still work, it stays until the next reply ends the wait", async () => {
-    store.owe("a1");
-    store.owe("a2");
+    owes(store, "a1");
+    owes(store, "a2");
     store.save([user("go"), waitCall("w1")]);
     const model = new ScriptedModel([[assistant("both")]]);
     const a = agent(model, [], { wait: true });
@@ -828,7 +834,7 @@ describe("a wait is answered from the inbox", () => {
   });
 
   test("waiting on a sub-agent stops the loop with the call open, and its reply answers it", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     const model = new ScriptedModel([[waitCall("w1")], [assistant("Herons wait in reeds")]]);
     const a = agent(model, [], { wait: true });
     a.start();
@@ -838,8 +844,7 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().at(-1)).toEqual(waitCall("w1"));
     a.accept(plain("Herons wait in reeds", "a1"));
     await a.idle();
-    expect(store.load().slice(1, 3)).toEqual([user("Still working: a1.", "runtime"), waitCall("w1")]);
-    expect(store.load().slice(3)).toEqual([result("w1", ALL_REPLIED), user("Herons wait in reeds", "a1"), assistant("Herons wait in reeds")]);
+    expect(store.load().slice(1)).toEqual([waitCall("w1"), result("w1", ALL_REPLIED), user("Herons wait in reeds", "a1"), assistant("Herons wait in reeds")]);
     expect(store.inbox()).toEqual([]);
   });
 
@@ -853,13 +858,13 @@ describe("a wait is answered from the inbox", () => {
   });
 
   test("a message from the parent ends it, and follows as a message of its own", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go", P), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("stopped")]]), [], { parent: P, wait: true });
     a.start();
     a.accept(fromParent("stop and report"));
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("stop and report", P), user("Still working: a1.", "runtime")]);
+    expect(store.load().slice(2)).toEqual([result("w1", ARRIVED), user("stop and report", P), assistant("stopped")]);
   });
 
   test("a message delivered while a job runs says to answer it now", async () => {
@@ -876,7 +881,7 @@ describe("a wait is answered from the inbox", () => {
   });
 
   test("a job's output, or an empty message, gets no such line", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), assistant("Running.")]);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { parent: "owner" });
     a.start();
@@ -888,23 +893,19 @@ describe("a wait is answered from the inbox", () => {
     expect(store.load().find((i) => i.type === "message" && i.role === "user" && i.from === "runtime")).toEqual(user(`Still running: ${job} (sleep 90).`, "runtime"));
   });
 
-  test("one reply of two names the sub-agent still working", async () => {
-    store.owe("a1");
-    store.owe("a2");
+  test("one reply of two says that messages arrived, not that every sub-agent reported", async () => {
+    owes(store, "a1");
+    owes(store, "a2");
     store.save([user("go"), waitCall("w1")]);
     const a = agent(new ScriptedModel([[waitCall("w2")]]), [], { wait: true });
     a.start();
     a.accept(plain("first", "a1"));
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([
-      result("w1", ARRIVED),
-      user("first", "a1"),
-      user("Still working: a2.", "runtime"),
-    ]);
+    expect(store.load().slice(2)).toEqual([result("w1", ARRIVED), user("first", "a1"), waitCall("w2")]);
   });
 
   test("an empty reply, with nothing else owed, answers it, and follows as an empty message", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wait: true });
     a.start();
@@ -917,7 +918,7 @@ describe("a wait is answered from the inbox", () => {
 describe("a wait comes after the rest of its batch", () => {
   test("its batch's sends run first, and a second wait is refused", async () => {
     const order: string[] = [];
-    const send = tool("message_sub_agent", async () => (order.push("send"), store.owe("a1"), "delivered"));
+    const send = tool("message_sub_agent", async () => (order.push("send"), owes(store, "a1"), "delivered"));
     const model = new ScriptedModel([[waitCall("w1"), call("c1", "message_sub_agent"), waitCall("w2")]]);
     const a = agent(model, [send], { wait: true });
     a.start();
@@ -931,7 +932,7 @@ describe("a wait comes after the rest of its batch", () => {
 
 describe("an open wait survives a restart", () => {
   test("a lone open wait stays open across a start, and the reply answers it with no model call before", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), waitCall("w1")]);
     const model = new ScriptedModel([[assistant("done")]]);
     const a = agent(model, [], { wait: true });
@@ -945,7 +946,7 @@ describe("an open wait survives a restart", () => {
   });
 
   test("a crash before the wait in its batch: the call is interrupted, the wait not run", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), waitCall("w1"), call("c1", "a")]);
     const model = new ScriptedModel([[assistant("ok")]]);
     const a = agent(model, [tool("a")], { wait: true });
@@ -1051,7 +1052,7 @@ describe("a command in the foreground holds its call open", () => {
   });
 
   test("an empty message leaves it held", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     const model = new ScriptedModel([[run1("c1", "sleep 30")]]);
     const a = agent(model, [holder()]);
     a.start();
@@ -1076,7 +1077,7 @@ describe("a command in the foreground holds its call open", () => {
   });
 
   test("a wait in its batch is answered once the held call is", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     const model = new ScriptedModel([[run1("c1", "a"), waitCall("w1")], [assistant("ok")]]);
     const a = agent(model, [holder()], { wait: true });
     a.start();
@@ -1087,20 +1088,20 @@ describe("a command in the foreground holds its call open", () => {
     expect(model.calls).toHaveLength(1);
     a.accept(plain("done", "a1"));
     await a.idle();
-    expect(store.load().slice(4)).toEqual([{ ...result("c1", "a done"), job: "job-1" }, result("w1", ALL_REPLIED), user("done", "a1"), assistant("ok")]);
+    expect(store.load().slice(3)).toEqual([{ ...result("c1", "a done"), job: "job-1" }, result("w1", ALL_REPLIED), user("done", "a1"), assistant("ok")]);
   });
 });
 
 describe("a sub-agent's reply while it still works keeps its parent waiting", () => {
   test("a wait after a reply marked working blocks, and the next reply, not marked, answers it", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), waitCall("w1")]);
     const model = new ScriptedModel([[assistant("It says 391."), waitCall("w2")], [assistant("BUILD: 42")]]);
     const a = agent(model, [], { wait: true });
     a.start();
     a.accept({ from: "a1", text: "391, still building", working: true });
     await a.idle();
-    expect(store.load().slice(2, 5)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), user("Still working: a1.", "runtime")]);
+    expect(store.load().slice(2)).toEqual([result("w1", ARRIVED), user("391, still building", "a1"), assistant("It says 391."), waitCall("w2")]);
     // The second wait stays open: a1 is still working.
     expect(store.load().at(-1)).toEqual(waitCall("w2"));
     expect(a.working).toBe(true);
@@ -1122,13 +1123,13 @@ describe("jobs and sub-agents share the record a wait reads", () => {
     a.accept(plain("`sleep 30` exited with code 0.", job));
     await a.idle();
     expect(store.load().slice(4, 6)).toEqual([
-      result("w1", "Every sub-agent and job you started has reported back. Their messages follow. When your result is ready, end your turn with it as text, without calling a tool."),
+      result("w1", "Every sub-agent and job you started has reported back. Their messages follow."),
       user("`sleep 30` exited with code 0.", job),
     ]);
   });
 
   test("the status line names a job still running", async () => {
-    store.owe("a1");
+    owes(store, "a1");
     store.save([user("go"), waitCall("w1")]);
     const a = agent(new ScriptedModel([[waitCall("w2")]]), [], { wait: true });
     a.start();
@@ -1230,7 +1231,7 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
     const model = new ScriptedModel([[assistant("Here's the draft.")]]);
     const a = agent(model, [], { parent: P, post });
     a.start();
-    store.owe("a2");
+    owes(store, "a2");
     a.accept(fromParent("go"));
     await a.idle();
     a.accept(plain("", "a2"));
@@ -1247,7 +1248,7 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
     a.start();
     a.accept(fromParent("go"));
     await a.idle();
-    store.owe("a1");
+    owes(store, "a1");
     a.accept(plain("noted", "a1"));
     await a.idle();
     expect(sent).toEqual(["Done."]);
@@ -1271,8 +1272,8 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
   });
 
   test("an empty reply after the turn ended is dropped and wakes nothing, and clears its sender", async () => {
-    store.owe("a1");
-    store.owe("a2");
+    owes(store, "a1");
+    owes(store, "a2");
     const model = new ScriptedModel([[assistant("Asked them both.")], [assistant("Both done.")]]);
     const a = agent(model);
     a.start();
@@ -1290,7 +1291,7 @@ describe("every turn's final text is a reply, with work outstanding or not", () 
   });
 });
 
-describe("every delivery ends with what's outstanding", () => {
+describe("every delivery while a job runs ends with the running jobs", () => {
   test("one job reports while another runs", async () => {
     const model = new ScriptedModel([[assistant("Lint still running.")]]);
     const a = agent(model);
@@ -1307,13 +1308,14 @@ describe("every delivery ends with what's outstanding", () => {
     const a = agent(model);
     a.start();
     const job = store.startJob("npm test");
-    store.owe("a2");
+    owes(store, "a2");
     a.accept(plain("what are you running?"));
     await a.idle();
-    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). Still working: a2. If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${job}, a2, which still wake you as each ends.`, "runtime"));
+    expect(model.calls[0]!.items.at(-1)).toEqual(user(`Still running: ${job} (npm test). If you can answer a question now, reply with the answer without calling wait. Report the result separately when it's ready: ending your turn doesn't stop ${job}, a2, which still wake you as each ends.`, "runtime"));
   });
 
-  test("with nothing outstanding, nothing follows the message", async () => {
+  test("with no job running, nothing follows the message", async () => {
+    owes(store, "a2");
     const model = new ScriptedModel([[assistant("hi")]]);
     await run(model, [], "hello");
     expect(model.calls[0]!.items).toEqual([user("hello")]);
@@ -1324,7 +1326,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   const stopped = { from: "a1a1a1a1a1a1", text: "I was stopped." };
 
   test("check() asks at once and ends a wait with the stop, without waiting for the minute", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     let gone = false;
     const a = agent(new ScriptedModel([[waitCall("w1")], [assistant("it stopped")]]), [], { wait: true, later: Infinity, unreachable: async () => (gone ? [stopped] : []) });
     a.check();
@@ -1340,7 +1342,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
 
   test("a check() puts off the minute's check rather than adding one, and close() ends it", async () => {
     vi.useFakeTimers();
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     let asked = 0;
     const a = agent(new ScriptedModel([]), [], { later: 60_000, unreachable: async () => (asked++, []) });
     a.start();
@@ -1364,7 +1366,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("close() during a check ends it without the further check a nudge asked for", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const first = deferred<typeof stopped[]>();
     let asked = 0;
     const a = agent(new ScriptedModel([]), [], { later: Infinity, unreachable: async () => (++asked === 1 ? first.promise : []) });
@@ -1377,7 +1379,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a check() during a check runs one more check after it, so a stop it raced isn't missed", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const first = deferred<typeof stopped[]>();
     const asked: number[] = [];
     const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], {
@@ -1397,7 +1399,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a held start saves each one's message without ending the hold, and the waking message brings it", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const asked: string[][] = [];
     const model = new ScriptedModel([[assistant("ok")]]);
     const a = agent(model, [], { wake: "w1", unreachable: async (ids) => (asked.push([...ids]), [stopped]) });
@@ -1414,7 +1416,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a sub-agent whose message already waits isn't given another, and nothing is asked when only jobs are owed", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     store.accept({ from: stopped.from, text: "done" });
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", unreachable: async () => [stopped] });
     a.start();
@@ -1434,7 +1436,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("an ask the runtime can't answer is tried again later", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     let tries = 0;
     const unreachable = async () => {
       if (++tries === 1) throw new Error("the runtime is down");
@@ -1448,7 +1450,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
 
   test("a sub-agent that stops while the agent runs is asked about again, and its message ends an open wait", async () => {
     store.save([user("go"), call("w1", "wait")]);
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     let gone = false;
     const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], { wait: true, later: 10, unreachable: async () => (gone ? [stopped] : []) });
     a.start();
@@ -1462,7 +1464,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a reply marked working that waits doesn't keep a stopped sub-agent's message out", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const halfway = { from: stopped.from, text: "halfway there", working: true as const };
     store.accept(halfway);
     const a = agent(new ScriptedModel([[assistant("ok")]]), [], { wake: "w1", unreachable: async () => [stopped] });
@@ -1472,9 +1474,9 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("an empty reply to an earlier send doesn't hide a later stop from an open wait", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     store.accept({ from: stopped.from, text: "" });
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     store.save([user("go"), waitCall("w1")]);
     const a = agent(new ScriptedModel([[assistant("it stopped")]]), [], { wait: true, unreachable: async () => [stopped] });
     a.start();
@@ -1484,7 +1486,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a stopped child's report wakes a parent that gave up while still working", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const ask = deferred<typeof stopped[]>();
     const replies: [string, boolean][] = [];
     const a = agent(failing(1, [[assistant("the child stopped")]]), [], {
@@ -1501,7 +1503,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test("a sub-agent whose reply ends its debt while the ask is out isn't reported", async () => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     let answer!: (found: { from: string; text: string }[]) => void;
     const model = new ScriptedModel([[assistant("thanks")]]);
     const a = agent(model, [], { unreachable: () => new Promise((resolve) => (answer = resolve)) });
@@ -1515,24 +1517,24 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     expect(store.inbox()).toEqual([]);
   });
 
-  test.each(["message_sub_agent", "start_agent"].flatMap((name) => [
-    { name, when: "before", stillWaking: true },
-    { name, when: "before", stillWaking: false },
-    { name, when: "during", stillWaking: false },
-  ]))("$name saved $when a periodic lookup keeps the debt (still waking: $stillWaking)", async ({ name, when, stillWaking }) => {
+  test.each([
+    { when: "before", stillWaking: true },
+    { when: "before", stillWaking: false },
+    { when: "during", stillWaking: false },
+  ])("a message to a sub-agent saved $when a periodic lookup keeps the debt (still waking: $stillWaking)", async ({ when, stillWaking }) => {
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
     store.save([user("go"), assistant("delegated")]);
-    store.owe(stopped.from);
-    store.owe(sibling.from);
+    owes(store, stopped.from);
+    owes(store, sibling.from);
     store.close();
     store = openStore(join(dir, "agent.db"));
 
     const lookup = deferred<typeof stopped[]>();
     const waking = deferred();
     const woken = deferred();
-    const wake = tool(name, async () => {
-      if (name === "message_sub_agent") store.owe(stopped.from);
+    const wake = tool("message_sub_agent", async () => {
+      owes(store, stopped.from);
       waking.resolve();
       await woken.promise;
       return "done";
@@ -1553,14 +1555,13 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     a.accept(plain("give it another task"));
     const first = await model.called(1);
     const startWake = async () => {
-      const input: Json = name === "message_sub_agent" ? { to: stopped.from, text: "new work" } : { id: stopped.from };
-      first.answer([call("s1", name, input), waitCall("w1")]);
+      first.answer([call("s1", wake.name, { to: stopped.from, text: "new work" }), waitCall("w1")]);
       await waking.promise;
     };
     if (when === "before") await startWake();
     await vi.advanceTimersByTimeAsync(10);
     if (when === "during") {
-      if (name === "message_sub_agent") a.accept(plain("", stopped.from));
+      a.accept(plain("", stopped.from));
       await startWake();
     }
     if (stillWaking) {
@@ -1591,7 +1592,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
   });
 
   test.each(["stop_agent", "delete_agent"])("a check while the agent's own %s is out doesn't tell it the stop as news", async (name) => {
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const stopping = deferred();
     const done = deferred();
     const end = tool(name, async () => {
@@ -1630,8 +1631,8 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
     vi.useFakeTimers();
     const sibling = plain("I was stopped too.", "b2b2b2b2b2b2");
     store.save([user("go"), assistant("delegated")]);
-    store.owe(stopped.from);
-    store.owe(sibling.from);
+    owes(store, stopped.from);
+    owes(store, sibling.from);
     store.close();
     store = openStore(join(dir, "agent.db"));
 
@@ -1672,7 +1673,7 @@ describe("a start finds the sub-agents that owe a reply and can't give it", () =
 
   test("a stop found during a failed model request reaches the retry", async () => {
     vi.useFakeTimers();
-    store.owe(stopped.from);
+    owes(store, stopped.from);
     const model = new HeldModel();
     let checks = 0;
     const a = agent(model, [], { delays: [1], later: 10, unreachable: async () => (++checks === 1 ? [] : [stopped]) });

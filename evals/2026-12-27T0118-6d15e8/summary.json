@@ -1,0 +1,103 @@
+{
+ "id": "6d15e8",
+ "command": "npm run eval -- --tasks exchange --runs 200 --build refs/jen53/empty --against refs/jen53/nosent --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-27T01:18:25.575Z",
+ "ended": "2026-12-27T01:48:20.309Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/empty",
+    "tree": "9c236160d3b5240ba7cc2aeb94006239b9309547",
+    "commit": "553fb2ecb432ad381e5de968d1472e4743aa6bed",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/nosent",
+    "tree": "8152c592fc7f0b160a9b3c736511662a72e048a2",
+    "commit": "70db4b941b76e8dcce7307da3592530be19a9262",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "exchange",
+   "hash": "223b6fc957b847b4"
+  }
+ ],
+ "results": [
+  {
+   "task": "exchange",
+   "side": "a",
+   "runs": 200,
+   "passes": 168,
+   "errored": 0,
+   "interval": [
+    0.7828592983793289,
+    0.8843258796841297
+   ],
+   "faults": {
+    "replies": 15,
+    "tool_error": 1,
+    "check": 20
+   },
+   "median": {
+    "durationMs": 17970.5,
+    "calls": 17,
+    "tokens": 31609.5
+   }
+  },
+  {
+   "task": "exchange",
+   "side": "b",
+   "runs": 200,
+   "passes": 172,
+   "errored": 0,
+   "interval": [
+    0.8051011913429243,
+    0.9013301736654437
+   ],
+   "faults": {
+    "replies": 15,
+    "tool_error": 1,
+    "repeat_message": 1,
+    "check": 14
+   },
+   "median": {
+    "durationMs": 17128,
+    "calls": 16,
+    "tokens": 30173
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "exchange",
+   "passes": {
+    "p": 0.6746884305242828,
+    "verdict": "unclear",
+    "runsPerSide": 5003
+   },
+   "duration": {
+    "p": 0.33722802241096167,
+    "direction": "unclear",
+    "ratio": 1.0491884633348902
+   },
+   "tokens": {
+    "p": 0.03426384765058045,
+    "direction": "higher",
+    "ratio": 1.0476087893149504
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

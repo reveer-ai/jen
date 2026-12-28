@@ -17,7 +17,7 @@
 // published any. POST /check, which only the runtime sends, has the agent check
 // now on the sub-agents that owe it a reply. Every request needs the agent's bearer token, and a message
 // needs its sender in Jen-From, which only the runtime sets. A message may say
-// {"working": true}: its sender, a sub-agent, still has work outstanding.
+// {"working": true}: its sender, a sub-agent, still has work to do.
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import http from "node:http";

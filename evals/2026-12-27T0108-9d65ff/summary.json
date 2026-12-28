@@ -1,0 +1,96 @@
+{
+ "id": "9d65ff",
+ "command": "npm run eval -- --tasks roster --runs 30 --build refs/jen53/stayfirst --against refs/jen53/stayline --parallel 12 --model openai/gpt-6-luna",
+ "started": "2026-12-27T01:08:36.453Z",
+ "ended": "2026-12-27T01:18:11.766Z",
+ "partial": false,
+ "allTasks": false,
+ "sides": [
+  {
+   "side": "a",
+   "build": {
+    "ref": "refs/jen53/stayfirst",
+    "tree": "854da4998b452c0ae877ae1d10a5583942325591",
+    "commit": "10f45c7d12f058c1fb28d4eabc50570c69dc1d38",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "side": "b",
+   "build": {
+    "ref": "refs/jen53/stayline",
+    "tree": "b605c2a5d9fc56e9438ae72b957e348490fe055a",
+    "commit": "f3a523259b6729806255fd9ed0c0c972fef0f49c",
+    "dirty": false
+   },
+   "model": "openai/gpt-6-luna"
+  }
+ ],
+ "tasks": [
+  {
+   "name": "roster",
+   "hash": "98d7e8ca7cad333e"
+  }
+ ],
+ "results": [
+  {
+   "task": "roster",
+   "side": "a",
+   "runs": 30,
+   "passes": 30,
+   "errored": 0,
+   "interval": [
+    0.8864866068260312,
+    1
+   ],
+   "faults": {},
+   "median": {
+    "durationMs": 74455.5,
+    "calls": 10,
+    "tokens": 9529
+   }
+  },
+  {
+   "task": "roster",
+   "side": "b",
+   "runs": 30,
+   "passes": 29,
+   "errored": 0,
+   "interval": [
+    0.8332960900859082,
+    0.9940914096183874
+   ],
+   "faults": {
+    "check": 1
+   },
+   "median": {
+    "durationMs": 74485.5,
+    "calls": 9,
+    "tokens": 8532.5
+   }
+  }
+ ],
+ "comparisons": [
+  {
+   "task": "roster",
+   "passes": {
+    "p": 1,
+    "verdict": "unclear",
+    "runsPerSide": 231
+   },
+   "duration": {
+    "p": 0.8649937172900621,
+    "direction": "unclear",
+    "ratio": 0.9995972370461365
+   },
+   "tokens": {
+    "p": 0.018000555909115232,
+    "direction": "higher",
+    "ratio": 1.1167887489012598
+   }
+  }
+ ],
+ "chanceFlags": 0.05,
+ "errors": []
+}

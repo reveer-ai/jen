@@ -41,10 +41,16 @@ describe("the fault rules", () => {
     expect(kinds(observe(clean().slice(0, -1)))).toEqual(["replies"]);
   });
 
-  test("list_agents: any such call", () => {
-    expect(faults(observe([...clean().slice(0, -1), callTool("root", "c9", "list_agents"), result("root", "c9", "[]"), clean().at(-1)!]))).toEqual([
-      { kind: "list_agents", detail: "1 list_agents calls" },
-    ]);
+  test("list_agents: a second look with nothing new since the first", () => {
+    const look = (id: string) => [callTool("root", id, "list_agents"), result("root", id, "[]")];
+    const judge = (...between: Event[]) => faults(observe([...clean().slice(0, -1), ...look("c8"), ...between, clean().at(-1)!]));
+    expect(judge()).toEqual([]);
+    expect(judge(...look("c9"))).toEqual([{ kind: "list_agents", detail: "1 list_agents calls with nothing new since the last" }]);
+    // Neither looking at one of them nor another agent's news is news.
+    expect(judge(callTool("root", "v1", "view_sub_agent", { id: "sub" }), result("root", "v1", "…"), ...look("c9"))).toHaveLength(1);
+    // A message, or a change it made itself, is.
+    expect(judge({ t: 1, agent: "root", kind: "item", item: { type: "message", role: "user", from: "sub", text: "391" } }, ...look("c9"))).toEqual([]);
+    expect(judge(callTool("root", "s1", "stop_agent", { id: "sub" }), result("root", "s1", "{}"), ...look("c9"))).toEqual([]);
   });
 
   test("tool_error: a refused or failed call", () => {
@@ -89,6 +95,17 @@ describe("the fault rules", () => {
     expect(faults(observe(events))).toEqual([]);
   });
 
+  // resume, evals/2026-12-25T0620-557b0c:69, on a build whose spawn_agent
+  // called the field task.
+  test("repeat_message: a sub-agent's first message sent to it again", () => {
+    const spawn = (id: string) => [callTool("root", id, "spawn_agent", { name: "Scout", text: "Count the bytes." }), result("root", id, `{"id":"${id}-agent","name":"Scout"}\nDelivered.`)];
+    const again = (to: string) => [callTool("root", "m1", "message_sub_agent", { to, text: "Count the bytes." }), result("root", "m1", "Delivered.")];
+    const judged = (...extra: Event[]) => faults(observe([...clean().slice(0, 5), ...extra, ...clean().slice(5)]));
+    expect(judged(...spawn("s1"), ...again("s1-agent"))).toEqual([{ kind: "repeat_message", detail: "1 messages sent twice" }]);
+    // Two sub-agents may start with the same message.
+    expect(judged(...spawn("s1"), ...spawn("s2"))).toEqual([]);
+  });
+
   test("filler_reply: a sub-agent reply of 1 to 9 characters", () => {
     const events = clean();
     events.splice(6, 1, say("a1", "Done."));
@@ -122,7 +139,7 @@ describe("the fault rules", () => {
   });
 
   test("a run shows a fault of each kind it has", () => {
-    const events: Event[] = [...clean().slice(0, -1), callTool("root", "c9", "list_agents"), result("root", "c9", "Error: no"), clean().at(-1)!, { t: 1, agent: "root", kind: "error", item: { message: "x" } }];
+    const events: Event[] = [...clean().slice(0, -1), callTool("root", "c8", "list_agents"), callTool("root", "c9", "list_agents"), result("root", "c9", "Error: no"), clean().at(-1)!, { t: 1, agent: "root", kind: "error", item: { message: "x" } }];
     expect(kinds(observe(events, { unsettledAt: 1, checked: ["wrong"] }))).toEqual(["settle", "list_agents", "tool_error", "model_error", "check"]);
   });
 });
