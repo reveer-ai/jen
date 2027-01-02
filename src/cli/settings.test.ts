@@ -18,16 +18,16 @@ test("installed, the names are the registry's images at its own version, and the
   const installed = namesFrom({}, "0.1.0");
   expect(installed).toEqual({
     name: "jen",
-    runtimeImage: "ghcr.io/reveer-ai/jen-runtime:0.1.0",
-    agentImage: "ghcr.io/reveer-ai/jen-agent:0.1.0",
-    workspaceImage: "ghcr.io/reveer-ai/jen-workspace:0.1.0",
-    egressImage: "ghcr.io/reveer-ai/jen-egress:0.1.0",
+    runtimeImage: "ghcr.io/avaer-ai/jen-runtime:0.1.0",
+    agentImage: "ghcr.io/avaer-ai/jen-agent:0.1.0",
+    workspaceImage: "ghcr.io/avaer-ai/jen-workspace:0.1.0",
+    egressImage: "ghcr.io/avaer-ai/jen-egress:0.1.0",
     version: "0.1.0",
     overridden: [],
   });
   expect(IMAGE_KEYS.every((key) => pulls(installed, key))).toBe(true);
   const overridden = namesFrom({ JEN_AGENT_IMAGE: "a:t" }, "0.1.0");
-  expect(overridden).toMatchObject({ runtimeImage: "ghcr.io/reveer-ai/jen-runtime:0.1.0", agentImage: "a:t", overridden: ["agentImage"] });
+  expect(overridden).toMatchObject({ runtimeImage: "ghcr.io/avaer-ai/jen-runtime:0.1.0", agentImage: "a:t", overridden: ["agentImage"] });
   expect(IMAGE_KEYS.filter((key) => pulls(overridden, key))).toEqual(["runtimeImage", "workspaceImage", "egressImage"]);
 });
 

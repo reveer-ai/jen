@@ -27,7 +27,7 @@ export type ImageKey = keyof typeof TARGETS;
 export const IMAGE_KEYS = Object.keys(TARGETS) as ImageKey[];
 
 // Where a release's images are published, as <REGISTRY>/jen-<target>:<version>.
-export const REGISTRY = "ghcr.io/reveer-ai";
+export const REGISTRY = "ghcr.io/avaer-ai";
 export const registryRepository = (key: ImageKey) => `${REGISTRY}/jen-${TARGETS[key]}`;
 
 // What jen's runtime and images are called.

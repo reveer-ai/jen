@@ -31,7 +31,7 @@ export function checkVersion(version: string | undefined): string {
 
 // npm's trusted publishing compares this exactly with the repo a release
 // runs from.
-const REPOSITORY = { type: "git", url: "git+https://github.com/reveer-ai/jen.git" };
+const REPOSITORY = { type: "git", url: "git+https://github.com/avaer-ai/jen.git" };
 
 // The published package.json. Its only dependency is the platform package,
 // which npm installs only on an Apple silicon Mac: the command needs only
@@ -110,7 +110,7 @@ export function buildPlatform(version: string, machine: string, out: string): vo
     chmodSync(join(out, "bin", file), 0o755);
   }
   writeFileSync(join(out, "package.json"), `${JSON.stringify(platformManifest(version), null, 2)}\n`);
-  writeFileSync(join(out, "README.md"), `# ${PLATFORM_PACKAGE}\n\njen's machine for Apple silicon Macs: the Linux VM that is jen's Docker engine there, its launcher and Docker's \`docker\` command. \`npm install -g jen-ai\` installs it, so install that instead: https://github.com/reveer-ai/jen\n`);
+  writeFileSync(join(out, "README.md"), `# ${PLATFORM_PACKAGE}\n\njen's machine for Apple silicon Macs: the Linux VM that is jen's Docker engine there, its launcher and Docker's \`docker\` command. \`npm install -g jen-ai\` installs it, so install that instead: https://github.com/avaer-ai/jen\n`);
   copyFileSync(join(ROOT, "LICENSE"), join(out, "LICENSE"));
   copyFileSync(join(ROOT, "src", "machine", "NOTICE"), join(out, "NOTICE"));
 }

@@ -1,5 +1,5 @@
 jen's machine for Apple silicon Macs
-Copyright 2026 reveer
+Copyright 2026 avaer
 
 bin/jen-machine, the launcher, is jen's, under the Apache License 2.0 in
 LICENSE.
@@ -16,4 +16,4 @@ https://gitlab.alpinelinux.org/alpine/aports. Its engine is Docker's static
 build for Linux, from https://download.docker.com/linux/static/stable/aarch64/:
 Docker Engine, containerd and runc under the Apache License 2.0, and
 docker-init, which is tini, under the MIT License. How jen builds the system is
-in https://github.com/reveer-ai/jen, under src/machine/.
+in https://github.com/avaer-ai/jen, under src/machine/.

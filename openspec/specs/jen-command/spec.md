@@ -374,11 +374,11 @@ When the engine doesn't answer, `jen stop @<name>` and `jen stop all` SHALL star
 - **THEN** the machine isn't started, and jen says nothing of jen's is running and exits 0
 
 ### Requirement: An installed jen uses its own version's images
-An installed `jen` SHALL use the images `ghcr.io/reveer-ai/jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress` tagged with its own version, and a checkout SHALL use `jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress`. `JEN_RUNTIME_IMAGE`, `JEN_AGENT_IMAGE`, `JEN_WORKSPACE_IMAGE` and `JEN_EGRESS_IMAGE` SHALL override either.
+An installed `jen` SHALL use the images `ghcr.io/avaer-ai/jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress` tagged with its own version, and a checkout SHALL use `jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress`. `JEN_RUNTIME_IMAGE`, `JEN_AGENT_IMAGE`, `JEN_WORKSPACE_IMAGE` and `JEN_EGRESS_IMAGE` SHALL override either.
 
 #### Scenario: Version 0.1.0
 - **WHEN** `jen` 0.1.0, installed from npm, starts the runtime
-- **THEN** the runtime runs `ghcr.io/reveer-ai/jen-runtime:0.1.0`, starts agents on `ghcr.io/reveer-ai/jen-agent:0.1.0`, and runs its proxy on `ghcr.io/reveer-ai/jen-egress:0.1.0`
+- **THEN** the runtime runs `ghcr.io/avaer-ai/jen-runtime:0.1.0`, starts agents on `ghcr.io/avaer-ai/jen-agent:0.1.0`, and runs its proxy on `ghcr.io/avaer-ai/jen-egress:0.1.0`
 
 ### Requirement: An installed jen pulls its missing images
 When images an installed `jen` names by default are missing, every command that needs them SHALL say once that it's pulling images, naming each by what it's for (`runtime`, `agent`, `workspace`, `egress`), and pull them before carrying on. A pull that fails SHALL fail the command with Docker's reason, having started nothing.
@@ -392,7 +392,7 @@ When images an installed `jen` names by default are missing, every command that 
 - **THEN** it exits non-zero with Docker's reason the pull failed, and no container of jen's exists
 
 ### Requirement: Old versions' images are removed after an upgrade
-After a command moves the agents and the runtime onto a new version's images, or pulls a new version's image with nothing of jen's running on an old one, an installed `jen` SHALL remove every image of `ghcr.io/reveer-ai/jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress` tagged with another version, passing over any that a container still uses. It SHALL leave alone the registry's images of a repository whose image the environment names, which it also never pulls.
+After a command moves the agents and the runtime onto a new version's images, or pulls a new version's image with nothing of jen's running on an old one, an installed `jen` SHALL remove every image of `ghcr.io/avaer-ai/jen-runtime`, `jen-agent`, `jen-workspace` and `jen-egress` tagged with another version, passing over any that a container still uses. It SHALL leave alone the registry's images of a repository whose image the environment names, which it also never pulls.
 
 #### Scenario: Upgrading from 0.1.0 to 0.1.1
 - **WHEN** the user upgrades to 0.1.1 and sends a root a message
