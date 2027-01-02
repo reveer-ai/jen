@@ -22,7 +22,7 @@ test("the manifest is jen-ai at the version, with the command, the platform pack
     files: ["cli", "runtime/models.js", "NOTICE"],
     engines: { node: ">=26" },
     optionalDependencies: { "@jen-ai/darwin-arm64": "1.2.3" },
-    repository: { type: "git", url: "git+https://github.com/reveer-ai/jen.git" },
+    repository: { type: "git", url: "git+https://github.com/avaer-ai/jen.git" },
     license: "Apache-2.0",
   });
   expect(JSON.parse(readFileSync(join(out, "package.json"), "utf8"))).toEqual(manifest("1.2.3"));
@@ -79,7 +79,7 @@ test("the platform package's manifest installs only on macOS on arm64", () => {
     description: "jen's machine for Apple silicon Macs, which jen-ai installs.",
     os: ["darwin"],
     cpu: ["arm64"],
-    repository: { type: "git", url: "git+https://github.com/reveer-ai/jen.git" },
+    repository: { type: "git", url: "git+https://github.com/avaer-ai/jen.git" },
     license: "SEE LICENSE IN NOTICE",
   });
 });

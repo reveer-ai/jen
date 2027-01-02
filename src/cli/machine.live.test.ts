@@ -66,7 +66,7 @@ test.skipIf(!onMac)("jen's machine starts, pulls anonymously whatever the keycha
       const answer = JSON.stringify({ ServerURL: "https://ghcr.io", Username: "jen-live", Secret: "stale" });
       writeFileSync(join(helper, "docker-credential-osxkeychain"), `#!/bin/sh\necho "$1" >> "$(dirname "$0")/asked"\ncat > /dev/null\necho '${answer}'\n`, { mode: 0o755 });
       const { program, env } = machine.docker();
-      const pull = spawnSync(program, ["pull", "ghcr.io/reveer-ai/jen-runtime:live-missing"], { encoding: "utf8", env: { ...process.env, ...env, PATH: `${helper}:${process.env.PATH}` }, timeout: 120_000 });
+      const pull = spawnSync(program, ["pull", "ghcr.io/avaer-ai/jen-runtime:live-missing"], { encoding: "utf8", env: { ...process.env, ...env, PATH: `${helper}:${process.env.PATH}` }, timeout: 120_000 });
       expect(pull.stderr).toMatch(/not found/);
       expect(existsSync(join(helper, "asked"))).toBe(false);
     } finally {

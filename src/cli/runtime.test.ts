@@ -296,7 +296,7 @@ describe("a new image", () => {
 
 describe("an installed jen's images", () => {
   const V = "0.1.0";
-  const image = (target: string, version = V) => `ghcr.io/reveer-ai/jen-${target}:${version}`;
+  const image = (target: string, version = V) => `ghcr.io/avaer-ai/jen-${target}:${version}`;
 
   test("missing ones are pulled from the registry, saying so, before the runtime starts on them", async () => {
     const { docker, ctx, err } = await setup({ version: V });
@@ -369,7 +369,7 @@ describe("an installed jen's images", () => {
       if (c) old.docker.containers_.delete(c.id);
       return undefined;
     };
-    old.docker.images.set("ghcr.io/reveer-ai/jen-other:0.0.9", "sha256:other");
+    old.docker.images.set("ghcr.io/avaer-ai/jen-other:0.0.9", "sha256:other");
     old.docker.images.set("postgres", "sha256:pg");
     // 0.1.0, installed over it, on the same engine.
     const ctx = { ...old.ctx, names: namesFrom({}, V) };
@@ -377,7 +377,7 @@ describe("an installed jen's images", () => {
     await ensureRuntime(ctx);
     expect(old.api.agents.get(home.id)!.state).toBe("stopped");
     expect(old.docker.find("jen-runtime")!.image).toBe(old.docker.images.get(image("runtime")));
-    expect([...old.docker.images.keys()].sort()).toEqual([image("agent"), "ghcr.io/reveer-ai/jen-other:0.0.9", image("runtime"), image("workspace"), image("egress"), "postgres"].sort());
+    expect([...old.docker.images.keys()].sort()).toEqual([image("agent"), "ghcr.io/avaer-ai/jen-other:0.0.9", image("runtime"), image("workspace"), image("egress"), "postgres"].sort());
   });
 
   test("an upgrade with nothing running removes the other versions' images once it pulls its own", async () => {

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-jen is a harness for AI agents. Agents run in containers, delegate to sub-agents of their own kind, and present themselves to the user through UI they generate. The agents are the UI; no separate app serves them. jen is built by reveer.
+jen is a harness for AI agents. Agents run in containers, delegate to sub-agents of their own kind, and present themselves to the user through UI they generate. The agents are the UI; no separate app serves them. jen is built by avaer.
 
 ## Your role
 

@@ -57,4 +57,4 @@ Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Re
 
 ## License
 
-jen is open source, under the [Apache License 2.0](LICENSE). Copyright 2026 reveer.
+jen is open source, under the [Apache License 2.0](LICENSE). Copyright 2026 avaer.

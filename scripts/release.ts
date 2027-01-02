@@ -309,7 +309,7 @@ if (import.meta.main) {
   const say = (line: string) => void process.stderr.write(`${line}\n`);
   try {
     if (command === "plan" && args.length === 0) {
-      const planned = await plan({ git: realGit, labels: githubLabels(process.env.GITHUB_REPOSITORY || "reveer-ai/jen", process.env.GITHUB_TOKEN) });
+      const planned = await plan({ git: realGit, labels: githubLabels(process.env.GITHUB_REPOSITORY || "avaer-ai/jen", process.env.GITHUB_TOKEN) });
       say(describe(planned));
       process.stdout.write(outputs(planned));
     } else if (command === "unreleased" && args.length === 1) {

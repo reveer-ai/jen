@@ -141,21 +141,21 @@ test("every version of the registry's images goes, with an earlier version's, an
   const h = await harness({ answers: ["y"], version: "0.1.1" });
   close = () => h.api.close();
   const { docker, ctx, out } = h;
-  for (const image of ["runtime:0.1.1", "agent:0.1.1", "workspace:0.1.1", "egress:0.1.1", "agent:0.1.0", "workspace:0.1.0", "egress:0.1.0"]) docker.build(`ghcr.io/reveer-ai/jen-${image}`);
-  docker.build("ghcr.io/reveer-ai/jen-other:0.1.0");
+  for (const image of ["runtime:0.1.1", "agent:0.1.1", "workspace:0.1.1", "egress:0.1.1", "agent:0.1.0", "workspace:0.1.0", "egress:0.1.0"]) docker.build(`ghcr.io/avaer-ai/jen-${image}`);
+  docker.build("ghcr.io/avaer-ai/jen-other:0.1.0");
   docker.build("postgres");
   expect(await uninstall(ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
-  expect([...docker.images.keys()].sort()).toEqual(["ghcr.io/reveer-ai/jen-other:0.1.0", "postgres"]);
-  expect(out[0]).toMatch(/the images ghcr\.io\/reveer-ai\/jen-runtime:0\.1\.1, .*jen-agent:0\.1\.0/);
+  expect([...docker.images.keys()].sort()).toEqual(["ghcr.io/avaer-ai/jen-other:0.1.0", "postgres"]);
+  expect(out[0]).toMatch(/the images ghcr\.io\/avaer-ai\/jen-runtime:0\.1\.1, .*jen-agent:0\.1\.0/);
 });
 
 test("images the environment names are removed by those names, leaving the registry's", async () => {
   const h = await harness({ answers: ["y"], version: "0.1.1", env: { JEN_RUNTIME_IMAGE: "r:t", JEN_AGENT_IMAGE: "a:t", JEN_WORKSPACE_IMAGE: "w:t", JEN_EGRESS_IMAGE: "e:t" } });
   close = () => h.api.close();
   const { docker, ctx } = h;
-  for (const image of ["r:t", "a:t", "w:t", "e:t", "ghcr.io/reveer-ai/jen-agent:0.1.1"]) docker.build(image);
+  for (const image of ["r:t", "a:t", "w:t", "e:t", "ghcr.io/avaer-ai/jen-agent:0.1.1"]) docker.build(image);
   expect(await uninstall(ctx, { mainPath: "/nowhere", npm: stubNpm("/none").npm })).toBe(0);
-  expect([...docker.images.keys()]).toEqual(["ghcr.io/reveer-ai/jen-agent:0.1.1"]);
+  expect([...docker.images.keys()]).toEqual(["ghcr.io/avaer-ai/jen-agent:0.1.1"]);
 });
 
 test("run through npm link from a checkout, the checkout is left and jen says how the command remains", async () => {

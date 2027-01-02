@@ -222,15 +222,15 @@ test("labels come from the GitHub API, and a number that isn't a pull request ha
     requests.push({ url, headers: init.headers as Record<string, string> });
     return url.endsWith("/40/labels") ? Response.json([{ name: "minor" }, { name: "bug" }]) : new Response("Not Found", { status: 404 });
   }) as typeof fetch;
-  const read = githubLabels("reveer-ai/jen", "t0ken", fetcher);
+  const read = githubLabels("avaer-ai/jen", "t0ken", fetcher);
   expect(await read(40)).toEqual(["minor", "bug"]);
   expect(await read(41)).toEqual([]);
-  expect(requests[0]).toMatchObject({ url: "https://api.github.com/repos/reveer-ai/jen/issues/40/labels", headers: { authorization: "Bearer t0ken" } });
+  expect(requests[0]).toMatchObject({ url: "https://api.github.com/repos/avaer-ai/jen/issues/40/labels", headers: { authorization: "Bearer t0ken" } });
 });
 
 test("any other answer from the API fails the plan", async () => {
   const fetcher = (async () => new Response("rate limited", { status: 403 })) as unknown as typeof fetch;
-  await expect(githubLabels("reveer-ai/jen", undefined, fetcher)(40)).rejects.toThrow(/GitHub answered 403 for #40's labels: rate limited/);
+  await expect(githubLabels("avaer-ai/jen", undefined, fetcher)(40)).rejects.toThrow(/GitHub answered 403 for #40's labels: rate limited/);
 });
 
 // npm's registry as a release meets it: it serves each package version only
