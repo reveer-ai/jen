@@ -18,4 +18,4 @@ jen is a harness for AI agents. A jen agent runs in its own container. It can de
 
 ## Company
 
-jen is built by **reveer**. The GitHub org is `reveer-ai` and the Linear workspace is `reveer`.
+jen is built by **avaer**. The GitHub org is `avaer-ai` and the Linear workspace is `avaer`.
